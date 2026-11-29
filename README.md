@@ -100,6 +100,8 @@ npm run dev:app            # 开发模式：数据放在 ~/.kovra-dev，不碰�
 npm run tauri build        # 发布版：Windows NSIS 安装包，产物在 src-tauri/target/release/bundle/
 ```
 
+macOS 上只需要 Xcode 命令行工具（`xcode-select --install`）、Node.js（≥ 22.18，`npm run test:logic` 直接运行 .ts）和 Rust（`brew install rustup && rustup default stable`）。`npm run tauri build` 产出 `Kovra.app` 和 `.dmg`；通用版（Apple 芯片 + Intel）加 `-- --target universal-apple-darwin`。Mac 版的窗口外观（玻璃、红绿灯、菜单栏）在 `src/mac.css`、`src/lib/platform.ts` 和 `src-tauri/src/macos.rs`。
+
 提 PR 前要跑的检查见 [CONTRIBUTING.md](CONTRIBUTING.md)。
 
 ## 参与贡献

@@ -130,10 +130,20 @@ pub fn detect_with(env: &dyn Fn(&str) -> Option<String>, is_file: &dyn Fn(&Path)
 pub struct Launch {
     pub args: Vec<String>,
     pub integrated: bool,
+    /// variables the integration needs (zsh: `ZDOTDIR` pointing at Kovra's startup files)
+    pub env: Vec<(String, String)>,
 }
 
 const PS_SCRIPT: &str = include_str!("shell/integration.ps1");
 const BASH_SCRIPT: &str = include_str!("shell/integration.bash");
+/// zsh reads its startup files from `$ZDOTDIR`: these source the user's own, then add the markers (`.zshrc`) and hand
+/// `ZDOTDIR` back (`.zlogin`).
+const ZSH_FILES: [(&str, &str); 4] = [
+    (".zshenv", include_str!("shell/zsh/zshenv")),
+    (".zprofile", include_str!("shell/zsh/zprofile")),
+    (".zshrc", include_str!("shell/zsh/zshrc")),
+    (".zlogin", include_str!("shell/zsh/zlogin")),
+];
 
 /// UTF-16LE of `s` as base64 (what `powershell -EncodedCommand` takes; it avoids every quoting problem of a long script).
 pub fn encode_command(s: &str) -> String {
@@ -156,7 +166,22 @@ pub fn launch(shell: &Shell, dir: &Path) -> Launch {
         "pwsh" | "powershell" => Launch {
             args: vec!["-NoLogo".into(), "-NoExit".into(), "-EncodedCommand".into(), encode_command(PS_SCRIPT)],
             integrated: true,
+            env: vec![],
         },
+        "zsh" => {
+            let zdir = dir.join("zsh");
+            let ok = std::fs::create_dir_all(&zdir).is_ok() && ZSH_FILES.iter().all(|(n, body)| std::fs::write(zdir.join(n), body).is_ok());
+            let args = vec!["-l".into(), "-i".into()];
+            if ok {
+                let mut env = vec![("ZDOTDIR".to_string(), zdir.to_string_lossy().into_owned())];
+                if let Ok(user) = std::env::var("ZDOTDIR") {
+                    env.push(("KOVRA_USER_ZDOTDIR".into(), user));
+                }
+                Launch { args, integrated: true, env }
+            } else {
+                Launch { args, integrated: false, env: vec![] }
+            }
+        }
         // cmd has no integration to load
         "git-bash" | "bash" => {
             let file = dir.join("bash-init.sh");
@@ -167,12 +192,12 @@ pub fn launch(shell: &Shell, dir: &Path) -> Launch {
                 } else {
                     file.to_string_lossy().into_owned()
                 };
-                Launch { args: vec!["--rcfile".into(), rc, "-i".into()], integrated: true }
+                Launch { args: vec!["--rcfile".into(), rc, "-i".into()], integrated: true, env: vec![] }
             } else {
-                Launch { args: shell.args.iter().map(|a| a.to_string()).collect(), integrated: false }
+                Launch { args: shell.args.iter().map(|a| a.to_string()).collect(), integrated: false, env: vec![] }
             }
         }
-        _ => Launch { args: shell.args.iter().map(|a| a.to_string()).collect(), integrated: false },
+        _ => Launch { args: shell.args.iter().map(|a| a.to_string()).collect(), integrated: false, env: vec![] },
     }
 }
 

@@ -84,9 +84,43 @@ function pick(k: string, vars?: Vars): string {
   return fill(zhOf(k), vars);
 }
 
+const onMac = typeof navigator !== "undefined" && (() => {
+  const q = typeof window !== "undefined" ? new URLSearchParams(window.location.search).get("platform") : null;
+  return q ? q === "mac" || q === "macos" : /Mac|iPhone|iPad/i.test(navigator.platform || navigator.userAgent);
+})();
+
+/** `Ctrl+Shift+K` → `⇧⌘K` (the app's Ctrl is ⌘ on the Mac; modifiers in the system's order ⌥ ⇧ ⌘). */
+export function macKbd(k: string): string {
+  return k.replace(/\b((?:(?:Ctrl|Alt|Shift)\+)+)(Enter|[^\s+）)，,]+)/g, (_m, mods: string, key: string) => {
+    const has = (m: string) => mods.includes(m + "+");
+    return (has("Alt") ? "⌥" : "") + (has("Shift") ? "⇧" : "") + (has("Ctrl") ? "⌘" : "") + (key === "Enter" ? "↩" : key);
+  });
+}
+
+/** A key label as the Mac writes it (unchanged elsewhere). */
+export const macKbdIf = (k: string) => (onMac ? macKbd(k) : k);
+
+/** The Mac's names for the Windows things the texts mention, and its key glyphs. */
+const MAC_WORDS: [RegExp, string][] = [
+  [/资源管理器/g, "访达"],
+  [/回收站/g, "废纸篓"],
+  [/托盘/g, "菜单栏"],
+  [/File Explorer/g, "Finder"],
+  [/\bExplorer\b/g, "Finder"],
+  [/Recycle Bin/g, "Trash"],
+  [/\btray\b/g, "menu bar"],
+  [/\bTray\b/g, "Menu bar"],
+];
+function macWords(s: string): string {
+  let out = s;
+  for (const [re, to] of MAC_WORDS) out = out.replace(re, to);
+  return macKbd(out);
+}
+
 /** The text of `key` in the current language, with `{name}` filled from `vars`. */
 export function t(key: Key, vars?: Vars): string {
-  return pick(key, vars);
+  const s = pick(key, vars);
+  return onMac ? macWords(s) : s;
 }
 
 /**

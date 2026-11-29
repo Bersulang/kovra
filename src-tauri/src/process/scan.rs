@@ -337,7 +337,318 @@ mod imp {
     }
 }
 
-#[cfg(not(windows))]
+/// macOS: libproc (`proc_listallpids`, `proc_pidinfo`, `proc_pidpath`, `proc_pidfdinfo`) and `sysctl(KERN_PROCARGS2)`, no
+/// helper process. The "session" is the user id: Kovra only looks at the processes of the user it runs as, like it only looks
+/// at its own logon session on Windows.
+#[cfg(target_os = "macos")]
+mod imp {
+    use super::{Detail, Ended, Listen, RawProc};
+    use std::ffi::{c_int, c_void, CStr};
+    use std::mem::{size_of, zeroed};
+
+    const PROC_PIDTBSDINFO: c_int = 3;
+    const PROC_PIDTASKINFO: c_int = 4;
+    const PROC_PIDVNODEPATHINFO: c_int = 9;
+    const PROC_PIDLISTFDS: c_int = 1;
+    const PROC_PIDFDSOCKETINFO: c_int = 3;
+    const PROX_FDTYPE_SOCKET: u32 = 2;
+    const SOCKINFO_TCP: i32 = 2;
+    const TSI_S_LISTEN: i32 = 1;
+
+    /// The start of `struct socket_fdinfo` (sys/proc_info.h) up to `tcp_sockinfo.tcpsi_state`, laid out as in C.
+    #[repr(C)]
+    struct ProcFileInfo {
+        openflags: u32,
+        status: u32,
+        offset: i64,
+        ftype: i32,
+        guardflags: u32,
+    }
+    #[repr(C)]
+    struct VinfoStat {
+        dev: u32,
+        mode: u16,
+        nlink: u16,
+        ino: u64,
+        uid: u32,
+        gid: u32,
+        times: [i64; 8],
+        size: i64,
+        blocks: i64,
+        blksize: i32,
+        flags: u32,
+        gen_: u32,
+        rdev: u32,
+        qspare: [i64; 2],
+    }
+    #[repr(C)]
+    struct SockbufInfo {
+        cc: u32,
+        hiwat: u32,
+        mbcnt: u32,
+        mbmax: u32,
+        lowat: u32,
+        flags: i16,
+        timeo: i16,
+    }
+    #[repr(C)]
+    struct InSockInfo {
+        fport: i32,
+        lport: i32,
+        gencnt: u64,
+        flags: u32,
+        flow: u32,
+        vflag: u8,
+        ip_ttl: u8,
+        rfu_1: u32,
+        faddr: [u32; 4],
+        laddr: [u32; 4],
+        v4_tos: u8,
+        v6_hlim: u8,
+        v6_cksum: i32,
+        v6_ifindex: u16,
+        v6_hops: i16,
+    }
+    #[repr(C)]
+    struct SocketFdInfoHead {
+        pfi: ProcFileInfo,
+        stat: VinfoStat,
+        so: u64,
+        pcb: u64,
+        stype: i32,
+        protocol: i32,
+        family: i32,
+        options: i16,
+        linger: i16,
+        state: i16,
+        qlen: i16,
+        incqlen: i16,
+        qlimit: i16,
+        timeo: i16,
+        error: u16,
+        oobmark: u32,
+        rcv: SockbufInfo,
+        snd: SockbufInfo,
+        kind: i32,
+        rfu_1: u32,
+        // soi_proto: the union starts here (8-aligned); for TCP it is tcp_sockinfo { in_sockinfo; int state; ... }
+        tcp_in: InSockInfo,
+        tcp_state: i32,
+    }
+    /// What `proc_pidfdinfo` may write for a socket: the whole `socket_fdinfo` (its union is large), with room to spare.
+    #[repr(C, align(8))]
+    struct SocketBuf([u8; 1600]);
+
+    fn bsd(pid: u32) -> Option<libc::proc_bsdinfo> {
+        // SAFETY: the struct is a plain output value whose size is passed.
+        unsafe {
+            let mut b: libc::proc_bsdinfo = zeroed();
+            let n = libc::proc_pidinfo(pid as c_int, PROC_PIDTBSDINFO, 0, &mut b as *mut _ as *mut c_void, size_of::<libc::proc_bsdinfo>() as c_int);
+            (n as usize == size_of::<libc::proc_bsdinfo>()).then_some(b)
+        }
+    }
+
+    pub(crate) fn task(pid: u32) -> Option<libc::proc_taskinfo> {
+        // SAFETY: as above.
+        unsafe {
+            let mut t: libc::proc_taskinfo = zeroed();
+            let n = libc::proc_pidinfo(pid as c_int, PROC_PIDTASKINFO, 0, &mut t as *mut _ as *mut c_void, size_of::<libc::proc_taskinfo>() as c_int);
+            (n as usize == size_of::<libc::proc_taskinfo>()).then_some(t)
+        }
+    }
+
+    fn started(b: &libc::proc_bsdinfo) -> u64 {
+        b.pbi_start_tvsec * 1000 + b.pbi_start_tvusec / 1000
+    }
+
+    fn path_of(pid: u32) -> Option<String> {
+        let mut buf = vec![0u8; libc::PROC_PIDPATHINFO_MAXSIZE as usize];
+        // SAFETY: the buffer has the size passed.
+        let n = unsafe { libc::proc_pidpath(pid as c_int, buf.as_mut_ptr() as *mut c_void, buf.len() as u32) };
+        (n > 0).then(|| String::from_utf8_lossy(&buf[..n as usize]).into_owned())
+    }
+
+    fn name_of(b: &libc::proc_bsdinfo) -> String {
+        // pbi_name is the long name (32 bytes), pbi_comm the short one (16): take whichever is set
+        let raw = if b.pbi_name[0] != 0 { &b.pbi_name[..] } else { &b.pbi_comm[..] };
+        let bytes: Vec<u8> = raw.iter().take_while(|c| **c != 0).map(|c| *c as u8).collect();
+        String::from_utf8_lossy(&bytes).into_owned()
+    }
+
+    pub fn my_session() -> Option<u32> {
+        // SAFETY: plain call.
+        Some(unsafe { libc::getuid() })
+    }
+
+    /// The processes of one process group (the shell of a terminal and everything below it).
+    pub fn pids_in_group(pgid: u32) -> Vec<u32> {
+        pids().into_iter().filter(|p| bsd(*p).is_some_and(|b| b.pbi_pgid == pgid)).collect()
+    }
+
+    pub fn created_ms(pid: u32) -> Option<u64> {
+        bsd(pid).map(|b| started(&b))
+    }
+
+    pub fn pids() -> Vec<u32> {
+        // SAFETY: the first call asks for the count; the buffer then has room for more than that.
+        unsafe {
+            let n = libc::proc_listallpids(std::ptr::null_mut(), 0);
+            if n <= 0 {
+                return vec![];
+            }
+            let mut v = vec![0 as c_int; n as usize + 64];
+            let got = libc::proc_listallpids(v.as_mut_ptr() as *mut c_void, (v.len() * size_of::<c_int>()) as c_int);
+            v.truncate(got.max(0) as usize);
+            v.into_iter().filter(|p| *p > 0).map(|p| p as u32).collect()
+        }
+    }
+
+    pub fn table() -> Vec<RawProc> {
+        pids()
+            .into_iter()
+            .filter_map(|pid| {
+                let b = bsd(pid)?;
+                let exe = path_of(pid);
+                let name = exe.as_deref().and_then(|e| e.rsplit('/').next()).map(str::to_string).filter(|n| !n.is_empty()).unwrap_or_else(|| name_of(&b));
+                Some(RawProc {
+                    pid,
+                    ppid: b.pbi_ppid,
+                    name,
+                    created_ms: Some(started(&b)),
+                    session: Some(b.pbi_uid),
+                    exe,
+                    mem: task(pid).map(|t| t.pti_resident_size).unwrap_or(0),
+                })
+            })
+            .collect()
+    }
+
+    /// `KERN_PROCARGS2`: argc, the executable path, padding, then argc NUL-terminated arguments (then the environment).
+    fn cmdline(pid: u32) -> Option<String> {
+        let mut mib = [libc::CTL_KERN, libc::KERN_PROCARGS2, pid as c_int];
+        let mut size: libc::size_t = 0;
+        // SAFETY: sysctl with a null buffer reports the size; the second call writes at most `size` bytes.
+        unsafe {
+            if libc::sysctl(mib.as_mut_ptr(), 3, std::ptr::null_mut(), &mut size, std::ptr::null_mut(), 0) != 0 || size < 4 {
+                return None;
+            }
+            let mut buf = vec![0u8; size];
+            if libc::sysctl(mib.as_mut_ptr(), 3, buf.as_mut_ptr() as *mut c_void, &mut size, std::ptr::null_mut(), 0) != 0 {
+                return None;
+            }
+            buf.truncate(size);
+            let argc = i32::from_ne_bytes(buf[..4].try_into().ok()?) as usize;
+            let mut rest = &buf[4..];
+            // skip the exec path and the NULs after it
+            let end = rest.iter().position(|c| *c == 0)?;
+            rest = &rest[end..];
+            let start = rest.iter().position(|c| *c != 0)?;
+            rest = &rest[start..];
+            let mut args = Vec::with_capacity(argc);
+            for _ in 0..argc {
+                let Some(e) = rest.iter().position(|c| *c == 0) else { break };
+                let a = String::from_utf8_lossy(&rest[..e]).into_owned();
+                args.push(if a.is_empty() || a.contains([' ', '"', '\'']) { format!("\"{}\"", a.replace('"', "\\\"")) } else { a });
+                rest = &rest[e + 1..];
+            }
+            (!args.is_empty()).then(|| args.join(" "))
+        }
+    }
+
+    fn cwd(pid: u32) -> Option<String> {
+        // SAFETY: the struct is a plain output value whose size is passed; the path is NUL-terminated by the kernel.
+        unsafe {
+            let mut v: libc::proc_vnodepathinfo = zeroed();
+            let n = libc::proc_pidinfo(pid as c_int, PROC_PIDVNODEPATHINFO, 0, &mut v as *mut _ as *mut c_void, size_of::<libc::proc_vnodepathinfo>() as c_int);
+            if n as usize != size_of::<libc::proc_vnodepathinfo>() {
+                return None;
+            }
+            let p = CStr::from_ptr(v.pvi_cdir.vip_path.as_ptr() as *const libc::c_char).to_string_lossy().into_owned();
+            (!p.is_empty()).then_some(p)
+        }
+    }
+
+    pub fn detail(pid: u32) -> Detail {
+        Detail { cmdline: cmdline(pid), cwd: cwd(pid) }
+    }
+
+    /// The TCP ports `pid` listens on.
+    pub fn listening_ports(pid: u32) -> Vec<u16> {
+        let mut out = vec![];
+        // SAFETY: the buffers have the sizes passed; the socket buffer is larger than any socket_fdinfo.
+        unsafe {
+            let n = libc::proc_pidinfo(pid as c_int, PROC_PIDLISTFDS, 0, std::ptr::null_mut(), 0);
+            if n <= 0 {
+                return out;
+            }
+            let cap = n as usize / size_of::<libc::proc_fdinfo>() + 16;
+            let mut fds: Vec<libc::proc_fdinfo> = vec![zeroed(); cap];
+            let got = libc::proc_pidinfo(pid as c_int, PROC_PIDLISTFDS, 0, fds.as_mut_ptr() as *mut c_void, (cap * size_of::<libc::proc_fdinfo>()) as c_int);
+            if got <= 0 {
+                return out;
+            }
+            fds.truncate(got as usize / size_of::<libc::proc_fdinfo>());
+            for fd in fds.iter().filter(|f| f.proc_fdtype == PROX_FDTYPE_SOCKET) {
+                let mut buf = SocketBuf([0; 1600]);
+                let w = libc::proc_pidfdinfo(pid as c_int, fd.proc_fd, PROC_PIDFDSOCKETINFO, buf.0.as_mut_ptr() as *mut c_void, buf.0.len() as c_int);
+                if w <= 0 || (w as usize) < size_of::<SocketFdInfoHead>() {
+                    continue;
+                }
+                let head = &*(buf.0.as_ptr() as *const SocketFdInfoHead);
+                if head.kind == SOCKINFO_TCP && head.tcp_state == TSI_S_LISTEN && (head.family == libc::AF_INET || head.family == libc::AF_INET6) {
+                    let port = u16::from_be(head.tcp_in.lport as u16);
+                    if port != 0 {
+                        out.push(port);
+                    }
+                }
+            }
+        }
+        out
+    }
+
+    pub fn listeners() -> Vec<Listen> {
+        // SAFETY: plain call.
+        let me = unsafe { libc::getuid() };
+        let mut v: Vec<Listen> = pids()
+            .into_iter()
+            .filter(|p| bsd(*p).is_some_and(|b| b.pbi_uid == me))
+            .flat_map(|pid| listening_ports(pid).into_iter().map(move |port| Listen { pid, port }))
+            .collect();
+        v.sort_by_key(|l| (l.port, l.pid));
+        v.dedup();
+        v
+    }
+
+    /// SIGTERM, then SIGKILL if it is still there after 3 s. The start time is checked first, so a reused id is never hit.
+    pub fn end(pid: u32, created_ms: u64) -> Ended {
+        match super::imp::created_ms(pid) {
+            None => return Ended::Gone,
+            Some(c) if c != created_ms => return Ended::Reused,
+            _ => {}
+        }
+        let send = |sig| {
+            // SAFETY: plain call.
+            if unsafe { libc::kill(pid as i32, sig) } == 0 { 0 } else { std::io::Error::last_os_error().raw_os_error().unwrap_or(0) }
+        };
+        match send(libc::SIGTERM) {
+            0 => {}
+            libc::ESRCH => return Ended::Gone,
+            libc::EPERM => return Ended::Denied,
+            e => return Ended::Failed(e as u32),
+        }
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(3);
+        while std::time::Instant::now() < deadline {
+            if super::imp::created_ms(pid) != Some(created_ms) {
+                return Ended::Done;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
+        let _ = send(libc::SIGKILL);
+        Ended::Done
+    }
+}
+
+#[cfg(not(any(windows, target_os = "macos")))]
 mod imp {
     use super::{Detail, Ended, Listen, RawProc};
 
@@ -373,6 +684,46 @@ pub use imp::detail;
 pub use imp::listeners;
 /// End a process if it still is the one created at that time.
 pub use imp::end;
+/// macOS: the task info (CPU times, resident memory) of a process.
+#[cfg(target_os = "macos")]
+pub(crate) use imp::task as task_info;
+#[cfg(target_os = "macos")]
+pub(crate) use imp::pids_in_group;
+
+#[cfg(all(test, target_os = "macos"))]
+mod mac_tests {
+    use super::*;
+
+    #[test]
+    fn this_process_is_readable_and_its_listener_is_found() {
+        let me = std::process::id();
+        let t = table();
+        let mine = t.iter().find(|p| p.pid == me).expect("in the table");
+        assert!(mine.created_ms.is_some() && mine.exe.is_some() && mine.mem > 0);
+        assert_eq!(mine.session, my_session());
+        assert_eq!(mine.ppid, std::os::unix::process::parent_id());
+        let d = detail(me);
+        assert!(d.cmdline.as_deref().is_some_and(|c| !c.is_empty()), "command line");
+        let cwd = std::env::current_dir().unwrap().canonicalize().unwrap();
+        assert_eq!(d.cwd.map(std::path::PathBuf::from).map(|p| p.canonicalize().unwrap()), Some(cwd));
+        let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = l.local_addr().unwrap().port();
+        assert!(listeners().contains(&Listen { pid: me, port }));
+        drop(l);
+        assert!(!listeners().contains(&Listen { pid: me, port }));
+    }
+
+    #[test]
+    fn a_process_that_was_reused_or_is_gone_is_not_touched() {
+        let me = std::process::id();
+        assert_eq!(end(me, created_ms(me).unwrap() + 5000), Ended::Reused);
+        assert_eq!(end(0x7fff_fff0, 1), Ended::Gone);
+        let mut child = std::process::Command::new("sleep").arg("30").spawn().unwrap();
+        let pid = child.id();
+        assert_eq!(end(pid, created_ms(pid).unwrap()), Ended::Done);
+        assert!(child.wait().is_ok());
+    }
+}
 
 #[cfg(all(test, windows))]
 mod tests {

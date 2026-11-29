@@ -1,3 +1,4 @@
+import { macKbdIf } from "../lib/i18n";
 import { Info } from "lucide-react";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
@@ -122,7 +123,7 @@ export function TooltipHost() {
   return createPortal(
     <div ref={box} role="tooltip" className="tip" style={{ left: 0, top: 0, visibility: "hidden" }}>
       <span>{tip.text}</span>
-      {tip.kbd && <kbd>{tip.kbd}</kbd>}
+      {tip.kbd && <kbd>{macKbdIf(tip.kbd)}</kbd>}
     </div>,
     document.body,
   );

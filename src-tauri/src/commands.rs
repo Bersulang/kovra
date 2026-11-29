@@ -589,7 +589,8 @@ pub async fn create_terminal(
     let chosen = shell.or_else(|| state.store.load_settings().ok().and_then(|s| s.default_shell));
     let sh = crate::shells::pick(&shells, chosen.as_deref()).cloned().ok_or(tr!("没有找到可用的 shell", "No usable shell found"))?;
     let launch = crate::shells::launch(&sh, &crate::shells::script_dir());
-    let req = crate::terminals::TermRequest { shell: sh, args: Some(launch.args), cwd: std::path::PathBuf::from(cwd), env: vars, cols, rows, observer: None, owner: None };
+    let env = vars.into_iter().chain(launch.env).collect();
+    let req = crate::terminals::TermRequest { shell: sh, args: Some(launch.args), cwd: std::path::PathBuf::from(cwd), env, cols, rows, observer: None, owner: None };
     // spawning a ConPTY takes a moment: keep it off the async threads
     let terminals = state.terminals.clone();
     blocking(move || terminals.create(req)).await

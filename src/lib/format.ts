@@ -15,5 +15,10 @@ export function platformInfo(): { isMac: boolean; label: string; mod: string } {
 /** `Ctrl K` / `⌘ K`: the keys of a shortcut as the key caps show them. */
 export function keys(...k: string[]): string {
   const mac = platformInfo().isMac;
-  return k.map((x) => (x === "Ctrl" ? (mac ? "⌘" : "Ctrl") : x === "Shift" && mac ? "⇧" : x)).join(" ");
+  const MAC: Record<string, string> = { Ctrl: "⌘", Shift: "⇧", Alt: "⌥" };
+  if (!mac) return k.join(" ");
+  // the Mac writes the modifiers together, in the system's order (⌥ ⇧ ⌘), then the key: ⇧⌘P
+  const order = ["Alt", "Shift", "Ctrl"];
+  const mods = order.filter((m) => k.includes(m)).map((m) => MAC[m]);
+  return mods.join("") + k.filter((x) => !order.includes(x)).join("");
 }

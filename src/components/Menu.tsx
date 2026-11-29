@@ -1,3 +1,4 @@
+import { macKbdIf } from "../lib/i18n";
 import { Info } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { anchorOf, Popup, type Anchor } from "./popup";
@@ -128,7 +129,7 @@ export function Menu({ anchor, items, onClose, label, align = "start", ignore }:
             <span className="min-w-0 flex-1 truncate">{it.label}</span>
             {it.tip && <Info size={12} className="shrink-0 text-faint" aria-hidden />}
             {it.hint && <span className="ml-2 shrink-0 text-[11px] text-faint">{it.hint}</span>}
-            {it.kbd && <span className="ml-3 shrink-0 font-mono text-[11px] text-faint">{it.kbd}</span>}
+            {it.kbd && <span className="ml-3 shrink-0 font-mono text-[11px] text-faint">{macKbdIf(it.kbd)}</span>}
           </button>
         ),
       )}

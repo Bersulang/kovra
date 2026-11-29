@@ -1,4 +1,5 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { isMac, syncSidebarGlass } from "../lib/platform";
 import { useStore } from "../lib/store";
 import { Sidebar } from "./Sidebar";
 import { t } from "../lib/i18n";
@@ -52,6 +53,34 @@ export function SidebarDock() {
     return () => window.removeEventListener("keydown", f);
   }, [sidebarPeek, setSidebarPeek]);
   useEffect(() => clearTimers, []);
+  // macOS 26+: the native Liquid Glass lies exactly under the docked sidebar pane (it is behind the page, so it follows the pane's box)
+  useLayoutEffect(() => {
+    if (!isMac) return;
+    const el = !sidebarHidden && !collapsing ? box.current?.querySelector<HTMLElement>('[data-testid="sidebar"]') : null;
+    if (!el) {
+      void syncSidebarGlass(null);
+      return;
+    }
+    let raf = 0;
+    const send = () => {
+      cancelAnimationFrame(raf);
+      raf = requestAnimationFrame(() => {
+        const r = el.getBoundingClientRect();
+        const radius = parseFloat(getComputedStyle(el).borderTopLeftRadius) || 14;
+        void syncSidebarGlass(r.width < 40 ? null : { x: r.left, y: r.top, w: r.width, h: r.height, radius });
+      });
+    };
+    send();
+    const ro = new ResizeObserver(send);
+    ro.observe(el);
+    window.addEventListener("kovra-glass", send);
+    return () => {
+      ro.disconnect();
+      window.removeEventListener("kovra-glass", send);
+      cancelAnimationFrame(raf);
+    };
+  }, [sidebarHidden, collapsing]);
+  useEffect(() => () => void (isMac && syncSidebarGlass(null)), []);
 
   const width = sidebarWidth != null ? { width: sidebarWidth } : undefined;
   const widthClass = sidebarWidth != null ? "" : "w-[240px] max-[1000px]:w-[188px]";

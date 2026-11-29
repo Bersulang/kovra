@@ -84,7 +84,18 @@ pub fn norm_path_with(p: &str, case_insensitive: bool) -> String {
 }
 
 pub fn norm_path(p: &str) -> String {
-    norm_path_with(p, cfg!(windows))
+    let s = norm_path_with(p, cfg!(windows));
+    // macOS: /var, /tmp and /etc are links into /private, and git reports the resolved form (`git worktree list` gives
+    // /private/var/... for a worktree made at /var/...): the same folder must compare equal either way
+    #[cfg(target_os = "macos")]
+    for top in ["/private/var", "/private/tmp", "/private/etc"] {
+        if let Some(rest) = s.strip_prefix(top)
+            && (rest.is_empty() || rest.starts_with('/'))
+        {
+            return format!("{}{rest}", &top["/private".len()..]);
+        }
+    }
+    s
 }
 
 /// Convert to the platform's native separator (backslashes on Windows).

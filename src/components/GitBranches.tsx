@@ -292,7 +292,7 @@ function BranchPopup({ anchor, trigger, path, repo, onClose }: { anchor: ReturnT
       toggleFold(active.key);
     } else if (k === "Tab") (e.preventDefault(), onClose());
     else if (e.altKey && !e.ctrlKey && k.toLowerCase() === "s" && isBranch(active)) (e.preventDefault(), toggleStar(active.entry));
-    else if (e.ctrlKey && e.altKey && k.toLowerCase() === "n") (e.preventDefault(), doAction("new"));
+    else if ((e.ctrlKey || e.metaKey) && e.altKey && e.code === "KeyN") (e.preventDefault(), doAction("new"));
   };
 
   const subRow = sub && (isBranch(active) || isTag(active)) && active.key === sub.key ? active : null;

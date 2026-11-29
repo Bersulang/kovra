@@ -97,7 +97,7 @@ export const hub = {
 
 const handles = new Map<string, Handle>();
 
-export const TERM_FONT = '"JetBrains Mono", Consolas, "Microsoft YaHei UI", monospace, "Segoe UI Emoji", "Apple Color Emoji", "Noto Color Emoji"';
+export const TERM_FONT = '"JetBrains Mono", "SF Mono", Menlo, Consolas, "PingFang SC", "Microsoft YaHei UI", monospace, "Segoe UI Emoji", "Apple Color Emoji", "Noto Color Emoji"';
 
 /** The 16 colours, tuned once for the light page and once for the dark one. */
 const ANSI = {

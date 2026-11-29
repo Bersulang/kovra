@@ -470,7 +470,7 @@ impl Entry {
             shell: shell.clone(),
             args: Some(launch.args.clone()),
             cwd: PathBuf::from(&eff.cwd),
-            env: terminals::service_env(eff),
+            env: terminals::service_env(eff).into_iter().chain(launch.env.iter().cloned()).collect(),
             cols,
             rows,
             observer: Some(observer),
