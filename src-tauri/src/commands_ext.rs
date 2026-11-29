@@ -146,16 +146,7 @@ pub fn mac_glass_info() -> serde_json::Value {
         serde_json::to_value(crate::macos::glass_info()).unwrap_or_default()
     }
     #[cfg(not(target_os = "macos"))]
-    serde_json::json!({ "vibrancy": false, "liquid": false, "osMajor": 0 })
-}
-
-/// The sidebar moved, changed width or was folded away (`None`): the Liquid Glass under it follows.
-#[tauri::command]
-pub fn mac_set_glass(window: tauri::WebviewWindow, rect: Option<serde_json::Value>) {
-    #[cfg(target_os = "macos")]
-    crate::macos::set_glass(&window, rect.and_then(|r| serde_json::from_value(r).ok()));
-    #[cfg(not(target_os = "macos"))]
-    let _ = (window, rect);
+    serde_json::json!({ "vibrancy": false, "osMajor": 0 })
 }
 
 // ---- settings: 关于 / 数据 / 开机自启 ----

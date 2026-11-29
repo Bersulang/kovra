@@ -113,8 +113,8 @@ export function SidebarToggle({ className }: { className: string }) {
       data-tip={sidebarHidden ? t("显示侧栏") : t("隐藏侧栏")}
       data-kbd={keys("Ctrl", "B")}
       onClick={() => setSidebarHidden(!sidebarHidden)}
-      onMouseEnter={() => sidebarHidden && peekEnter()}
-      onMouseLeave={() => sidebarHidden && peekLeave()}
+      onMouseEnter={() => !isMac && sidebarHidden && peekEnter()}
+      onMouseLeave={() => !isMac && sidebarHidden && peekLeave()}
       className={className}
     >
       <PanelLeft size={isMac ? 17 : 16} strokeWidth={isMac ? 1.75 : 2} />
@@ -131,16 +131,16 @@ function MacTitleBar() {
   const { projects, setPaletteOpen, setNewEnv, sidebarHidden } = useStore();
   const inTerm = useTermFocus();
   const has = projects.length > 0;
-  const lights = !has || sidebarHidden;
+  // with the sidebar folded away the row starts under the traffic lights and the toggle (MacChrome): it leaves room for both
+  const left = !has ? "var(--mac-lights-end)" : sidebarHidden ? "var(--mac-chrome-end)" : "14px";
   return (
     <div
       role="banner"
       data-testid="titlebar"
-      className="flex shrink-0 select-none items-center gap-2 pr-[var(--mac-inset)]"
-      style={{ height: "var(--mac-toolbar)", paddingLeft: lights ? 84 : 10 }}
+      className="mac-toolbar flex shrink-0 select-none items-center gap-2 pr-[var(--mac-inset)]"
+      style={{ height: "var(--mac-toolbar)", paddingLeft: left }}
       {...dragProps()}
     >
-      {has && sidebarHidden && <SidebarToggle className="mac-icon-btn shrink-0" />}
       {has && <ProjectMenu mac />}
       <span className="min-w-0 flex-1" />
       {has && (
@@ -164,6 +164,20 @@ function MacTitleBar() {
           </span>
         </button>
       )}
+    </div>
+  );
+}
+
+/**
+ * macOS: the window's own corner, like Codex: the traffic lights (drawn by the system) and, right after them, the one sidebar
+ * toggle. It is fixed: it never moves whether the sidebar is open, folded away or sliding, so there is never a second toggle
+ * to hit. The strip drags the window like a title bar.
+ */
+export function MacChrome() {
+  const has = useStore((s) => s.projects.length > 0);
+  return (
+    <div data-testid="mac-chrome" className="fixed left-0 top-0 z-[35] flex select-none items-center" style={{ height: "var(--mac-toolbar)", paddingLeft: "var(--mac-lights-end)" }} {...dragProps()}>
+      {has && <SidebarToggle className="mac-icon-btn" />}
     </div>
   );
 }

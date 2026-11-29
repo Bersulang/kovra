@@ -233,7 +233,6 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             commands_ext::show_system_menu,
             commands_ext::mac_glass_info,
-            commands_ext::mac_set_glass,
             commands::system_language,
             commands::list_projects,
             commands::get_project,

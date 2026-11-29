@@ -1,19 +1,24 @@
 /* =====================================================================================================
    macOS: the same app in Mac clothes. Everything here is scoped to <html data-platform="mac">; Windows never sees it.
 
+   Layout (like Codex): a full-height sidebar flush with the window's edges, then the page column (toolbar on top, page below)
+   filling the rest. The traffic lights and the ONE sidebar toggle stay fixed in the window's corner (MacChrome); folding the
+   sidebar slides its width to 0, nothing floats in on hover.
+
    Materials, from the back:
      window   native vibrancy (NSVisualEffectView, behind-window): the desktop shows through, blurred. The page is transparent.
-     sidebar  native Liquid Glass (NSGlassEffectView, macOS 26+) placed exactly under the sidebar pane (data-glass="liquid");
-              on older systems the page draws a frosted pane itself (data-glass="vibrancy").
-     toolbar  transparent: the title row is part of the window, its controls are glass capsules.
-     content  an opaque card (terminals, tables and diffs need a calm, solid ground), radius concentric with the window.
+     sidebar  transparent: it IS the window's glass.
+     content  opaque (terminals, tables and diffs need a calm, solid ground), its toolbar's controls are capsules.
      popups   menus, popovers, dialogs, the palette, toasts: frosted CSS glass (backdrop-filter over the page).
    ===================================================================================================== */
 
 :root[data-platform="mac"] {
-  --mac-inset: 8px;          /* sidebar and content card float this far from the window edge */
-  --mac-radius: 14px;        /* sidebar pane and content card */
+  --mac-inset: 8px;          /* the gaps around the Git page's islands */
+  --mac-radius: 12px;        /* islands on the Git page */
   --mac-toolbar: 52px;       /* the title row (traffic lights centred in it) */
+  --mac-lights-end: 84px;    /* right of the traffic lights (they start at x 22: tauri.macos.conf.json) */
+  --mac-chrome-end: 124px;   /* right of the lights and the sidebar toggle */
+  --mac-slide: 240ms;        /* folding / unfolding the sidebar */
   --island-radius: 12px;
   --header-h: 52px;
   --r-pop: 12px;
@@ -61,7 +66,9 @@
   --capsule-edge: rgba(0, 0, 0, 0.08);
   --capsule-hi: inset 0 0.5px 0 rgba(255, 255, 255, 0.9);
   --card-shadow: 0 0 0 0.5px rgba(0, 0, 0, 0.09), 0 1px 2px rgba(0, 0, 0, 0.05), 0 6px 20px -8px rgba(0, 0, 0, 0.12);
-  --pane-css: rgba(255, 255, 255, 0.42);  /* the sidebar pane where the page draws it */
+  --pane-css: rgba(255, 255, 255, 0.42);  /* the sidebar where there is no native glass behind it */
+  --canvas: #f2f2f5;    /* behind the Git page's islands */
+  --sep: rgba(0, 0, 0, 0.1);  /* the hairline between sidebar and page */
   --pane-edge: rgba(255, 255, 255, 0.65);
   --pop-bg: rgba(248, 248, 250, 0.88);
   --pop-edge: rgba(0, 0, 0, 0.1);
@@ -106,6 +113,8 @@
   --capsule-hi: inset 0 0.5px 0 rgba(255, 255, 255, 0.12);
   --card-shadow: 0 0 0 0.5px rgba(255, 255, 255, 0.08), 0 1px 2px rgba(0, 0, 0, 0.3), 0 8px 26px -8px rgba(0, 0, 0, 0.55);
   --pane-css: rgba(40, 40, 44, 0.38);
+  --canvas: #151517;
+  --sep: rgba(0, 0, 0, 0.5);
   --pane-edge: rgba(255, 255, 255, 0.1);
   --pop-bg: rgba(36, 36, 40, 0.86);
   --pop-edge: rgba(255, 255, 255, 0.12);
@@ -150,41 +159,25 @@
 
 /* the system's scrollbars (overlay, they come and go with scrolling): index.css styles them for Windows only */
 
-/* ---- sidebar pane ---- */
-[data-platform="mac"] [data-testid="sidebar-dock"] { padding: var(--mac-inset) 0 var(--mac-inset) var(--mac-inset); }
-[data-platform="mac"] [data-testid="sidebar-dock"] [role="separator"] { top: calc(var(--mac-inset) + 14px); bottom: calc(var(--mac-inset) + 14px); right: -6px; }
+/* ---- sidebar: flush, full height, on the window's glass ---- */
+[data-platform="mac"] .mac-dock { overflow: hidden; transition: width var(--mac-slide) var(--ease-std); }
+[data-platform="mac"] .mac-dock[data-dragging] { transition: none; }
+[data-platform="mac"] .mac-dock[data-hidden] > div { opacity: 0; transition: opacity var(--dur-2) linear; }
+[data-platform="mac"] .mac-dock > div { transition: opacity var(--dur-3) linear 60ms; }
+[data-platform="mac"] .mac-dock [role="separator"] { right: 0; }
 [data-platform="mac"] [data-testid="sidebar"] {
-  border-radius: var(--mac-radius);
+  border-radius: 0;
   background: var(--side);
-  padding: 0 8px 8px;
+  padding: 0 10px 10px;
   color: var(--chrome-text);
 }
-/* the page draws the pane where there is no Liquid Glass under it */
-[data-platform="mac"]:not([data-glass="liquid"]) [data-testid="sidebar-dock"] [data-testid="sidebar"],
-[data-platform="mac"] [data-testid="sidebar-peek"] [data-testid="sidebar"] {
-  background: var(--pane-css);
-  box-shadow: 0 0 0 0.5px var(--capsule-edge), inset 0 0.5px 0 var(--pane-edge), 0 1px 3px rgba(0, 0, 0, 0.04);
+/* no native window behind the page (the browser preview): the page draws the glass itself */
+[data-platform="mac"][data-glass="none"] [data-testid="sidebar"] { background: rgba(255, 255, 255, 0.35); }
+[data-platform="mac"][data-glass="none"][data-theme="dark"] [data-testid="sidebar"] { background: rgba(255, 255, 255, 0.03); }
+[data-platform="mac"] .mac-toolbar { transition: padding-left var(--mac-slide) var(--ease-std); }
+@media (prefers-reduced-motion: reduce) {
+  [data-platform="mac"] .mac-dock, [data-platform="mac"] .mac-dock > div, [data-platform="mac"] .mac-toolbar { transition: none; }
 }
-[data-platform="mac"][data-glass="none"] [data-testid="sidebar-dock"] [data-testid="sidebar"] { background: rgba(255, 255, 255, 0.55); }
-[data-platform="mac"][data-glass="none"][data-theme="dark"] [data-testid="sidebar-dock"] [data-testid="sidebar"] { background: rgba(255, 255, 255, 0.05); }
-[data-platform="mac"][data-glass="sim"] [data-testid="sidebar-dock"] [data-testid="sidebar"] {
-  -webkit-backdrop-filter: blur(20px) saturate(170%);
-  backdrop-filter: blur(20px) saturate(170%);
-}
-/* the sidebar that floats in while it is folded away: frosted over the page */
-[data-platform="mac"] [data-testid="sidebar-peek"] {
-  top: var(--mac-inset);
-  left: var(--mac-inset);
-  bottom: var(--mac-inset);
-  border-radius: var(--mac-radius);
-  box-shadow: var(--shadow-3);
-}
-[data-platform="mac"] [data-testid="sidebar-peek"] [data-testid="sidebar"] {
-  background: var(--pop-bg);
-  -webkit-backdrop-filter: var(--glass-blur);
-  backdrop-filter: var(--glass-blur);
-}
-[data-platform="mac"] [data-testid="sidebar-edge"] { top: var(--mac-toolbar); }
 /* rows: a little taller, rounder; the selection is the system's neutral pill */
 [data-platform="mac"] [data-testid="sidebar"] [data-nav] { height: 28px; border-radius: var(--sel-radius); padding-inline: 8px; }
 [data-platform="mac"] [data-testid="sidebar"] [data-nav] svg { color: var(--accent-fg); opacity: 0.95; }
@@ -225,17 +218,27 @@
 [data-platform="mac"] .mac-icon-btn:hover { background: var(--hover); color: var(--chrome-text); }
 [data-platform="mac"] .mac-icon-btn:focus-visible { box-shadow: 0 0 0 3px var(--focus); }
 
-/* ---- the content card(s) ---- */
-[data-platform="mac"] .island { border-radius: var(--mac-radius) !important; }
-[data-platform="mac"] .island.bg-panel,
-[data-platform="mac"] .island > .rounded-\[10px\].bg-panel,
-[data-platform="mac"] .island [data-testid="git-head"],
-[data-platform="mac"] .island [data-testid="changes-left"],
-[data-platform="mac"] #git-tabpanel > .rounded-\[10px\].bg-panel,
-[data-platform="mac"] #git-tabpanel.bg-panel {
+/* ---- the page column: opaque, flush with the window's top, right and bottom edges ---- */
+[data-platform="mac"] .mac-content {
+  background: var(--panel);
+  box-shadow: -0.5px 0 0 var(--sep);
+  transition: box-shadow var(--mac-slide) linear;
+}
+[data-platform="mac"] .mac-content[data-flush] { box-shadow: none; }
+[data-platform="mac"] .mac-content > .mac-page > .island { border-radius: 0 !important; }
+/* the pages were laid out for a card with a gap around it: keep that breathing room from the window's right edge */
+[data-platform="mac"] .mac-content:not([data-canvas]) > .mac-page { padding-right: 8px; background: var(--panel); }
+/* the Git page: its islands on a quiet canvas, with gaps */
+[data-platform="mac"] .mac-content[data-canvas] { background: var(--canvas); }
+[data-platform="mac"] .mac-content[data-canvas] > .mac-page { padding: 0 var(--mac-inset) var(--mac-inset); }
+[data-platform="mac"] .mac-content[data-canvas] .island > .rounded-\[10px\].bg-panel,
+[data-platform="mac"] .mac-content[data-canvas] [data-testid="git-head"],
+[data-platform="mac"] .mac-content[data-canvas] [data-testid="changes-left"],
+[data-platform="mac"] .mac-content[data-canvas] #git-tabpanel > .rounded-\[10px\].bg-panel,
+[data-platform="mac"] .mac-content[data-canvas] #git-tabpanel.bg-panel {
   box-shadow: var(--card-shadow);
 }
-[data-platform="mac"] .rounded-\[10px\] { border-radius: 12px; }
+[data-platform="mac"] .rounded-\[10px\] { border-radius: var(--mac-radius); }
 
 /* ---- controls ---- */
 [data-platform="mac"] button[data-btn="primary"] {

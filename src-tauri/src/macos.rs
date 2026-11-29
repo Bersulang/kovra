@@ -1,41 +1,20 @@
 //! The macOS window: what makes Kovra look and behave like a Mac app rather than the Windows build in another frame.
 //!
 //! - **Glass.** The webview is transparent (`tauri.macos.conf.json`: `transparent` + `macOSPrivateApi`). Behind it sits an
-//!   `NSVisualEffectView` the size of the window (behind-window blending: the desktop shows through, blurred), and on macOS 26
-//!   and later an `NSGlassEffectView` (Liquid Glass) exactly under the sidebar. The page tells where the sidebar is
-//!   ([`set_glass`], called on every change of its box); the glass view keeps its left / top / bottom margins while the window is
-//!   resized, so a live resize never shows it lagging behind. Older systems get no glass view: the page then draws the
-//!   sidebar pane itself over the vibrancy (`glass_info().liquid == false`).
+//!   `NSVisualEffectView` the size of the window (sidebar material, behind-window blending: the desktop shows through,
+//!   blurred). The page leaves its sidebar transparent, so the sidebar is the window's own glass, and draws the page column
+//!   opaque over the rest.
 //! - **The menu bar.** A Mac app owns the menu bar: the Kovra / File / Edit / View / Environment / Window / Help menus in the
 //!   interface language. Items with a shortcut are sent to the page as that key press (event `menu`), so a menu item and
 //!   its key go through the very same code; the Edit menu is the system's, which is what makes ⌘C / ⌘V / ⌘A work in fields.
 //! - **Quitting** (⌘Q, the Dock's 「退出」) stops the services first, like the tray's 「退出」.
 
 use serde::Serialize;
-use std::cell::RefCell;
 use tauri::menu::{IsMenuItem, Menu, MenuItem, PredefinedMenuItem, Submenu};
 use tauri::{AppHandle, Emitter, WebviewWindow};
 
-use objc2::rc::Retained;
 use objc2::MainThreadMarker;
-use objc2_app_kit::{
-    NSAppKitVersionNumber, NSAutoresizingMaskOptions, NSGlassEffectView, NSGlassEffectViewStyle, NSView, NSVisualEffectBlendingMode,
-    NSVisualEffectMaterial, NSVisualEffectState, NSVisualEffectView, NSWindowOrderingMode,
-};
-use objc2_foundation::{NSPoint, NSRect, NSSize};
-
-/// `NSAppKitVersionNumber` of macOS 26.0, the first with `NSGlassEffectView`.
-const APPKIT_26: f64 = 2685.0;
-
-struct Views {
-    backdrop: Retained<NSVisualEffectView>,
-    glass: Option<Retained<NSGlassEffectView>>,
-}
-
-thread_local! {
-    // AppKit views live on the main thread; every access below runs there.
-    static VIEWS: RefCell<Option<Views>> = const { RefCell::new(None) };
-}
+use objc2_app_kit::{NSAutoresizingMaskOptions, NSView, NSVisualEffectBlendingMode, NSVisualEffectMaterial, NSVisualEffectState, NSVisualEffectView, NSWindowOrderingMode};
 
 /// What the page needs to know to draw the right chrome.
 #[derive(Debug, Clone, Copy, Serialize)]
@@ -43,15 +22,8 @@ thread_local! {
 pub struct GlassInfo {
     /// The window has the native backdrop (vibrancy) behind the page.
     pub vibrancy: bool,
-    /// Liquid Glass (macOS 26+) is drawn under the sidebar: the page leaves that pane transparent.
-    pub liquid: bool,
     /// macOS major version (14, 15, 26, ...).
     pub os_major: u32,
-}
-
-fn liquid_supported() -> bool {
-    // SAFETY: a plain read of an AppKit constant.
-    unsafe { NSAppKitVersionNumber >= APPKIT_26 }
 }
 
 fn os_major() -> u32 {
@@ -59,7 +31,7 @@ fn os_major() -> u32 {
     v.majorVersion as u32
 }
 
-/// Put the backdrop (and, where there is Liquid Glass, the sidebar's glass) behind the webview. Called once, at start.
+/// Put the backdrop behind the webview. Called once, at start; it fills the window and follows its size by itself.
 pub fn install(window: &WebviewWindow) {
     let Ok(ptr) = window.ns_view() else { return };
     let ptr = ptr as usize;
@@ -67,79 +39,17 @@ pub fn install(window: &WebviewWindow) {
         let Some(mtm) = MainThreadMarker::new() else { return };
         // SAFETY: tauri hands out the window's content view, alive for as long as the window.
         let content: &NSView = unsafe { &*(ptr as *const NSView) };
-        let bounds = content.bounds();
-        let fill = NSAutoresizingMaskOptions::ViewWidthSizable | NSAutoresizingMaskOptions::ViewHeightSizable;
-
-        let backdrop = NSVisualEffectView::initWithFrame(mtm.alloc(), bounds);
+        let backdrop = NSVisualEffectView::initWithFrame(mtm.alloc(), content.bounds());
         backdrop.setMaterial(NSVisualEffectMaterial::Sidebar);
         backdrop.setBlendingMode(NSVisualEffectBlendingMode::BehindWindow);
         backdrop.setState(NSVisualEffectState::FollowsWindowActiveState);
-        backdrop.setAutoresizingMask(fill);
+        backdrop.setAutoresizingMask(NSAutoresizingMaskOptions::ViewWidthSizable | NSAutoresizingMaskOptions::ViewHeightSizable);
         content.addSubview_positioned_relativeTo(&backdrop, NSWindowOrderingMode::Below, None);
-
-        let glass = liquid_supported().then(|| {
-            let g = NSGlassEffectView::initWithFrame(mtm.alloc(), NSRect::new(NSPoint::new(0.0, 0.0), NSSize::new(0.0, 0.0)));
-            g.setStyle(NSGlassEffectViewStyle::Regular);
-            g.setCornerRadius(18.0);
-            g.setHidden(true);
-            content.addSubview_positioned_relativeTo(&g, NSWindowOrderingMode::Above, Some(&backdrop));
-            g
-        });
-        VIEWS.with(|v| *v.borrow_mut() = Some(Views { backdrop, glass }));
-    });
-}
-
-/// The sidebar's box in page pixels (= points: the page is never zoomed), or `None` while it is folded away.
-#[derive(Debug, Clone, Copy, serde::Deserialize)]
-pub struct GlassRect {
-    pub x: f64,
-    pub y: f64,
-    pub w: f64,
-    pub h: f64,
-    pub radius: f64,
-}
-
-/// Move the sidebar's Liquid Glass under the sidebar's box (or hide it).
-pub fn set_glass(window: &WebviewWindow, rect: Option<GlassRect>) {
-    let _ = window.run_on_main_thread(move || {
-        VIEWS.with(|v| {
-            let v = v.borrow();
-            let Some(glass) = v.as_ref().and_then(|v| v.glass.as_ref()) else { return };
-            let Some(r) = rect.filter(|r| r.w > 0.0 && r.h > 0.0) else {
-                glass.setHidden(true);
-                return;
-            };
-            let Some(parent) = (unsafe { glass.superview() }) else { return };
-            let height = parent.bounds().size.height;
-            // AppKit's y axis points up unless the view says otherwise
-            let y = if parent.isFlipped() { r.y } else { height - r.y - r.h };
-            glass.setFrame(NSRect::new(NSPoint::new(r.x, y), NSSize::new(r.w, r.h)));
-            glass.setCornerRadius(r.radius);
-            // left, top and bottom margins stay; the height follows the window
-            glass.setAutoresizingMask(NSAutoresizingMaskOptions::ViewHeightSizable | NSAutoresizingMaskOptions::ViewMaxXMargin);
-            glass.setHidden(false);
-        });
     });
 }
 
 pub fn glass_info() -> GlassInfo {
-    GlassInfo { vibrancy: true, liquid: liquid_supported(), os_major: os_major() }
-}
-
-/// Make the backdrop drop out (a fully opaque window, e.g. while "Reduce transparency" makes the page draw its own fill).
-pub fn set_backdrop_visible(window: &WebviewWindow, visible: bool) {
-    let _ = window.run_on_main_thread(move || {
-        VIEWS.with(|v| {
-            if let Some(v) = v.borrow().as_ref() {
-                v.backdrop.setHidden(!visible);
-                if let Some(g) = &v.glass {
-                    if !visible {
-                        g.setHidden(true);
-                    }
-                }
-            }
-        });
-    });
+    GlassInfo { vibrancy: true, os_major: os_major() }
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
