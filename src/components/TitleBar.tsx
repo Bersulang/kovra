@@ -1,0 +1,150 @@
+import { Check, ChevronDown, FolderPlus, PanelLeft, Plus, Search, SquarePen } from "lucide-react";
+import { useEffect, useState } from "react";
+import { useTermFocus } from "../lib/hooks";
+import { keys } from "../lib/format";
+import { useStore } from "../lib/store";
+import { closeWindow, hasWindowControls, minimize, showSystemMenu, startDragging, toggleMaximize, watchMaximized } from "../lib/window";
+import { Button } from "./Button";
+import { LogoTile } from "./Logo";
+import { MenuButton } from "./Menu";
+import { peekEnter, peekLeave } from "./SidebarDock";
+import { t } from "../lib/i18n";
+
+/** Mouse down on empty bar space drags the window, a double click maximises / restores it (buttons and fields are left alone). */
+function dragProps() {
+  if (!hasWindowControls) return {};
+  return {
+    onMouseDown: (e: React.MouseEvent) => {
+      if (e.button !== 0 || (e.target as Element).closest("button, input, a, [role=menuitem], [data-nodrag]")) return;
+      if (e.detail === 2) void toggleMaximize();
+      else void startDragging();
+    },
+  };
+}
+
+const WC = "flex h-10 w-[46px] items-center justify-center text-fg outline-none hover:bg-[var(--wc-hover)] focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-[var(--focus)]";
+
+function WindowControls() {
+  const [max, setMax] = useState(false);
+  useEffect(() => watchMaximized(setMax), []);
+  return (
+    <div className="ml-1 flex shrink-0" data-testid="window-controls" role="group" aria-label={t("窗口控制")}>
+      <button type="button" aria-label={t("最小化")} title={t("最小化")} data-testid="wc-min" onClick={() => void minimize()} className={WC}>
+        <svg width="10" height="10" viewBox="0 0 10 10" aria-hidden>
+          <path d="M0 5.5h10" stroke="currentColor" strokeWidth="1" fill="none" />
+        </svg>
+      </button>
+      <button type="button" aria-label={max ? t("还原") : t("最大化")} title={max ? t("还原") : t("最大化")} data-testid="wc-max" data-state={max ? "maximized" : "normal"} onClick={() => void toggleMaximize()} className={WC}>
+        {max ? (
+          <svg width="10" height="10" viewBox="0 0 10 10" aria-hidden>
+            <path d="M2.5 2.5V.5h7v7h-2M.5 2.5h7v7h-7z" stroke="currentColor" strokeWidth="1" fill="none" />
+          </svg>
+        ) : (
+          <svg width="10" height="10" viewBox="0 0 10 10" aria-hidden>
+            <rect x="0.5" y="0.5" width="9" height="9" stroke="currentColor" strokeWidth="1" fill="none" />
+          </svg>
+        )}
+      </button>
+      <button type="button" aria-label={t("关闭")} title={t("关闭")} data-testid="wc-close" onClick={() => void closeWindow()} className={`${WC} hover:!bg-[var(--wc-close-hover)] hover:!text-white`}>
+        <svg width="10" height="10" viewBox="0 0 10 10" aria-hidden>
+          <path d="M0 0l10 10M10 0L0 10" stroke="currentColor" strokeWidth="1" fill="none" />
+        </svg>
+      </button>
+    </div>
+  );
+}
+
+/**
+ * The integrated header: project, search, new environment and, inside
+ * Tauri, the window buttons. It is a div with role=banner (the pages keep the first header element).
+ */
+export function TitleBar() {
+  const { projects, projectId, selectProject, setAddProject, setProjectSettings, setPaletteOpen, setNewEnv, sidebarHidden, setSidebarHidden } = useStore();
+  const project = projects.find((p) => p.id === projectId);
+  const inTerm = useTermFocus();
+  // Alt+Space opens the system menu of the window (a window without a native frame has none of its own)
+  useEffect(() => {
+    if (!hasWindowControls) return;
+    const f = (e: KeyboardEvent) => {
+      if (e.altKey && e.code === "Space" && !e.ctrlKey && !e.metaKey && !e.shiftKey) {
+        e.preventDefault();
+        void showSystemMenu();
+      }
+    };
+    window.addEventListener("keydown", f);
+    return () => window.removeEventListener("keydown", f);
+  }, []);
+  const has = projects.length > 0;
+  return (
+    <div role="banner" data-testid="titlebar" className="flex h-10 shrink-0 select-none items-center gap-1 pl-1.5" {...dragProps()}>
+      {has && (
+        <button
+          type="button"
+          data-testid="sidebar-toggle"
+          aria-label={sidebarHidden ? t("显示侧栏") : t("隐藏侧栏")}
+          aria-pressed={!sidebarHidden}
+          data-tip={sidebarHidden ? t("显示侧栏") : t("隐藏侧栏")}
+          data-kbd={keys("Ctrl", "B")}
+          onClick={() => setSidebarHidden(!sidebarHidden)}
+          onMouseEnter={() => sidebarHidden && peekEnter()}
+          onMouseLeave={() => sidebarHidden && peekLeave()}
+          className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-muted outline-none hover:bg-hover hover:text-fg focus-visible:outline-2 focus-visible:outline-[var(--focus)]"
+        >
+          <PanelLeft size={16} />
+        </button>
+      )}
+      {has && (
+        <MenuButton
+          label={t("切换项目")}
+          align="start"
+          items={[
+            ...projects.map((p) => ({
+              id: `p-${p.id}`,
+              label: p.name,
+              icon: p.id === projectId ? <Check size={14} /> : undefined,
+              onSelect: () => {
+                if (p.id === projectId) return;
+                useStore.getState().guard(() => void selectProject(p.id));
+              },
+            })),
+            { separator: true },
+            { id: "project-settings", label: t("项目设置"), icon: <SquarePen size={14} />, onSelect: () => setProjectSettings(true) },
+            { id: "add-project", label: t("添加项目"), icon: <FolderPlus size={14} />, onSelect: () => setAddProject(true) },
+          ]}
+          className="flex h-7 max-w-[220px] shrink-0 items-center gap-2 rounded-md px-1.5 text-left hover:bg-hover"
+        >
+          <LogoTile size={18} />
+          <span className="min-w-0 truncate text-[13px] font-semibold" data-testid="project-name">
+            {project?.name ?? t("项目")}
+          </span>
+          <span className="sr-only">{project ? t("{reposCount} 个仓库", { reposCount: project.repos.length }) : ""}</span>
+          <ChevronDown size={13} className="shrink-0 text-faint" />
+        </MenuButton>
+      )}
+      <span className="min-w-0 flex-1" />
+      {has && (
+        <button
+          type="button"
+          data-testid="palette-trigger"
+          aria-label={t("搜索或执行命令")}
+          onClick={() => setPaletteOpen(true)}
+          className="flex h-7 w-[360px] min-w-0 shrink items-center gap-2 rounded-lg bg-hover px-2.5 text-left outline-none hover:bg-sel focus-visible:outline-2 focus-visible:outline-[var(--focus)] max-[1000px]:w-[240px]"
+          style={{ color: "var(--text2)" }}
+        >
+          <Search size={13} className="shrink-0" />
+          <span className="min-w-0 flex-1 truncate">{t("搜索或执行命令")}</span>
+          <span className="shrink-0 text-[11px]" data-testid="palette-keys">
+            {inTerm ? keys("Ctrl", "Shift", "P") : keys("Ctrl", "K")}
+          </span>
+        </button>
+      )}
+      <span className="min-w-0 flex-1" />
+      {has && (
+        <Button className="hdr-btn shrink-0 !h-7" data-nodrag title={t("新建环境 ({keys})", { keys: keys("Ctrl", "N") })} aria-label={t("新建环境")} data-testid="new-env-btn" onClick={() => setNewEnv(true)}>
+          <Plus size={13} /> <span className="lbl">{t("新建环境")}</span>
+        </Button>
+      )}
+      {hasWindowControls ? <WindowControls /> : <span className="w-2 shrink-0" />}
+    </div>
+  );
+}

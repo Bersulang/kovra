@@ -1,0 +1,5 @@
+node_modules
+dist
+.astro
+# earlier design drafts, kept locally for reference
+_archive

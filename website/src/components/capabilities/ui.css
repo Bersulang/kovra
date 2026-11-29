@@ -1,0 +1,50 @@
+/* shared pieces of the app replicas (everything lives under .app-ui, the app's own dark theme) */
+.app-ui.k-win {
+  position: relative;
+  border-radius: 14px;
+  background: var(--panel);
+  overflow: hidden;
+  isolation: isolate;
+  box-shadow: 0 0 0 1px rgba(13, 13, 15, 0.9), 0 0 0 2px rgba(255, 255, 255, 0.06), 0 2px 4px rgba(13, 13, 15, 0.08), 0 24px 48px -20px rgba(13, 13, 15, 0.35), 0 60px 110px -40px rgba(13, 13, 15, 0.45);
+  font-size: 13px;
+  line-height: 20px;
+  text-align: left;
+}
+.app-ui * { box-sizing: border-box; }
+.app-ui svg { display: block; flex: none; }
+.app-ui .tnum { font-variant-numeric: tabular-nums; }
+.app-ui .k-faint { color: var(--muted); }
+.app-ui .k-dot { flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--ok-solid); }
+.app-ui .k-dot.bad { background: var(--bad-solid); }
+.app-ui .k-dot.idle { background: transparent; box-shadow: inset 0 0 0 1.5px var(--idle); }
+.app-ui .k-dot.run { background: transparent; border: 1.5px solid var(--warn-solid); border-top-color: transparent; animation: k-spin 0.9s linear infinite; animation-play-state: paused; }
+.app-ui .k-dot.ext { background: var(--ext-solid); }
+[data-live] .k-dot.run { animation-play-state: running; }
+@keyframes k-spin { to { transform: rotate(360deg); } }
+
+.app-ui .k-btn {
+  display: inline-flex; align-items: center; justify-content: center; gap: 4px; height: 24px; padding: 0 10px; border-radius: 6px;
+  border: 1px solid var(--line2); background: var(--panel); color: var(--text); font: inherit; font-size: 12px; line-height: 1; white-space: nowrap;
+}
+.app-ui .k-btn.pri { background: var(--accent); border-color: transparent; color: var(--on-accent); font-weight: 600; }
+.app-ui .k-btn.err { color: var(--bad); }
+.app-ui .k-btn.sm { height: 22px; padding: 0 8px; }
+.app-ui .k-ico { display: inline-flex; align-items: center; justify-content: center; width: 28px; height: 28px; border-radius: 6px; color: var(--muted); }
+.app-ui .k-ico.acc { color: var(--accent); }
+.app-ui .k-tag { display: inline-block; padding: 0 5px; border-radius: 4px; font-size: 11px; line-height: 17px; white-space: nowrap; }
+.app-ui .k-tag.warn { background: var(--warn-bg); color: var(--warn); }
+.app-ui .k-tag.bad { background: var(--bad-bg); color: var(--bad); }
+.app-ui .k-tag.idle { background: var(--hover); color: var(--text2); box-shadow: inset 0 0 0 1px var(--line2); }
+.app-ui .k-input { height: 28px; display: flex; align-items: center; gap: 6px; padding: 0 8px; border-radius: 6px; border: 1px solid var(--line2); background: var(--panel); color: var(--muted); font-size: 12px; }
+.app-ui .k-cb { flex: none; width: 15px; height: 15px; border-radius: 4px; box-shadow: inset 0 0 0 1.5px var(--line-strong); color: var(--on-accent); display: grid; place-items: center; }
+.app-ui .k-cb.on { background: var(--accent); box-shadow: none; }
+
+/* entrance: armed by capabilities.ts (never without JS), then revealed when the crop scrolls in */
+[data-armed] [data-a] { opacity: 0; transform: translateY(8px); }
+[data-armed][data-in] [data-a] { opacity: 1; transform: none; transition: opacity 0.6s var(--ease), transform 0.7s var(--ease); transition-delay: calc(var(--i, 0) * 75ms + var(--t, 0ms)); }
+[data-armed] .k-sp .l { stroke-dashoffset: 1; }
+[data-armed] .k-sp .a { opacity: 0; }
+[data-armed][data-in] .k-sp .l { stroke-dashoffset: 0; transition: stroke-dashoffset 1.5s cubic-bezier(0.3, 0.7, 0.2, 1); transition-delay: calc(var(--i, 0) * 75ms + 300ms); }
+[data-armed][data-in] .k-sp .a { opacity: 1; transition: opacity 1s ease; transition-delay: calc(var(--i, 0) * 75ms + 1100ms); }
+.k-sp .l { stroke-dasharray: 1; fill: none; stroke-width: 1.4; stroke-linecap: round; stroke-linejoin: round; }
+.k-sp .a { stroke: none; }

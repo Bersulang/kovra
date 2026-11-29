@@ -1,0 +1,477 @@
+---
+import Base from "../layouts/Base.astro";
+import Stage from "../components/download/Stage.astro";
+import { icons } from "../components/Icons";
+import { RELEASES_URL, REPO_URL, VERSION } from "../site";
+import { getLocale, localePath } from "../i18n";
+
+const locale = getLocale(Astro.url);
+const isEn = locale === "en";
+const DATE = "2026-11-28";
+---
+
+<Base
+  title={isEn ? "Download Kovra" : "下载 Kovra"}
+  description={
+    isEn
+      ? `Download Kovra ${VERSION} for Windows 10 / 11 (x64). Free and open source.`
+      : `下载 Kovra ${VERSION}，支持 Windows 10 / 11（x64）。免费开源。`
+  }
+>
+  <script is:inline>
+    document.documentElement.classList.add("dl-js");
+  </script>
+
+  <section class="dl" data-dl>
+    <div class="wrap grid">
+      <div class="copy">
+        <h1 class="h" data-h>{isEn ? "Download Kovra" : "下载 Kovra"}</h1>
+        <p class="lead" data-in>{isEn ? "The control center for local development. Free and open source." : "本地开发的控制中枢。免费开源。"}</p>
+
+        <div class="cta" data-in data-cta>
+          <a class="get btn btn-ink" href={RELEASES_URL} target="_blank" rel="noopener" data-get>
+            <span class="sheen" aria-hidden="true"></span>
+            <span class="in" data-get-in>
+              <Fragment set:html={icons.windows} />
+              <span>{isEn ? "Download for Windows" : "下载 Windows 版"}</span>
+            </span>
+          </a>
+          <p class="meta mono" data-meta>
+            <span>v{VERSION}</span><i></i><span>{DATE}</span><i></i><span>Windows 10 / 11</span><i></i><span>x64</span>
+          </p>
+          <p class="mac" data-mac hidden>
+            {isEn ? "You're on macOS. The macOS build is coming soon; the Windows build is below." : "检测到 macOS。macOS 版即将推出，目前可下载 Windows 版。"}
+          </p>
+        </div>
+
+        <ul class="plats" data-in aria-label={isEn ? "Platforms" : "平台"}>
+          <li class="p on" data-plat="win">
+            <Fragment set:html={icons.windows} />
+            <b>Windows</b>
+            <em><i class="dot"></i>{isEn ? "Available" : "可下载"}</em>
+          </li>
+          <li class="p soon" data-plat="mac">
+            <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12.152 6.896c-.948 0-2.415-1.078-3.96-1.04-2.04.027-3.91 1.183-4.961 3.014-2.117 3.675-.546 9.103 1.519 12.09 1.013 1.454 2.208 3.09 3.792 3.039 1.52-.065 2.09-.987 3.935-.987 1.831 0 2.35.987 3.96.948 1.637-.026 2.676-1.48 3.676-2.948 1.156-1.688 1.636-3.325 1.662-3.415-.039-.013-3.182-1.221-3.22-4.857-.026-3.04 2.48-4.494 2.597-4.559-1.429-2.09-3.623-2.324-4.39-2.376-2-.156-3.675 1.09-4.61 1.09zM15.53 3.83c.843-1.012 1.4-2.427 1.245-3.83-1.207.052-2.662.805-3.532 1.818-.78.896-1.454 2.338-1.273 3.714 1.338.104 2.715-.688 3.559-1.701"/></svg>
+            <b>macOS</b>
+            <em>{isEn ? "Coming soon" : "即将推出"}</em>
+          </li>
+        </ul>
+
+        <p class="note" data-in>
+          {
+            isEn ? (
+              <>
+                Installer is not code-signed. If SmartScreen appears, choose <b>More info → Run anyway</b>.
+              </>
+            ) : (
+              <>
+                安装包暂未代码签名，若出现 SmartScreen 提示，点「<b>更多信息 → 仍要运行</b>」。
+              </>
+            )
+          }
+        </p>
+
+        <nav class="links" data-in>
+          <a href={`${REPO_URL}/releases`} target="_blank" rel="noopener">{isEn ? "All releases" : "所有版本"}</a>
+          <a href={localePath("/changelog/", locale)}>{isEn ? "Changelog" : "更新日志"}</a>
+          <a href={localePath("/docs/", locale)}>{isEn ? "Docs" : "文档"}</a>
+        </nav>
+      </div>
+
+      <div class="art"><Stage /></div>
+    </div>
+  </section>
+</Base>
+
+<script>
+  import gsap from "gsap";
+  import { SplitText } from "gsap/SplitText";
+  gsap.registerPlugin(SplitText);
+
+  const reduced = matchMedia("(prefers-reduced-motion: reduce)").matches;
+  const fine = matchMedia("(hover: hover) and (pointer: fine)").matches;
+  const $ = <T extends Element = HTMLElement>(s: string) => document.querySelector<T>(s)!;
+  const $$ = <T extends Element = HTMLElement>(s: string) => [...document.querySelectorAll<T>(s)];
+
+  // ---- OS detection: honest about macOS ----
+  const plat = (navigator as Navigator & { userAgentData?: { platform?: string } }).userAgentData?.platform || navigator.platform || "";
+  const isMac = /mac/i.test(plat) || /Macintosh/.test(navigator.userAgent);
+  if (isMac && !/iPhone|iPad/.test(navigator.userAgent)) {
+    $("[data-meta]").hidden = true;
+    $("[data-mac]").hidden = false;
+    $("[data-plat='mac']").classList.add("here");
+  }
+
+  const root = $("[data-dl]");
+  const h = $("[data-h]");
+  const stage = $("[data-stage]");
+  const reveal = () => root.classList.add("dl-show"); // failsafe: never leave the page hidden
+  const fail = setTimeout(reveal, 3500);
+
+  if (reduced) {
+    reveal();
+    clearTimeout(fail);
+  } else {
+    const ins = $$("[data-in]");
+    const icon = $("[data-icon]");
+    const halo = $$("[data-halo], [data-halo-b]");
+    const ground = $("[data-ground]");
+    const gloss = $("[data-gloss]");
+    const float = $("[data-float]");
+    const tilt = $("[data-tilt]");
+
+    gsap.set(ins, { autoAlpha: 0, y: 18 });
+    gsap.set(icon, { autoAlpha: 0, y: 90, scale: 0.84, rotate: -4, filter: "blur(10px)" });
+    gsap.set(halo, { autoAlpha: 0, scale: 0.55 });
+    gsap.set(ground, { autoAlpha: 0, scaleX: 0.5 });
+    gsap.set(h, { opacity: 1 });
+
+    const split = SplitText.create(h, { type: "lines", mask: "lines", autoSplit: true });
+    (split.masks as HTMLElement[]).forEach((m) => {
+      m.style.paddingBlock = "0.14em";
+      m.style.marginBlock = "-0.14em";
+    });
+
+    const tl = gsap.timeline({ defaults: { ease: "expo.out" }, delay: 0.1 });
+    tl.from(split.lines, { yPercent: 112, filter: "blur(8px)", duration: 1.2, stagger: 0.08, clearProps: "filter" }, 0.05)
+      .to(halo, { autoAlpha: 1, scale: 1, duration: 2, stagger: 0.15 }, 0.1)
+      .to(ground, { autoAlpha: 1, scaleX: 1, duration: 1.6 }, 0.35)
+      .to(icon, { autoAlpha: 1, y: 0, scale: 1, rotate: 0, filter: "blur(0px)", duration: 1.5, clearProps: "filter" }, 0.2)
+      .fromTo(gloss, { "--gp": "100%" }, { "--gp": "0%", duration: 1.8, ease: "power2.inOut" }, 0.9)
+      .to(ins[0], { autoAlpha: 1, y: 0, duration: 1 }, 0.35)
+      .to(ins[1], { autoAlpha: 1, y: 0, duration: 1 }, 0.5)
+      .from("[data-get]", { scale: 0.86, duration: 1.3, ease: "elastic.out(1, 0.7)" }, 0.55)
+      .to(ins.slice(2), { autoAlpha: 1, y: 0, duration: 0.9, stagger: 0.09 }, 0.7)
+      .call(() => {
+        clearTimeout(fail);
+        reveal();
+        idle();
+      }, [], 1.3);
+
+    // ---- idle: float, breathe, slow halo ----
+    function idle() {
+      gsap.to(float, { y: -14, rotate: 0.6, duration: 3.6, ease: "sine.inOut", yoyo: true, repeat: -1 });
+      gsap.to(ground, { scaleX: 0.84, opacity: 0.6, duration: 3.6, ease: "sine.inOut", yoyo: true, repeat: -1 });
+      gsap.to("[data-halo]", { rotate: 360, duration: 46, ease: "none", repeat: -1 });
+      gsap.to("[data-halo-b]", { rotate: -360, duration: 62, ease: "none", repeat: -1 });
+    }
+
+    // ---- pointer: the icon turns toward the cursor, the gloss follows ----
+    if (fine) {
+      const rx = gsap.quickTo(tilt, "rotationX", { duration: 0.9, ease: "power3.out" });
+      const ry = gsap.quickTo(tilt, "rotationY", { duration: 0.9, ease: "power3.out" });
+      const gp = gsap.quickTo(gloss, "--gp", { duration: 0.9, ease: "power3.out" });
+      addEventListener("pointermove", (e) => {
+        const nx = e.clientX / innerWidth - 0.5;
+        const ny = e.clientY / innerHeight - 0.5;
+        ry(nx * 16);
+        rx(-ny * 12);
+        gp(60 - nx * 80);
+      });
+
+      // ---- the primary button: magnetic pull, label parallax ----
+      const btn = $("[data-get]");
+      const label = $("[data-get-in]");
+      const bx = gsap.quickTo(btn, "x", { duration: 0.6, ease: "power3.out" });
+      const by = gsap.quickTo(btn, "y", { duration: 0.6, ease: "power3.out" });
+      const lx = gsap.quickTo(label, "x", { duration: 0.6, ease: "power3.out" });
+      const ly = gsap.quickTo(label, "y", { duration: 0.6, ease: "power3.out" });
+      addEventListener("pointermove", (e) => {
+        const r = btn.getBoundingClientRect();
+        const dx = e.clientX - (r.left + r.width / 2);
+        const dy = e.clientY - (r.top + r.height / 2);
+        if (Math.hypot(dx, dy) < 120) {
+          bx(dx * 0.22);
+          by(dy * 0.3);
+          lx(dx * 0.08);
+          ly(dy * 0.12);
+        } else {
+          bx(0);
+          by(0);
+          lx(0);
+          ly(0);
+        }
+      });
+      btn.addEventListener("pointerleave", () => {
+        bx(0);
+        by(0);
+        lx(0);
+        ly(0);
+      });
+    }
+  }
+</script>
+
+<style>
+  .dl {
+    min-height: 100svh;
+    display: flex;
+    align-items: center;
+    padding: 96px 0 56px;
+    overflow: clip;
+  }
+  .grid {
+    display: grid;
+    grid-template-columns: minmax(0, 1.05fr) minmax(0, 0.95fr);
+    align-items: center;
+    gap: 24px;
+  }
+  .copy {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    padding-left: clamp(0px, 3vw, 56px);
+  }
+  .art {
+    display: grid;
+    place-items: center;
+  }
+
+  .h {
+    margin: 0;
+    font-size: clamp(48px, 6.2vw, 92px);
+    line-height: 1.06;
+    letter-spacing: -0.04em;
+    font-weight: 680;
+  }
+  .lead {
+    margin: 18px 0 0;
+    font-size: clamp(16px, 1.4vw, 20px);
+    color: var(--ink-2);
+  }
+
+  .cta {
+    margin-top: 40px;
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 16px;
+  }
+  .get {
+    height: 66px;
+    padding: 0 40px;
+    font-size: 18px;
+    letter-spacing: -0.01em;
+    overflow: hidden;
+    isolation: isolate;
+    box-shadow:
+      0 1px 0 rgba(255, 255, 255, 0.14) inset,
+      0 18px 40px -14px rgba(13, 13, 15, 0.55),
+      0 4px 10px -4px rgba(13, 13, 15, 0.3);
+    transition: box-shadow 0.4s var(--ease), background 0.25s, scale 0.25s var(--ease);
+  }
+  .get:hover {
+    transform: none; /* the pull is driven by script */
+    background: #17171b;
+    box-shadow:
+      0 1px 0 rgba(255, 255, 255, 0.18) inset,
+      0 26px 54px -16px rgba(13, 13, 15, 0.6),
+      0 6px 14px -4px rgba(13, 13, 15, 0.3);
+  }
+  .get:active {
+    scale: 0.965;
+    box-shadow:
+      0 1px 0 rgba(255, 255, 255, 0.1) inset,
+      0 8px 18px -10px rgba(13, 13, 15, 0.5);
+  }
+  .get:focus-visible {
+    outline: 2px solid var(--e0);
+    outline-offset: 4px;
+  }
+  .get .in {
+    display: inline-flex;
+    align-items: center;
+    gap: 12px;
+  }
+  .get :global(svg) {
+    width: 20px;
+    height: 20px;
+  }
+  /* sheen: a soft band that crosses the button on hover */
+  .sheen {
+    position: absolute;
+    inset: 0;
+    z-index: -1;
+    background: linear-gradient(105deg, transparent 35%, rgba(255, 255, 255, 0.22) 50%, transparent 65%);
+    transform: translateX(-120%);
+  }
+  .get:hover .sheen {
+    transform: translateX(120%);
+    transition: transform 0.9s var(--ease);
+  }
+
+  .meta {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 9px;
+    margin: 0;
+    font-size: 12.5px;
+    color: var(--ink-3);
+  }
+  .meta i {
+    width: 3px;
+    height: 3px;
+    border-radius: 50%;
+    background: var(--rule-2);
+  }
+  .mac {
+    margin: 0;
+    max-width: 380px;
+    font-size: 13.5px;
+    line-height: 1.55;
+    color: var(--ink-2);
+  }
+  .mac[hidden],
+  .meta[hidden] {
+    display: none;
+  }
+
+  .plats {
+    list-style: none;
+    margin: 36px 0 0;
+    padding: 0;
+    display: flex;
+    gap: 10px;
+  }
+  .p {
+    display: inline-flex;
+    align-items: center;
+    gap: 9px;
+    height: 40px;
+    padding: 0 16px 0 13px;
+    border-radius: 999px;
+    font-size: 13.5px;
+    color: var(--ink-3);
+    box-shadow: 0 0 0 1px var(--rule-2) inset;
+  }
+  .p :global(svg) {
+    width: 15px;
+    height: 15px;
+  }
+  .p b {
+    font-weight: 600;
+  }
+  .p em {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    font-style: normal;
+    font-size: 12.5px;
+  }
+  .p.on {
+    color: var(--ink);
+    background: var(--card);
+    box-shadow:
+      0 0 0 1px var(--rule-2) inset,
+      0 6px 16px -10px rgba(13, 13, 15, 0.2);
+  }
+  .p.on em {
+    color: var(--ink-2);
+  }
+  .dot {
+    width: 6px;
+    height: 6px;
+    border-radius: 50%;
+    background: var(--ok);
+    box-shadow: 0 0 0 3px color-mix(in srgb, var(--ok) 20%, transparent);
+  }
+  .p.soon {
+    box-shadow: 0 0 0 1px var(--rule-2) inset;
+    background: transparent;
+  }
+  .p.soon.here {
+    color: var(--ink-2);
+    box-shadow: 0 0 0 1px var(--e2) inset;
+  }
+
+  .note {
+    margin: 22px 0 0;
+    max-width: 540px;
+    font-size: 12.5px;
+    line-height: 1.6;
+    color: var(--ink-3);
+  }
+  .note :global(b) {
+    font-weight: 600;
+    color: var(--ink-2);
+  }
+
+  .links {
+    margin-top: 26px;
+    display: flex;
+    gap: 22px;
+    font-size: 14px;
+  }
+  .links a {
+    position: relative;
+    color: var(--ink-2);
+    transition: color 0.2s;
+  }
+  .links a::after {
+    content: "";
+    position: absolute;
+    left: 0;
+    right: 0;
+    bottom: -3px;
+    height: 1px;
+    background: currentColor;
+    transform: scaleX(0);
+    transform-origin: 0 50%;
+    transition: transform 0.45s var(--ease);
+  }
+  .links a:hover {
+    color: var(--ink);
+  }
+  .links a:hover::after {
+    transform: scaleX(1);
+  }
+
+  /* hidden until the entrance runs; the failsafe class (or no JS) shows everything */
+  :global(html.dl-js) .h {
+    opacity: 0;
+  }
+  :global(html.dl-js) .dl:not(.dl-show) [data-in] {
+    visibility: hidden;
+  }
+
+  @media (max-width: 960px) {
+    .dl {
+      padding: 100px 0 48px;
+      align-items: flex-start;
+    }
+    .grid {
+      grid-template-columns: minmax(0, 1fr);
+      gap: 8px;
+    }
+    .art {
+      order: -1;
+    }
+    .copy {
+      align-items: center;
+      text-align: center;
+      padding-left: 0;
+    }
+    .cta {
+      align-items: center;
+    }
+    .meta {
+      justify-content: center;
+    }
+    .mac {
+      text-align: center;
+    }
+    .note {
+      text-align: center;
+    }
+  }
+  @media (max-width: 480px) {
+    .get {
+      width: 100%;
+      padding: 0 20px;
+    }
+    .cta {
+      width: 100%;
+    }
+  }
+</style>

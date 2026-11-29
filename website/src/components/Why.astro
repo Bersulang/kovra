@@ -1,0 +1,806 @@
+---
+/**
+ * "为什么需要 Kovra": three pains of running AI-parallel worktrees. Left, an editorial chapter stage (rolling index,
+ * quiet chapter switcher, and clean typography directly on paper); right, a terminal (the app's dark replica style)
+ * that replays the failure line by line, then a Kovra card settles over its corner with the fix.
+ * Switched by scrolling (pinned on wide screens), see scripts/why.ts.
+ */
+import "../styles/app-ui.css";
+import { ic } from "./capabilities/lib";
+import { getLocale } from "../i18n";
+
+const isEn = getLocale(Astro.url) === "en";
+
+type Line = { k: "p" | "d" | "g" | "e" | "w" | "n" | "s"; x: string };
+type Row = { c: string; label: string; val: string; tone?: "ok" | "warn" | "mute" };
+type Tab = {
+  id: string;
+  n: string;
+  label: string;
+  color: string;
+  headline: string;
+  desc: string;
+  fix: string;
+  winTitle: string;
+  lines: Line[];
+  card: { title: string; rows: Row[]; note?: string };
+};
+
+const tabs: Tab[] = isEn
+  ? [
+      {
+        id: "port",
+        n: "01",
+        label: "Port Clashes",
+        color: "var(--e2)",
+        headline: "Two branches both want 3000.|The second one crashes.",
+        desc: "AI agents let you run multiple worktrees at once, yet every frontend defaults to 3000 and every API to 8000 — forcing manual port edits.",
+        fix: "Automatically allocates free ports in steps of 10 (3000 → 3010 → 3020) and remembers them per worktree, so parallel starts never collide.",
+        winTitle: "web_682-login · PowerShell",
+        lines: [
+          { k: "p", x: "PS C:\\code\\web_682-login> npm run dev" },
+          { k: "d", x: "> web@0.1.0 dev" },
+          { k: "d", x: "> vite" },
+          { k: "e", x: "Error: listen EADDRINUSE: address already in use :::3000" },
+          { k: "s", x: "    at Server.setupListenHandle [as _listen2] (node:net:1908:16)" },
+          { k: "s", x: "    at listenInCluster (node:net:1965:12)" },
+          { k: "n", x: "# main's web already holds :3000 — the new branch fails immediately" },
+        ],
+        card: {
+          title: "Ports auto-separated",
+          rows: [
+            { c: "var(--e0)", label: "main · web", val: ":3000" },
+            { c: "var(--e1)", label: "682-login · web", val: ":3010" },
+            { c: "var(--e2)", label: "pay-page · web", val: ":3020" },
+          ],
+        },
+      },
+      {
+        id: "wire",
+        n: "02",
+        label: "Crossed Wires",
+        color: "var(--e1)",
+        headline: "New branch frontend,|still hitting main's API.",
+        desc: "Even after you shift the frontend port, its proxy still points at main's :8000 — you debug for half an hour before realizing your new endpoint was never called.",
+        fix: "Injects each environment's actual service URLs via environment variables at launch — total isolation without touching repository files.",
+        winTitle: "web_682-login · Vite Proxy",
+        lines: [
+          { k: "p", x: "PS C:\\code\\web_682-login> npm run dev -- --port 3010" },
+          { k: "g", x: "  VITE v5.4.2  ready in 412 ms" },
+          { k: "g", x: "  ➜  Local:   http://localhost:3010/" },
+          { k: "d", x: "[vite] proxy /api -> http://127.0.0.1:8000" },
+          { k: "w", x: "POST /api/login 200  (served by main :8000, not 682-login :8010)" },
+          { k: "n", x: "# the new branch's backend was never reached" },
+        ],
+        card: {
+          title: "Services auto-wired",
+          rows: [
+            { c: "var(--e1)", label: "682-login · web", val: ":3010" },
+            { c: "var(--e1)", label: "682-login · api", val: ":8010" },
+          ],
+          note: "API_URL=http://127.0.0.1:8010",
+        },
+      },
+      {
+        id: "ghost",
+        n: "03",
+        label: "Ghost Processes",
+        color: "var(--e0)",
+        headline: "Terminal long closed,|port still held hostage.",
+        desc: "Background child processes left behind by editors or AI tools keep clinging to ports, forcing you to hunt PIDs and force-kill them manually.",
+        fix: "Every managed process runs inside a Windows Job Object so closing cleans up everything; external ghost processes are detected and killed or taken over in one click.",
+        winTitle: "PowerShell · Port Hunt",
+        lines: [
+          { k: "p", x: "PS C:\\code> netstat -ano | findstr :5180" },
+          { k: "d", x: "  TCP    0.0.0.0:5180    0.0.0.0:0    LISTENING    30412" },
+          { k: "d", x: "  TCP    [::]:5180       [::]:0       LISTENING    30412" },
+          { k: "p", x: 'PS C:\\code> tasklist /fi "pid eq 30412"' },
+          { k: "w", x: "node.exe              30412 Console          1   186,420 K" },
+          { k: "n", x: "# its terminal closed ages ago, yet :5180 is still locked" },
+        ],
+        card: {
+          title: "Ghost process cleared",
+          rows: [
+            { c: "var(--warn)", label: "node.exe · PID 30412", val: "Stopped", tone: "mute" },
+            { c: "var(--ok)", label: "Port 5180", val: "Free" },
+          ],
+        },
+      },
+    ]
+  : [
+      {
+        id: "port",
+        n: "01",
+        label: "端口打架",
+        color: "var(--e2)",
+        headline: "两个分支都要 3000，|后起的直接报错退出。",
+        desc: "AI 同时推进多个工作树，每套前端都默认监听 3000、后端都默认 8000，只能手动翻配置改端口。",
+        fix: "按步长 10 自动分配空闲端口（3000 → 3010 → 3020），分配后一直沿用，并行启动零冲突。",
+        winTitle: "web_682-login · PowerShell",
+        lines: [
+          { k: "p", x: "PS C:\\code\\web_682-login> npm run dev" },
+          { k: "d", x: "> web@0.1.0 dev" },
+          { k: "d", x: "> vite" },
+          { k: "e", x: "Error: listen EADDRINUSE: address already in use :::3000" },
+          { k: "s", x: "    at Server.setupListenHandle [as _listen2] (node:net:1908:16)" },
+          { k: "s", x: "    at listenInCluster (node:net:1965:12)" },
+          { k: "n", x: "# main 分支的 web 已占着 3000，新分支直接启动失败" },
+        ],
+        card: {
+          title: "端口已自动错开",
+          rows: [
+            { c: "var(--e0)", label: "主环境 · web", val: ":3000" },
+            { c: "var(--e1)", label: "682-login · web", val: ":3010" },
+            { c: "var(--e2)", label: "pay-page · web", val: ":3020" },
+          ],
+        },
+      },
+      {
+        id: "wire",
+        n: "02",
+        label: "连错服务",
+        color: "var(--e1)",
+        headline: "新分支的前端，|还在请求主分支的后端。",
+        desc: "好不容易错开了前端端口，代理地址还指着主分支的 8000，调试半天才发现改的接口根本没生效。",
+        fix: "启动时以环境变量注入本环境的实际服务地址，各分支彻底隔离，且不修改仓库文件。",
+        winTitle: "web_682-login · Vite Proxy",
+        lines: [
+          { k: "p", x: "PS C:\\code\\web_682-login> npm run dev -- --port 3010" },
+          { k: "g", x: "  VITE v5.4.2  ready in 412 ms" },
+          { k: "g", x: "  ➜  Local:   http://localhost:3010/" },
+          { k: "d", x: "[vite] proxy /api -> http://127.0.0.1:8000" },
+          { k: "w", x: "POST /api/login 200  (响应来自 main :8000，而非 682-login :8010)" },
+          { k: "n", x: "# 新分支的后端接口压根没被请求到" },
+        ],
+        card: {
+          title: "服务已自动连通",
+          rows: [
+            { c: "var(--e1)", label: "682-login · web", val: ":3010" },
+            { c: "var(--e1)", label: "682-login · api", val: ":8010" },
+          ],
+          note: "API_URL=http://127.0.0.1:8010",
+        },
+      },
+      {
+        id: "ghost",
+        n: "03",
+        label: "幽灵进程",
+        color: "var(--e0)",
+        headline: "终端早就关了，|进程还占着端口不放。",
+        desc: "编辑器或 AI 工具在后台留下的子进程没跟着退出，端口莫名被占，每次都要查 PID 手动强杀。",
+        fix: "所有进程交给 Windows Job Object 托管，退出即清零；外部幽灵进程一键识别，结束或接管。",
+        winTitle: "PowerShell · 端口排查",
+        lines: [
+          { k: "p", x: "PS C:\\code> netstat -ano | findstr :5180" },
+          { k: "d", x: "  TCP    0.0.0.0:5180    0.0.0.0:0    LISTENING    30412" },
+          { k: "d", x: "  TCP    [::]:5180       [::]:0       LISTENING    30412" },
+          { k: "p", x: 'PS C:\\code> tasklist /fi "pid eq 30412"' },
+          { k: "w", x: "node.exe              30412 Console          1   186,420 K" },
+          { k: "n", x: "# 启动它的终端早已关闭，它依然死占着 5180" },
+        ],
+        card: {
+          title: "幽灵进程已清理",
+          rows: [
+            { c: "var(--warn)", label: "node.exe · PID 30412", val: "已结束", tone: "mute" },
+            { c: "var(--ok)", label: "端口 5180", val: "已释放" },
+          ],
+        },
+      },
+    ];
+
+const splitPrompt = (x: string) => {
+  const i = x.indexOf(">");
+  return { ps: x.slice(0, i + 1), cmd: x.slice(i + 2) };
+};
+---
+
+<section id="why" class="why" data-why>
+  <div class="wrap stage" data-why-stage>
+    <div class="head">
+      <span class="kicker">{isEn ? "Why Kovra" : "为什么需要 Kovra"}</span>
+      <h2 class="title" set:html={isEn ? "AI writes code in parallel.<br />Kovra runs it in parallel." : "AI 并行写代码，<br />Kovra 让它们并行跑起来。"} />
+      <p class="body-lg">
+        {
+          isEn
+            ? "Claude Code, Codex, and Cursor let one developer drive multiple worktrees at once. Once services multiply, port clashes, crossed backends, and lingering ghost processes follow."
+            : "Claude Code、Codex、Cursor 让一个人能同时推进多个任务，每个任务一份工作树。可服务一多，端口冲突、连错后端、关不掉的幽灵进程随之而来。"
+        }
+      </p>
+    </div>
+
+    <div class="grid" data-why-grid>
+      <div class="editorial" data-why-editorial>
+        <div class="ch-bar">
+          <div class="ch-nav" role="tablist" aria-label={isEn ? "Common dev pain points" : "常见开发痛点"} data-why-list>
+            {
+              tabs.map((t, i) => (
+                <button
+                  type="button"
+                  role="tab"
+                  id={`why-tab-${t.id}`}
+                  aria-controls={`why-panel-${t.id}`}
+                  aria-selected={i === 0 ? "true" : "false"}
+                  tabindex={i === 0 ? 0 : -1}
+                  class:list={["ch-btn", { on: i === 0 }]}
+                  style={`--c:${t.color}`}
+                  data-why-tab={i}
+                >
+                  <span class="lb">
+                    <span class="no mono">{t.n}</span>
+                    <span>{t.label}</span>
+                  </span>
+                  <b class="trk" aria-hidden="true">
+                    <i data-why-fill />
+                  </b>
+                </button>
+              ))
+            }
+          </div>
+        </div>
+
+        <div class="stories" data-why-stories>
+          {
+            tabs.map((t, i) => (
+              <article
+                class:list={["story", { on: i === 0 }]}
+                style={`--c:${t.color}`}
+                aria-hidden={i === 0 ? "false" : "true"}
+                data-why-story={i}
+              >
+                <h3 class="s-head" data-s-part set:html={t.headline.replace("|", "<br />")} />
+                <p class="s-desc" data-s-part>{t.desc}</p>
+                <div class="s-fix" data-s-part>
+                  <div class="fix-hd">
+                    <span class="fix-k" data-s-ck><Fragment set:html={ic("check", 11, 3)} /></span>
+                    <span>{isEn ? "How Kovra solves it" : "Kovra 的解法"}</span>
+                  </div>
+                  <p class="fix-v">{t.fix}</p>
+                </div>
+              </article>
+            ))
+          }
+        </div>
+      </div>
+
+      <div class="scene" data-why-scene>
+        <div class="glow" aria-hidden="true">
+          {tabs.map((t, i) => <i class:list={{ on: i === 0 }} style={`--c:${t.color}`} data-why-glow />)}
+        </div>
+
+        <div class="win app-ui">
+          <div class="tbar">
+            <i aria-hidden="true" /><i aria-hidden="true" /><i aria-hidden="true" />
+            <span class="ttl mono" data-why-title>{tabs[0].winTitle}</span>
+          </div>
+          <div class="tbody">
+            {
+              tabs.map((t, i) => (
+                <div
+                  role="tabpanel"
+                  id={`why-panel-${t.id}`}
+                  aria-labelledby={`why-tab-${t.id}`}
+                  aria-hidden={i === 0 ? "false" : "true"}
+                  class:list={["pane", { on: i === 0 }]}
+                  data-why-pane={i}
+                  data-title={t.winTitle}
+                >
+                  <div class="pre mono" data-why-pre>
+                    {t.lines.map((l) => {
+                      if (l.k === "p") {
+                        const { ps, cmd } = splitPrompt(l.x);
+                        return (
+                          <span class="l p" data-l>
+                            <span class="ps">{ps}</span> <span class="cmd" data-cmd={cmd}>{cmd}</span>
+                          </span>
+                        );
+                      }
+                      return (
+                        <span class={`l ${l.k}`} data-l>
+                          {(l.k === "e" || l.k === "w") && <span class="hl" aria-hidden="true" data-hl />}
+                          <span class="tx">{l.x}</span>
+                        </span>
+                      );
+                    })}
+                  </div>
+                </div>
+              ))
+            }
+          </div>
+        </div>
+
+        <div class="cards">
+          {
+            tabs.map((t, i) => (
+              <div class:list={["card", { on: i === 0 }]} data-why-card={i} aria-hidden="true">
+                <div class="c-hd">
+                  <img src="/logo.svg" alt="" width="18" height="18" />
+                  <b>{t.card.title}</b>
+                  <span class="c-ok"><Fragment set:html={ic("check", 10, 3.2)} /></span>
+                </div>
+                <div class="c-rows">
+                  {t.card.rows.map((r) => (
+                    <div class="c-r" data-row>
+                      <i style={`background:${r.c}`} />
+                      <span class="c-l">{r.label}</span>
+                      <span class:list={["c-v mono", r.tone ?? "ok"]}>{r.val}</span>
+                    </div>
+                  ))}
+                  {t.card.note && (
+                    <div class="c-note mono" data-row>
+                      {t.card.note}
+                    </div>
+                  )}
+                </div>
+              </div>
+            ))
+          }
+        </div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<style>
+  .why {
+    padding: clamp(96px, 11vw, 156px) 0 clamp(72px, 8vw, 120px);
+  }
+  .head {
+    max-width: 780px;
+  }
+  .head .body-lg {
+    max-width: 720px;
+  }
+
+  .grid {
+    margin-top: clamp(44px, 4.6vw, 68px);
+    display: grid;
+    grid-template-columns: minmax(0, 420px) minmax(0, 1fr);
+    gap: clamp(40px, 5vw, 88px);
+    align-items: start;
+  }
+
+  /* ---------------- left: editorial chapter stage ---------------- */
+  .editorial {
+    min-width: 0;
+  }
+
+  /* chapter stepper: number + label over a track that fills with the scroll */
+  .ch-nav {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 14px;
+  }
+  .ch-btn {
+    display: flex;
+    flex-direction: column;
+    align-items: stretch;
+    gap: 11px;
+    padding: 6px 0 0;
+    border: 0;
+    background: none;
+    font: inherit;
+    font-size: 14px;
+    font-weight: 560;
+    text-align: left;
+    color: var(--ink-3);
+    cursor: pointer;
+    white-space: nowrap;
+    transition: color 0.4s var(--ease);
+    -webkit-tap-highlight-color: transparent;
+  }
+  .lb {
+    display: flex;
+    align-items: baseline;
+    gap: 8px;
+  }
+  .no {
+    font-size: 11.5px;
+    font-weight: 500;
+    letter-spacing: 0.02em;
+    color: var(--ink-3);
+    opacity: 0.7;
+    transition: color 0.4s var(--ease), opacity 0.4s var(--ease);
+  }
+  .trk {
+    display: block;
+    height: 2px;
+    border-radius: 2px;
+    background: var(--rule);
+    overflow: hidden;
+  }
+  .trk i {
+    display: block;
+    height: 100%;
+    border-radius: inherit;
+    background: var(--c);
+    transform-origin: 0 50%;
+    transform: scaleX(0);
+  }
+  .ch-btn:hover {
+    color: var(--ink-2);
+  }
+  .ch-btn.on {
+    color: var(--ink);
+  }
+  .ch-btn.on .no {
+    color: var(--c);
+    opacity: 1;
+  }
+  /* without the scroll-driven stage (narrow screens, reduced motion) the active track is simply full */
+  .why:not(.scrub) .ch-btn.on .trk i {
+    transform: none;
+  }
+  .ch-btn:focus-visible {
+    outline: 2px solid var(--c);
+    outline-offset: 6px;
+    border-radius: 4px;
+  }
+
+  /* stacked stories: locked height, zero accordion jump */
+  .stories {
+    display: grid;
+    margin-top: 40px;
+    position: relative;
+  }
+  .story {
+    grid-area: 1 / 1;
+    opacity: 0;
+    visibility: hidden;
+    pointer-events: none;
+    will-change: transform, opacity;
+  }
+  .story.on {
+    opacity: 1;
+    visibility: visible;
+    pointer-events: auto;
+  }
+
+  .s-head {
+    margin: 0;
+    font-size: clamp(27px, 2.45vw, 36px);
+    line-height: 1.22;
+    letter-spacing: -0.03em;
+    font-weight: 700;
+    color: var(--ink);
+    text-wrap: balance;
+  }
+  .s-desc {
+    margin: 16px 0 0;
+    font-size: 15.5px;
+    line-height: 1.75;
+    color: var(--ink-2);
+    text-wrap: pretty;
+  }
+  .s-fix {
+    margin-top: 24px;
+    padding-top: 20px;
+    border-top: 1px solid var(--rule);
+  }
+  .fix-hd {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    font-size: 13px;
+    font-weight: 650;
+    color: var(--ink);
+  }
+  .fix-k {
+    flex: none;
+    display: grid;
+    place-items: center;
+    width: 18px;
+    height: 18px;
+    border-radius: 50%;
+    background: color-mix(in srgb, var(--ok) 14%, transparent);
+    color: var(--ok);
+  }
+  .fix-v {
+    margin: 8px 0 0;
+    font-size: 14.5px;
+    line-height: 1.65;
+    color: var(--ink-2);
+    text-wrap: pretty;
+  }
+
+  /* ---------------- right: terminal + Kovra card ---------------- */
+  .scene {
+    position: relative;
+    min-width: 0;
+    margin: 0 28px 36px 0;
+  }
+  @media (min-width: 1300px) {
+    .scene {
+      margin-right: -36px;
+    }
+  }
+  .glow {
+    position: absolute;
+    inset: 6% -6% -10%;
+    z-index: -1;
+    pointer-events: none;
+  }
+  .glow i {
+    position: absolute;
+    inset: 0;
+    border-radius: 48px;
+    background: radial-gradient(58% 58% at 55% 55%, color-mix(in srgb, var(--c) 22%, transparent), transparent 72%);
+    filter: blur(34px);
+    opacity: 0;
+    transition: opacity 0.9s var(--ease);
+  }
+  .glow i.on {
+    opacity: 1;
+  }
+
+  .win {
+    position: relative;
+    border-radius: 14px;
+    background: var(--panel);
+    overflow: hidden;
+    isolation: isolate;
+    box-shadow:
+      0 0 0 1px rgba(13, 13, 15, 0.9),
+      0 0 0 2px rgba(255, 255, 255, 0.06),
+      0 2px 4px rgba(13, 13, 15, 0.08),
+      0 24px 48px -20px rgba(13, 13, 15, 0.35),
+      0 60px 110px -40px rgba(13, 13, 15, 0.45);
+  }
+  .tbar {
+    height: 40px;
+    padding: 0 16px;
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    background: var(--side);
+    border-bottom: 1px solid var(--line);
+  }
+  .tbar i {
+    width: 10px;
+    height: 10px;
+    border-radius: 50%;
+    background: rgba(255, 255, 255, 0.12);
+    flex: none;
+  }
+  .ttl {
+    margin-left: 10px;
+    font-size: 12px;
+    color: var(--muted);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .tbody {
+    display: grid;
+  }
+  .pane {
+    grid-area: 1 / 1;
+    opacity: 0;
+    visibility: hidden;
+    transition:
+      opacity 0.3s ease,
+      visibility 0s 0.3s;
+  }
+  .pane.on {
+    opacity: 1;
+    visibility: visible;
+    transition: opacity 0.3s ease;
+  }
+  .pre {
+    margin: 0;
+    padding: 22px 26px 26px;
+    font-size: 13.5px;
+    line-height: 1.9;
+    color: var(--text);
+    overflow-wrap: anywhere;
+  }
+  .l {
+    position: relative;
+    display: block;
+  }
+  /* only the text itself keeps its spaces (the template's indentation must not) */
+  .ps,
+  .cmd,
+  .tx {
+    white-space: pre-wrap;
+  }
+  .ps {
+    color: var(--accent);
+  }
+  .cmd {
+    color: var(--ansi-15);
+  }
+  .cmd.typing::after {
+    content: "";
+    display: inline-block;
+    width: 7px;
+    height: 15px;
+    margin-left: 1px;
+    vertical-align: -2px;
+    background: var(--text);
+    animation: why-blink 1s steps(1) infinite;
+  }
+  @keyframes why-blink {
+    50% {
+      opacity: 0;
+    }
+  }
+  .l.d {
+    color: var(--text2);
+  }
+  .l.g {
+    color: var(--ansi-10);
+  }
+  .l.n {
+    color: var(--muted);
+  }
+  .l.s {
+    color: var(--muted);
+    opacity: 0.75;
+  }
+  .l.e,
+  .l.w {
+    margin: 3px -26px;
+    padding: 1px 26px;
+  }
+  .l.e .tx {
+    color: var(--ansi-9);
+  }
+  .l.w .tx {
+    color: var(--warn);
+  }
+  .tx {
+    position: relative;
+  }
+  .hl {
+    position: absolute;
+    inset: 0;
+    transform-origin: 0 50%;
+  }
+  .l.e .hl {
+    background: color-mix(in srgb, var(--bad-solid) 14%, transparent);
+    box-shadow: inset 2px 0 var(--bad-solid);
+  }
+  .l.w .hl {
+    background: color-mix(in srgb, var(--warn-solid) 12%, transparent);
+    box-shadow: inset 2px 0 var(--warn-solid);
+  }
+
+  /* Kovra's card: a light glass chip over the dark terminal, like the hero's callouts */
+  .cards {
+    position: absolute;
+    right: -28px;
+    bottom: -36px;
+    width: 316px;
+    display: grid;
+    z-index: 2;
+  }
+  .card {
+    grid-area: 1 / 1;
+    align-self: end;
+    padding: 14px 16px 12px;
+    border-radius: 16px;
+    background: rgba(255, 255, 255, 0.84);
+    -webkit-backdrop-filter: blur(18px) saturate(1.5);
+    backdrop-filter: blur(18px) saturate(1.5);
+    box-shadow:
+      0 0 0 1px rgba(13, 13, 15, 0.08),
+      inset 0 1px 0 rgba(255, 255, 255, 0.9),
+      0 18px 40px -16px rgba(13, 13, 15, 0.38);
+    opacity: 0;
+    visibility: hidden;
+  }
+  .card.on {
+    opacity: 1;
+    visibility: visible;
+  }
+  .c-hd {
+    display: flex;
+    align-items: center;
+    gap: 9px;
+    font-size: 13.5px;
+    letter-spacing: -0.01em;
+  }
+  .c-hd img {
+    display: block;
+    border-radius: 5px;
+  }
+  .c-hd b {
+    font-weight: 680;
+    color: var(--ink);
+  }
+  .c-ok {
+    margin-left: auto;
+    display: grid;
+    place-items: center;
+    width: 18px;
+    height: 18px;
+    border-radius: 50%;
+    background: var(--ok);
+    color: #fff;
+  }
+  .c-rows {
+    margin-top: 10px;
+    padding-top: 6px;
+    border-top: 1px solid var(--rule);
+  }
+  .c-r {
+    display: flex;
+    align-items: center;
+    gap: 9px;
+    height: 30px;
+    font-size: 13px;
+  }
+  .c-r i {
+    flex: none;
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+  }
+  .c-l {
+    color: var(--ink-2);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .c-v {
+    margin-left: auto;
+    font-size: 12px;
+    font-weight: 500;
+    padding: 1px 7px;
+    border-radius: 6px;
+  }
+  .c-v.ok {
+    color: #0b7a5a;
+    background: color-mix(in srgb, var(--ok) 12%, transparent);
+  }
+  .c-v.mute {
+    color: var(--ink-3);
+    background: var(--paper-2);
+  }
+  .c-note {
+    margin-top: 6px;
+    padding: 6px 9px;
+    border-radius: 8px;
+    font-size: 11.5px;
+    color: var(--ink-2);
+    background: var(--paper-2);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  @media (max-width: 999px) {
+    .grid {
+      grid-template-columns: minmax(0, 1fr);
+      gap: 36px;
+    }
+    .ch-nav {
+      gap: 10px;
+    }
+    .stories {
+      margin-top: 22px;
+    }
+    .scene {
+      margin: 0;
+    }
+    .tbody {
+      min-height: 0;
+    }
+    .pre {
+      padding: 18px 18px 26px;
+      font-size: 12px;
+    }
+    .l.e,
+    .l.w {
+      margin: 3px -18px;
+      padding: 1px 18px;
+    }
+    .cards {
+      position: relative;
+      right: auto;
+      bottom: auto;
+      width: min(300px, calc(100% - 28px));
+      margin: -28px 14px 0 auto;
+    }
+  }
+</style>

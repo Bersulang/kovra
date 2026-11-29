@@ -1,0 +1,263 @@
+---
+/**
+ * Compact two-row footer: brand + horizontal link groups on the upper row, copyright + back-to-top on the lower row,
+ * followed by the giant wordmark rising into its band (motion.ts).
+ */
+import { ISSUES_URL, LICENSE_URL, REPO_URL, VERSION } from "../site";
+import { getLocale, localePath, type Locale } from "../i18n";
+
+interface Props {
+  locale?: Locale;
+}
+const locale = Astro.props.locale ?? getLocale(Astro.url);
+const isEn = locale === "en";
+
+const primary: [string, string][] = isEn
+  ? [
+      [localePath("/download/", locale), "Download"],
+      [localePath("/docs/", locale), "Docs"],
+      [localePath("/changelog/", locale), "Changelog"],
+      [localePath("/docs/faq/", locale), "FAQ"],
+    ]
+  : [
+      [localePath("/download/", locale), "下载"],
+      [localePath("/docs/", locale), "文档"],
+      [localePath("/changelog/", locale), "更新日志"],
+      [localePath("/docs/faq/", locale), "常见问题"],
+    ];
+
+const external: [string, string][] = isEn
+  ? [
+      [REPO_URL, "GitHub"],
+      [ISSUES_URL, "Issues"],
+      [`${REPO_URL}/pulls`, "Contribute"],
+    ]
+  : [
+      [REPO_URL, "GitHub"],
+      [ISSUES_URL, "反馈问题"],
+      [`${REPO_URL}/pulls`, "参与贡献"],
+    ];
+---
+
+<footer class="foot">
+  <div class="band">
+    <div class="wrap top">
+      <div class="brand-row">
+        <a href={localePath("/", locale)} class="brand"><img src="/logo.svg" alt="" width="28" height="28" /><span>Kovra</span></a>
+        <span class="slogan">{isEn ? "Local development control center" : "本地开发的控制中枢"}</span>
+      </div>
+
+      <nav class="links" aria-label={isEn ? "Footer navigation" : "页脚导航"}>
+        <div class="grp">
+          {primary.map(([href, label]) => <a href={href}>{label}</a>)}
+        </div>
+        <span class="sep" aria-hidden="true"></span>
+        <div class="grp">
+          {
+            external.map(([href, label]) => (
+              <a href={href} target="_blank" rel="noopener">
+                {label}
+                <span class="ext" aria-hidden="true">↗</span>
+              </a>
+            ))
+          }
+        </div>
+      </nav>
+    </div>
+
+    <div class="wrap bottom">
+      <span>
+        {
+          isEn ? (
+            <>
+              © 2026 Bersulang · <span class="mono">v{VERSION}</span> · Open source under the{" "}
+              <a class="lic" href={LICENSE_URL} target="_blank" rel="noopener">MIT License</a>
+            </>
+          ) : (
+            <>
+              © 2026 Bersulang · <span class="mono">v{VERSION}</span> · 以{" "}
+              <a class="lic" href={LICENSE_URL} target="_blank" rel="noopener">MIT 许可证</a> 开源
+            </>
+          )
+        }
+      </span>
+      <a href="#top" class="totop" data-totop>{isEn ? "Back to top" : "返回顶部"} <span aria-hidden="true">↑</span></a>
+    </div>
+  </div>
+  <div class="giant" aria-hidden="true" data-giant>
+    <span>Kovra</span>
+  </div>
+</footer>
+
+<style>
+  .foot {
+    position: relative;
+  }
+  .band {
+    background: var(--paper-2);
+    border-top: 1px solid var(--rule);
+  }
+  .top {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 32px;
+    padding-top: 40px;
+    padding-bottom: 34px;
+  }
+  .brand-row {
+    display: flex;
+    align-items: center;
+    gap: 14px;
+    min-width: 0;
+  }
+  .brand {
+    display: inline-flex;
+    align-items: center;
+    gap: 10px;
+    font-size: 19px;
+    font-weight: 740;
+    letter-spacing: -0.03em;
+    white-space: nowrap;
+  }
+  .brand img {
+    display: block;
+    border-radius: 7px;
+  }
+  .slogan {
+    position: relative;
+    padding-left: 14px;
+    font-size: 14px;
+    color: var(--ink-3);
+    white-space: nowrap;
+  }
+  .slogan::before {
+    content: "";
+    position: absolute;
+    left: 0;
+    top: 50%;
+    width: 1px;
+    height: 14px;
+    transform: translateY(-50%);
+    background: var(--rule-2);
+  }
+
+  .links {
+    display: flex;
+    align-items: center;
+    gap: 20px;
+  }
+  .grp {
+    display: flex;
+    align-items: center;
+    gap: 20px;
+  }
+  .links a {
+    font-size: 14px;
+    color: var(--ink-2);
+    white-space: nowrap;
+    transition: color 0.2s var(--ease);
+  }
+  .links a:hover {
+    color: var(--ink);
+  }
+  .ext {
+    margin-left: 3px;
+    font-size: 11px;
+    color: var(--ink-3);
+  }
+  .sep {
+    width: 1px;
+    height: 14px;
+    background: var(--rule-2);
+    flex: none;
+  }
+
+  .bottom {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 16px;
+    padding-top: 20px;
+    padding-bottom: 24px;
+    border-top: 1px solid var(--rule);
+    font-size: 13px;
+    color: var(--ink-3);
+  }
+  .lic {
+    color: var(--ink-2);
+    text-decoration: underline;
+    text-decoration-color: var(--rule-2);
+    text-underline-offset: 3px;
+    transition: color 0.2s, text-decoration-color 0.2s;
+  }
+  .lic:hover {
+    color: var(--ink);
+    text-decoration-color: var(--ink-3);
+  }
+  .totop {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    height: 34px;
+    padding: 0 14px;
+    border-radius: 999px;
+    color: var(--ink);
+    background: #fff;
+    box-shadow: 0 0 0 1px var(--rule-2) inset;
+    transition: transform 0.3s var(--ease);
+    white-space: nowrap;
+  }
+  .totop:hover {
+    transform: translateY(-2px);
+  }
+
+  .giant {
+    position: relative;
+    height: clamp(150px, 19vw, 300px);
+    overflow: hidden;
+    background: var(--ink);
+  }
+  .giant span {
+    position: absolute;
+    left: 50%;
+    top: 0;
+    transform: translateX(-50%);
+    font-size: clamp(220px, 30vw, 480px);
+    line-height: 0.86;
+    font-weight: 820;
+    letter-spacing: -0.075em;
+    white-space: nowrap;
+    background: linear-gradient(90deg, var(--e0), var(--e1) 35%, var(--e2) 68%, var(--e3));
+    -webkit-background-clip: text;
+    background-clip: text;
+    color: transparent;
+    will-change: transform;
+  }
+
+  @media (max-width: 960px) {
+    .top {
+      flex-direction: column;
+      align-items: flex-start;
+      gap: 22px;
+      padding-top: 36px;
+      padding-bottom: 28px;
+    }
+    .links {
+      flex-wrap: wrap;
+      row-gap: 12px;
+    }
+    .grp {
+      flex-wrap: wrap;
+      gap: 16px 20px;
+    }
+  }
+  @media (max-width: 640px) {
+    .sep {
+      display: none;
+    }
+    .bottom {
+      flex-wrap: wrap;
+    }
+  }
+</style>

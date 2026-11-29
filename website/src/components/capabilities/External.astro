@@ -1,0 +1,116 @@
+---
+import { ic } from "./lib";
+---
+
+<div class="ext">
+  <div class="app-ui k-win" data-win="external">
+    <header class="hd">
+      <h3>外部进程</h3>
+      <span class="chip">不是 Kovra 启动、但和这个项目有关的进程</span>
+      <span class="grow"></span>
+      <span class="k-ico"><Fragment set:html={ic("restart", 15)} /></span>
+      <span class="k-btn err">结束所有幽灵进程 (1)</span>
+    </header>
+    <div class="bar">
+      <span class="k-input" style="width:230px"><Fragment set:html={ic("search", 13)} />端口、PID、名称或命令</span>
+      <span class="fs"><span class="on">全部 <b class="tnum">3</b></span><span>占用服务端口 <b class="tnum">1</b></span><span>幽灵 <b class="tnum">1</b></span><span>后台运行 <b class="tnum">1</b></span></span>
+    </div>
+    <div class="card">
+      <div class="th k-faint"><span class="k-cb"></span><span>进程</span><span>目录</span><span>端口</span><span>来源</span><span></span></div>
+
+      <div class="r" data-a style="--i:0">
+        <span class="k-cb"></span>
+        <div class="p"><div><b>python.exe</b> <span class="k-faint mono">12840</span> <span class="k-tag warn">占用 api 端口</span></div><div class="mono cm k-faint">python run.py --reload</div></div>
+        <span class="dir">api · 686-search</span><span class="mono port">8030</span><span class="src">Claude Code 后台终端</span>
+        <span class="ac"><span class="k-btn pri take">接管</span><span class="k-btn">结束</span></span>
+      </div>
+
+      <div class="r ghost" data-a style="--i:1">
+        <span class="k-cb"></span>
+        <div class="p"><div><b>node.exe</b> <span class="k-faint mono">30412</span> <span class="k-tag bad">幽灵</span></div><div class="mono cm k-faint">node node_modules/vite/bin/vite.js</div></div>
+        <span class="dir">web · 682-login</span><span class="mono port">5180</span><span class="src">VS Code 终端已退出</span>
+        <span class="ac"><span class="k-btn">结束</span></span>
+      </div>
+      <div class="det" data-det>
+        <div class="dw">
+          <b class="k-faint">工作目录</b><span class="mono">C:\Users\demo\code\web_682</span>
+          <b class="k-faint">进程树</b><span class="mono">node.exe 30412 → esbuild.exe 30520（共 2 个进程，内存 186 MB）</span>
+          <b class="k-faint">为什么是幽灵</b><span>启动它的 VS Code 终端已经结束，它没有随之退出，还占着端口 5180。</span>
+        </div>
+      </div>
+
+      <div class="r" data-a style="--i:2">
+        <span class="k-cb"></span>
+        <div class="p"><div><b>java.exe</b> <span class="k-faint mono">22108</span> <span class="k-tag idle">后台运行</span></div><div class="mono cm k-faint">java -jar target/demo-0.0.1.jar</div></div>
+        <span class="dir">api（主目录）</span><span class="mono port">9090</span><span class="src">Codex 后台命令</span>
+        <span class="ac"><span class="k-btn">结束</span></span>
+      </div>
+    </div>
+    <p class="note k-faint"><Fragment set:html={ic("info", 13)} />只列出在本项目目录里运行、或占用本项目服务端口的进程；编辑器和 AI 工具自身、系统进程不会出现在这里。</p>
+  </div>
+
+  <div class="app-ui sat" data-a style="--i:5">
+    <div class="srow">
+      <span class="st"><i class="k-dot bad"></i><span class="err">已崩溃 · 退出 1</span></span>
+      <span class="sn"><span>api</span><span class="mono k-faint">python run.py</span></span>
+      <span class="mono k-faint">8030</span>
+    </div>
+    <div class="fix">
+      <span class="err"><Fragment set:html={ic("alert", 13)} /></span>
+      <span class="err txt">端口 8030 被 python.exe（PID 12840）占用，未能启动</span>
+      <span class="k-btn sm">接管端口</span><span class="k-btn sm">改用其它端口</span>
+    </div>
+  </div>
+</div>
+
+<style>
+  .ext { position: relative; padding-bottom: 44px; }
+  .hd { display: flex; align-items: center; gap: 12px; height: 52px; padding: 0 20px; }
+  .hd h3 { margin: 0; font-size: 15px; font-weight: 600; }
+  .grow { flex: 1; }
+  .chip { padding: 0 10px; border-radius: 999px; background: var(--subtle); box-shadow: inset 0 0 0 1px var(--line); color: var(--muted); font-size: 12px; line-height: 22px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .hd .k-btn { height: 28px; padding: 0 12px; }
+  .bar { display: flex; align-items: center; gap: 12px; padding: 4px 20px 12px; }
+  .fs { display: inline-flex; border: 1px solid var(--line2); border-radius: 6px; overflow: hidden; font-size: 12px; }
+  .fs span { padding: 0 10px; line-height: 26px; color: var(--text2); border-left: 1px solid var(--line2); white-space: nowrap; }
+  .fs span:first-child { border-left: 0; }
+  .fs .on { background: var(--sel); color: var(--text); }
+  .fs b { font-weight: 400; color: var(--muted); }
+  .card { margin: 0 20px; border: 1px solid var(--line); border-radius: 10px; overflow: hidden; background: var(--panel); }
+  .th, .r { display: grid; grid-template-columns: 16px minmax(214px, 1.9fr) minmax(88px, 0.8fr) 44px minmax(136px, 1.1fr) 104px; align-items: center; column-gap: 12px; padding: 0 14px; }
+  .th { height: 32px; font-size: 12px; background: var(--subtle); border-bottom: 1px solid var(--line); }
+  .r { min-height: 58px; padding-top: 8px; padding-bottom: 8px; border-top: 1px solid var(--line); font-size: 12px; }
+  .th + .r { border-top: 0; }
+  .r:first-of-type { background: color-mix(in srgb, var(--accent) 7%, transparent); }
+  .p b { font-size: 13px; font-weight: 500; }
+  .p .k-tag { margin-left: 2px; }
+  .cm { font-size: 11px; line-height: 16px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .p { min-width: 0; }
+  .dir, .src { color: var(--text2); line-height: 17px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .port { font-size: 13px; color: var(--text); }
+  .ac { display: flex; justify-content: flex-end; gap: 6px; }
+  .ac .k-btn { height: 28px; padding: 0 12px; font-size: 12px; }
+  .det { display: grid; grid-template-rows: 1fr; border-top: 0; }
+  .dw { margin: 0 14px 12px 42px; padding: 10px 14px; border-radius: 8px; background: var(--subtle); display: grid; grid-template-columns: 76px 1fr; gap: 6px 12px; font-size: 12px; line-height: 17px; }
+  .dw b { font-weight: 500; }
+  .dw .mono { font-size: 11px; }
+  [data-armed] .det { grid-template-rows: 0fr; margin-bottom: -2px; }
+  [data-armed] .det .dw { overflow: hidden; min-height: 0; padding-top: 0; padding-bottom: 0; margin-bottom: 0; opacity: 0; }
+  [data-armed] .det.open { grid-template-rows: 1fr; }
+  [data-armed] .det.open .dw { padding-top: 10px; padding-bottom: 10px; margin-bottom: 12px; opacity: 1; transition: opacity 0.5s var(--ease); }
+  .det { transition: grid-template-rows 0.6s var(--ease); }
+  .note { display: flex; align-items: center; gap: 6px; margin: 12px 20px 16px; font-size: 12px; }
+  [data-live] .take { animation: pulse 2.6s var(--ease) 1.8s infinite; }
+  @keyframes pulse { 0%, 70%, 100% { box-shadow: 0 0 0 0 rgba(123, 164, 240, 0); } 80% { box-shadow: 0 0 0 5px rgba(123, 164, 240, 0.28); } }
+
+  .sat { position: absolute; left: -44px; bottom: 0; width: 600px; padding: 6px; border-radius: 12px; background: var(--panel); box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.1), 0 0 0 2px rgba(13, 13, 15, 0.85), 0 30px 60px -20px rgba(13, 13, 15, 0.55); z-index: 2; }
+  .srow { position: relative; display: grid; grid-template-columns: 124px 1fr 40px; align-items: center; gap: 12px; padding: 4px 12px; min-height: 40px; border-radius: 6px; background: color-mix(in srgb, var(--bad-bg) 45%, transparent); }
+  .srow::before { content: ""; position: absolute; left: 0; top: 8px; bottom: 8px; width: 2px; border-radius: 2px; background: var(--bad-solid); }
+  .st { display: flex; align-items: center; gap: 8px; white-space: nowrap; }
+  .err { color: var(--bad); }
+  .sn { display: flex; flex-direction: column; line-height: 16px; }
+  .sn .mono { font-size: 11px; }
+  .fix { display: flex; align-items: center; gap: 8px; margin-top: 2px; min-height: 36px; padding: 6px 12px; border-radius: 6px; background: var(--bad-bg); font-size: 12px; }
+  .fix .txt { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  @media (max-width: 1100px) { .sat { left: 0; } }
+</style>

@@ -1,0 +1,92 @@
+---
+import { ic } from "./lib";
+const C = { main: "#71b4ff", login: "#c699f8", pay: "#f49752", search: "#68ca80" };
+type L = { t: string; lv: "info" | "warn" | "error"; env: string; svc: string; c: string; text: string; stack?: boolean; late?: boolean; err?: boolean };
+const lines: L[] = [
+  { t: "22:21:48.310", lv: "info", env: "主环境", svc: "api", c: C.main, text: "INFO:     Uvicorn running on http://0.0.0.0:8000 (Press CTRL+C to quit)" },
+  { t: "22:21:49.725", lv: "info", env: "682-login", svc: "api", c: C.login, text: "INFO:     Started server process [41207]" },
+  { t: "22:21:50.225", lv: "info", env: "682-login", svc: "web", c: C.login, text: "VITE v5.4.2  ready in 368 ms" },
+  { t: "22:21:50.725", lv: "info", env: "pay-page", svc: "web", c: C.pay, text: "  ➜  Local:   http://localhost:3020/" },
+  { t: "22:21:51.002", lv: "error", env: "686-search", svc: "web", c: C.search, text: "Error: listen EADDRINUSE: address already in use :::3030", err: true },
+  { t: "22:21:51.002", lv: "error", env: "686-search", svc: "web", c: C.search, text: "    at Server.setupListenHandle [as _listen2] (node:net:1908:16)", stack: true },
+  { t: "22:21:52.012", lv: "info", env: "主环境", svc: "api", c: C.main, text: 'INFO:     127.0.0.1:51236 - "POST /api/session HTTP/1.1" 200 OK' },
+  { t: "22:21:53.480", lv: "warn", env: "pay-page", svc: "api", c: C.pay, text: "WARNING:  slow request: GET /api/orders took 1.8s" },
+  { t: "22:21:54.103", lv: "error", env: "682-login", svc: "api", c: C.login, text: "ERROR:    Exception in ASGI application: KeyError: 'user_id'", late: true, err: true },
+  { t: "22:21:54.103", lv: "error", env: "682-login", svc: "api", c: C.login, text: '  File "app/routes/session.py", line 42, in create_session', late: true, stack: true },
+  { t: "22:21:55.248", lv: "info", env: "682-login", svc: "web", c: C.login, text: "[vite] hmr update /src/views/Login.vue", late: true },
+];
+const lab = { info: "信息", warn: "警告", error: "错误" };
+---
+
+<div class="app-ui k-win lg" data-win="logs">
+  <header class="hd"><h3>日志</h3><span class="k-faint s12">全部环境</span></header>
+  <div class="tools">
+    <span class="chips">
+      <span class="on">全部</span>
+      <span>错误 <b class="e tnum" data-errc>1</b></span>
+      <span>警告 <b class="w tnum">1</b></span>
+      <span>信息</span>
+    </span>
+    <i class="vr"></i>
+    <span class="arr e"><Fragment set:html={ic("up", 13)} /></span>
+    <span class="arr e"><Fragment set:html={ic("down", 13)} /></span>
+    <span class="pill mono tnum" data-errp>错误 1 / 1</span>
+    <span class="grow"></span>
+    <span class="k-btn"><span class="acc"><Fragment set:html={ic("spark", 12)} /></span>复制给 AI</span>
+    <span class="k-ico sm"><Fragment set:html={ic("search", 13)} /></span>
+    <span class="k-ico sm"><Fragment set:html={ic("down2", 13)} /></span>
+    <span class="k-ico sm"><Fragment set:html={ic("copy", 13)} /></span>
+  </div>
+  <div class="lines mono" data-lines>
+    {lines.map((l, i) => (
+      <div class={`ln ${l.lv}`} data-a={l.late ? undefined : ""} style={`--i:${i}`} data-late={l.late ? "" : undefined} data-err={l.err ? "" : undefined}>
+        <span class="tm k-faint tnum">{l.t}</span>
+        <span class="lv">{lab[l.lv]}</span>
+        <span class="tag"><i style={`background:${l.c}`}></i>{l.env}<em>·</em>{l.svc}</span>
+        <span class={`tx ${l.stack ? "stk" : ""}`}>{l.text}</span>
+      </div>
+    ))}
+  </div>
+</div>
+
+<style>
+  .hd { display: flex; align-items: baseline; gap: 12px; height: 48px; padding: 14px 20px 0; }
+  .hd h3 { margin: 0; font-size: 16px; font-weight: 600; }
+  .s12 { font-size: 12px; }
+  .tools { display: flex; align-items: center; gap: 8px; height: 40px; margin-top: 6px; padding: 0 16px; border-top: 1px solid var(--line); border-bottom: 1px solid var(--line); }
+  .chips { display: inline-flex; gap: 2px; font-size: 12px; }
+  .chips span { display: inline-flex; gap: 5px; align-items: center; height: 24px; padding: 0 8px; border-radius: 6px; color: var(--text2); }
+  .chips .on { background: var(--sel); color: var(--text); }
+  .chips b { font-weight: 400; color: var(--muted); }
+  .chips b.e { color: var(--bad); }
+  .chips b.w { color: var(--warn); }
+  .vr { width: 1px; height: 16px; background: var(--line2); margin: 0 2px; }
+  .arr { display: grid; place-items: center; width: 24px; height: 24px; }
+  .arr.e { color: var(--bad); }
+  .pill { padding: 0 7px; border-radius: 999px; background: var(--bad-bg); color: var(--bad); font-size: 11px; line-height: 18px; }
+  .pill.bump { animation: bump 0.7s var(--ease); }
+  @keyframes bump { 30% { transform: scale(1.12); } }
+  .grow { flex: 1; }
+  .acc { color: var(--accent); display: inline-flex; }
+  .tools .k-btn { height: 24px; padding: 0 8px; }
+  .k-ico.sm { width: 24px; height: 24px; }
+  .lines { padding: 6px 0 10px; font-size: 12px; min-height: 300px; }
+  .ln { position: relative; display: grid; grid-template-columns: 82px 34px 148px 1fr; align-items: center; column-gap: 12px; height: 24px; padding: 0 16px; white-space: pre; overflow: hidden; }
+  .ln.error { background: var(--bad-bg); }
+  .ln.warn { background: var(--warn-bg); }
+  .ln.error::before { content: ""; position: absolute; left: 0; top: 0; bottom: 0; width: 2px; background: var(--bad-solid); }
+  .lv { font-size: 11px; color: var(--muted); font-family: var(--ui-sans); }
+  .error .lv { color: var(--bad); }
+  .warn .lv { color: var(--warn); }
+  .tag { display: inline-flex; align-items: center; gap: 6px; font-family: var(--ui-sans); font-size: 12px; color: var(--text2); white-space: nowrap; }
+  .tag i { width: 8px; height: 8px; border-radius: 50%; flex: none; }
+  .tag em { font-style: normal; color: var(--muted); margin: -2px; }
+  .tx { overflow: hidden; text-overflow: ellipsis; color: var(--text); }
+  .error .tx { color: var(--bad); }
+  .tx.stk { color: var(--text2); text-decoration: underline; text-decoration-color: rgba(255, 255, 255, 0.25); text-underline-offset: 3px; text-decoration-skip-ink: none; }
+  .error .tx.stk { color: color-mix(in srgb, var(--bad) 70%, var(--text2)); }
+  /* the lines that arrive while you watch */
+  [data-armed] .ln[data-late] { display: none; }
+  [data-armed] .ln[data-late].show { display: grid; animation: arrive 0.7s var(--ease); }
+  @keyframes arrive { from { opacity: 0; transform: translateY(8px); } }
+</style>

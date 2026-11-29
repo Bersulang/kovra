@@ -1,0 +1,44 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512" role="img" aria-label="Kovra">
+  <defs>
+    <linearGradient id="kovra-bg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#17181D"/>
+      <stop offset="100%" stop-color="#08090B"/>
+    </linearGradient>
+    <radialGradient id="kovra-glow" cx="58%" cy="44%" r="52%">
+      <stop offset="0%" stop-color="#34D399" stop-opacity="0.28"/>
+      <stop offset="58%" stop-color="#10B981" stop-opacity="0.06"/>
+      <stop offset="100%" stop-color="#08090B" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="kovra-rim" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.22"/>
+      <stop offset="35%" stop-color="#FFFFFF" stop-opacity="0.04"/>
+      <stop offset="100%" stop-color="#FFFFFF" stop-opacity="0.01"/>
+    </linearGradient>
+    <linearGradient id="kovra-wl" gradientUnits="userSpaceOnUse" x1="176" y1="408" x2="176" y2="104">
+      <stop offset="0%" stop-color="#CBD5E1"/>
+      <stop offset="50%" stop-color="#F8FAFC"/>
+      <stop offset="100%" stop-color="#FFFFFF"/>
+    </linearGradient>
+    <linearGradient id="kovra-wr" gradientUnits="userSpaceOnUse" x1="336" y1="266" x2="336" y2="410">
+      <stop offset="0%" stop-color="#FFFFFF"/>
+      <stop offset="60%" stop-color="#E2E8F0"/>
+      <stop offset="100%" stop-color="#94A3B8"/>
+    </linearGradient>
+    <linearGradient id="kovra-em" gradientUnits="userSpaceOnUse" x1="176" y1="350" x2="336" y2="124">
+      <stop offset="0%" stop-color="#059669"/>
+      <stop offset="48%" stop-color="#34D399"/>
+      <stop offset="100%" stop-color="#A7F3D0"/>
+    </linearGradient>
+    <clipPath id="kovra-clip">
+      <rect width="512" height="512" rx="112"/>
+    </clipPath>
+  </defs>
+  <rect width="512" height="512" rx="112" fill="url(#kovra-bg)"/>
+  <g clip-path="url(#kovra-clip)">
+    <rect width="512" height="512" fill="url(#kovra-glow)"/>
+    <path d="M 176 382 L 176 314 C 176 238 336 254 336 178 L 336 130" fill="none" stroke="url(#kovra-em)" stroke-width="60" stroke-linecap="round"/>
+    <rect x="146" y="100" width="60" height="312" rx="30" fill="url(#kovra-wl)"/>
+    <rect x="306" y="268" width="60" height="144" rx="30" fill="url(#kovra-wr)"/>
+  </g>
+  <rect x="1.5" y="1.5" width="509" height="509" rx="110.5" fill="none" stroke="url(#kovra-rim)" stroke-width="3"/>
+</svg>

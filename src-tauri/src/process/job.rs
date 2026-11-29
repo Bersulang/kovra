@@ -1,0 +1,176 @@
+//! Nothing started by Kovra outlives Kovra.
+//!
+//! Kovra puts **itself** into a Job Object created with `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE`, once, at start. Every
+//! process it starts afterwards (the shells of the services and terminals, and what they run) inherits the job, so there is
+//! no window between "started" and "put into the job" in which a grandchild could escape. The handle is never closed: when
+//! Kovra ends in any way (exit, crash, being killed) Windows closes it and ends everything that is still in the job.
+//!
+//! The alternative (create every shell suspended and put it into its own job) is not possible through `portable-pty`,
+//! which creates the process itself.
+
+use std::sync::OnceLock;
+
+static JOINED: OnceLock<bool> = OnceLock::new();
+
+/// Join the kill-on-close job (once per process). `false`: not possible here (the process is in a job that does not allow it).
+#[cfg(windows)]
+pub fn join_kill_on_close_job() -> bool {
+    use std::ffi::c_void;
+    use windows_sys::Win32::System::JobObjects::{
+        AssignProcessToJobObject, CreateJobObjectW, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE, JOBOBJECT_EXTENDED_LIMIT_INFORMATION,
+        JobObjectExtendedLimitInformation, SetInformationJobObject,
+    };
+    use windows_sys::Win32::System::Threading::GetCurrentProcess;
+    *JOINED.get_or_init(|| {
+        // SAFETY: plain Win32 calls; the job handle is deliberately kept for the life of the process.
+        unsafe {
+            let job = CreateJobObjectW(std::ptr::null(), std::ptr::null());
+            if job.is_null() {
+                return false;
+            }
+            let mut info: JOBOBJECT_EXTENDED_LIMIT_INFORMATION = std::mem::zeroed();
+            info.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+            let set = SetInformationJobObject(
+                job,
+                JobObjectExtendedLimitInformation,
+                &info as *const _ as *const c_void,
+                std::mem::size_of::<JOBOBJECT_EXTENDED_LIMIT_INFORMATION>() as u32,
+            );
+            set != 0 && AssignProcessToJobObject(job, GetCurrentProcess()) != 0
+        }
+    })
+}
+
+#[cfg(unix)]
+pub fn join_kill_on_close_job() -> bool {
+    *JOINED.get_or_init(|| false)
+}
+
+/// A job of its own for one terminal: the shell and everything it starts, also what has lost its parent on the way.
+///
+/// Git Bash runs a script by replacing the process (MSYS `exec`): the new process's parent id then names a process that has
+/// already ended, so the Windows tree breaks between the shell and what it started (`sh.exe` running npm, the dev server
+/// below it). Membership of a job does not break: a process started by a process in the job is in the job, whatever happens to
+/// its parent. The job sits inside Kovra's kill-on-close job (nested jobs), so ending Kovra still ends everything.
+pub struct TermJob {
+    #[cfg(windows)]
+    handle: usize,
+}
+
+#[cfg(windows)]
+impl TermJob {
+    /// A job with `root` and what runs below it right now (anything started in between would otherwise stay outside).
+    pub fn for_tree(root: u32) -> Option<TermJob> {
+        use windows_sys::Win32::System::JobObjects::CreateJobObjectW;
+        // SAFETY: plain Win32 call; the handle is owned by the returned value and closed in Drop.
+        let h = unsafe { CreateJobObjectW(std::ptr::null(), std::ptr::null()) };
+        if h.is_null() {
+            return None;
+        }
+        let job = TermJob { handle: h as usize };
+        if !job.assign(root) {
+            return None;
+        }
+        for p in super::procs::tree_of(root) {
+            job.assign(p.pid);
+        }
+        Some(job)
+    }
+
+    fn assign(&self, pid: u32) -> bool {
+        use windows_sys::Win32::Foundation::CloseHandle;
+        use windows_sys::Win32::System::JobObjects::AssignProcessToJobObject;
+        use windows_sys::Win32::System::Threading::{OpenProcess, PROCESS_SET_QUOTA, PROCESS_TERMINATE};
+        // SAFETY: plain Win32 calls; the process handle is closed exactly once.
+        unsafe {
+            let p = OpenProcess(PROCESS_SET_QUOTA | PROCESS_TERMINATE, 0, pid);
+            if p.is_null() {
+                return false;
+            }
+            let ok = AssignProcessToJobObject(self.handle as _, p) != 0;
+            CloseHandle(p);
+            ok
+        }
+    }
+
+    /// The ids of the processes in the job now (the shell included).
+    pub fn pids(&self) -> Vec<u32> {
+        use windows_sys::Win32::System::JobObjects::{JobObjectBasicProcessIdList, QueryInformationJobObject, JOBOBJECT_BASIC_PROCESS_ID_LIST};
+        let head = std::mem::offset_of!(JOBOBJECT_BASIC_PROCESS_ID_LIST, ProcessIdList);
+        let mut cap = 256usize;
+        loop {
+            // a buffer of usize: aligned for the struct, with room for `cap` ids after the two counters
+            let words = head.div_ceil(std::mem::size_of::<usize>()) + cap;
+            let mut buf = vec![0usize; words];
+            let bytes = (words * std::mem::size_of::<usize>()) as u32;
+            // SAFETY: the buffer is large enough for the header and `cap` ids, and outlives the call.
+            let ok = unsafe { QueryInformationJobObject(self.handle as _, JobObjectBasicProcessIdList, buf.as_mut_ptr().cast(), bytes, std::ptr::null_mut()) };
+            // SAFETY: the buffer starts with the struct (aligned as usize).
+            let list = unsafe { &*(buf.as_ptr() as *const JOBOBJECT_BASIC_PROCESS_ID_LIST) };
+            let (all, got) = (list.NumberOfAssignedProcesses as usize, list.NumberOfProcessIdsInList as usize);
+            if ok == 0 && all <= cap {
+                return vec![];
+            }
+            if all > cap && cap < 65_536 {
+                cap = all + 16;
+                continue;
+            }
+            let ids = &buf[head / std::mem::size_of::<usize>()..];
+            return ids[..got.min(ids.len())].iter().map(|&p| p as u32).collect();
+        }
+    }
+}
+
+#[cfg(windows)]
+impl Drop for TermJob {
+    fn drop(&mut self) {
+        // SAFETY: the handle came from CreateJobObjectW and is closed exactly once. Closing it does not end the processes
+        // (no kill-on-close on this job).
+        unsafe {
+            windows_sys::Win32::Foundation::CloseHandle(self.handle as _);
+        }
+    }
+}
+
+#[cfg(unix)]
+impl TermJob {
+    pub fn for_tree(_root: u32) -> Option<TermJob> {
+        None
+    }
+    pub fn pids(&self) -> Vec<u32> {
+        vec![]
+    }
+}
+
+#[cfg(all(test, windows))]
+mod tests {
+    use super::*;
+    use crate::process::procs;
+
+    /// A grandchild whose parent has ended is still found through the job (the broken tree of Git Bash's `exec`).
+    #[test]
+    fn a_process_whose_parent_ended_is_still_in_the_terminals_job() {
+        // the "shell" waits a moment (the job is made by then), then starts a cmd that starts a ping and ends at once: that ping
+        // has no living parent; then the shell itself waits
+        let script = "ping -n 2 127.0.0.1 >nul & cmd /d /c start /b ping -n 20 127.0.0.1 >nul & ping -n 20 127.0.0.1 >nul";
+        let mut shell = std::process::Command::new("cmd").args(["/d", "/c", script]).spawn().unwrap();
+        let job = TermJob::for_tree(shell.id()).expect("a job");
+        std::thread::sleep(std::time::Duration::from_millis(2500));
+        let pids = job.pids();
+        let table = procs::snapshot();
+        let alive = |pid: u32| table.iter().any(|p| p.pid == pid);
+        let in_job: Vec<&procs::ProcInfo> = table.iter().filter(|p| pids.contains(&p.pid)).collect();
+        let orphan = in_job.iter().find(|p| p.name.eq_ignore_ascii_case("PING.EXE") && !alive(p.ppid)).map(|p| p.pid);
+        let below = procs::tree_of(shell.id());
+        for p in &in_job {
+            if p.pid != shell.id() {
+                procs::kill(p.pid);
+            }
+        }
+        let _ = shell.kill();
+        let _ = shell.wait();
+        assert!(pids.contains(&shell.id()), "the shell is in its job: {pids:?}");
+        let orphan = orphan.expect("a ping whose parent has ended is in the job");
+        assert!(!below.iter().any(|s| s.pid == orphan), "(and the process tree alone does not find it)");
+    }
+}

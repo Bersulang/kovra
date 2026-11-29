@@ -1,0 +1,38 @@
+---
+import type { DocPage } from "./nav";
+import { REPO_URL } from "../../site";
+import type { Locale } from "../../i18n";
+
+interface Props {
+  prev?: DocPage;
+  next?: DocPage;
+  id: string;
+  locale?: Locale;
+}
+const { prev, next, id, locale = "zh" } = Astro.props;
+const isEn = locale === "en";
+const docPath = isEn ? `en/${id}.md` : `${id}.md`;
+const editHref = `${REPO_URL}/edit/main/website/src/content/docs/${docPath}`;
+---
+
+<nav class="docs-pager" aria-label={isEn ? "Pagination" : "上一页和下一页"}>
+  {prev ? (
+    <a class="docs-pg prev" href={prev.url}>
+      <span>{isEn ? "← Previous" : "← 上一页"}</span>
+      <strong>{prev.title}</strong>
+    </a>
+  ) : (
+    <span />
+  )}
+  {next ? (
+    <a class="docs-pg next" href={next.url}>
+      <span>{isEn ? "Next →" : "下一页 →"}</span>
+      <strong>{next.title}</strong>
+    </a>
+  ) : (
+    <span />
+  )}
+</nav>
+<p class="docs-edit-mob">
+  <a href={editHref} target="_blank" rel="noopener">{isEn ? "Edit this page on GitHub ↗" : "在 GitHub 上编辑此页 ↗"}</a>
+</p>

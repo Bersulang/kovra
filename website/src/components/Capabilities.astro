@@ -1,0 +1,136 @@
+---
+import "../styles/app-ui.css";
+import "./capabilities/ui.css";
+import Overview from "./capabilities/Overview.astro";
+import Isolation from "./capabilities/Isolation.astro";
+import External from "./capabilities/External.astro";
+import Logs from "./capabilities/Logs.astro";
+import { ic } from "./capabilities/lib";
+import { getLocale } from "../i18n";
+
+const isEn = getLocale(Astro.url) === "en";
+
+const blocks = isEn
+  ? [
+      {
+        n: "01", c: "var(--e0)", title: "Process Overview", head: "Every environment's processes,|in one clear table.",
+        copy: "A cross-environment process table: status, ports, uptime, and CPU / memory at a glance. Grouped by environment with issues surfaced first — including ports hijacked by external programs.",
+        bullets: ["Filter by Running / Starting / Crashed / Stopped in one click", "Crashed rows show the exact cause right inline, with one-click port takeover or reassignment", "Start, stop, or restart an entire environment together"],
+        ui: Overview,
+      },
+      {
+        n: "02", c: "var(--e1)", title: "Environment Isolation", head: "One environment per branch,|ports separated automatically.",
+        copy: "Creating an environment runs <code>git worktree add -b</code> for each selected repo and copies local files like <code>.env</code>; unselected repos reuse main. At launch, Kovra injects ports and inter-service URLs via environment variables.",
+        bullets: ["Allocates free ports in steps of 10 from defaults and remembers them per worktree", "Service-to-service URLs automatically point to the matching environment", "Env vars only — never modifies your repo files, and rolls back on failure"],
+        ui: Isolation,
+      },
+      {
+        n: "03", c: "var(--e2)", title: "External Processes", head: "Even what Kovra didn't start,|it can still track down.",
+        copy: "Ghost processes left behind by closed VS Code terminals or background AI tools can't be piped directly, so Kovra does three things: find them, stop them, or take over their ports.",
+        bullets: ["Shows origin, working directory, port, and uptime", "Expand any row to inspect its directory, process tree, and why it's flagged as a ghost", "Confirms before stopping and lists every child process that will exit together"],
+        ui: External,
+      },
+      {
+        n: "04", c: "var(--e3)", title: "Unified Logs", head: "Every process output,|merged into one timeline.",
+        copy: "Outputs from all environments and services flow into one stream, color-tagged by environment and service. Errors highlight the full row with instant previous / next error jumps.",
+        bullets: ["Filter by Error / Warning / Info", "Persisted to disk so past runs stay searchable", "Copy error context in one click to paste straight to your AI"],
+        ui: Logs,
+      },
+    ]
+  : [
+      {
+        n: "01", c: "var(--e0)", title: "进程总览", head: "所有环境的进程，|一张表看完。",
+        copy: "跨环境的进程表：状态、端口、运行时长、CPU / 内存一屏看完。按环境分组，需要处理的排在前面；被别的程序占了端口也看得到。",
+        bullets: ["状态条按 运行中 / 启动中 / 已崩溃 / 已停止 一键筛选", "崩溃的进程下方直接给出原因，可以接管端口或改用其它端口", "整个环境一键启动、停止、重启"],
+        ui: Overview,
+      },
+      {
+        n: "02", c: "var(--e1)", title: "环境隔离", head: "一个分支一套环境，|端口自动错开。",
+        copy: "新建环境时，对每个勾选的仓库执行 <code>git worktree add -b</code>，并复制 <code>.env</code> 这类本地配置文件；没勾选的仓库沿用主环境。启动时，端口和服务之间的连接由 Kovra 以环境变量设好。",
+        bullets: ["端口从默认端口起、步长 10 找空闲的，分配后一直沿用", "指向其它服务的变量，自动设成同一环境里的实际地址", "只设置环境变量，不修改你的任何文件；创建失败会回滚"],
+        ui: Isolation,
+      },
+      {
+        n: "03", c: "var(--e2)", title: "外部进程", head: "不是 Kovra 启动的，|也能找出来。",
+        copy: "VS Code 关掉终端后留下的“幽灵进程”、AI 工具在后台启动的服务，Kovra 读不到它们的输出，所以做三件事：找出来、能结束、能接管。",
+        bullets: ["列出来源、目录、端口和运行时长", "展开一行，看工作目录、进程树，以及为什么判断它是幽灵", "结束之前会确认，并列出会一并结束的进程"],
+        ui: External,
+      },
+      {
+        n: "04", c: "var(--e3)", title: "集中日志", head: "所有进程的输出，|按时间合并成一条流。",
+        copy: "各环境、各服务的输出放在一起，每一行带着环境和服务的颜色标签。错误整行标红，上一个 / 下一个错误一键跳转。",
+        bullets: ["按 错误 / 警告 / 信息 筛选", "日志也写到磁盘，历史运行可以回看", "一键复制报错上下文，直接贴给 AI"],
+        ui: Logs,
+      },
+    ];
+---
+
+<section id="features" class="cap">
+  <div class="wrap">
+    <div class="intro">
+      <span class="kicker">{isEn ? "Core Capabilities" : "核心能力"}</span>
+      <h2 class="title" set:html={isEn ? "One console,<br />every local dev process under control." : "一个控制台，<br />接管本地开发的所有进程。"} />
+    </div>
+  </div>
+
+  <div class="blocks">
+    {
+      blocks.map((b, i) => {
+        const UI = b.ui;
+        return (
+          <article class={`blk ${i % 2 ? "flip" : ""}`} style={`--c:${b.c}`}>
+            <div class="txt">
+              <div class="num mono"><i></i>{b.n}</div>
+              <h3>{b.title}</h3>
+              <p class="head" set:html={b.head.replace("|", "<br>")} />
+              <p class="copy" set:html={b.copy} />
+              <ul>
+                {b.bullets.map((t) => (
+                  <li><span class="ck"><Fragment set:html={ic("check", 12, 3)} /></span>{t}</li>
+                ))}
+              </ul>
+            </div>
+            <div class="ui">
+              <UI />
+            </div>
+          </article>
+        );
+      })
+    }
+  </div>
+</section>
+
+<style>
+  .cap { position: relative; padding: clamp(96px, 12vw, 180px) 0 clamp(72px, 9vw, 140px); }
+  .intro { max-width: 760px; }
+  .blocks { max-width: 1240px; margin: clamp(56px, 7vw, 100px) auto 0; padding: 0 32px; display: flex; flex-direction: column; gap: clamp(96px, 11vw, 170px); }
+  .blk { display: grid; grid-template-columns: minmax(0, 410px) minmax(0, 1fr); gap: clamp(40px, 5vw, 88px); align-items: center; }
+  .blk.flip { grid-template-columns: minmax(0, 1fr) minmax(0, 410px); }
+  .blk.flip .txt { order: 2; }
+  .blk.flip .ui { order: 1; }
+  .ui { position: relative; min-width: 0; }
+  @media (min-width: 1300px) {
+    .blk .ui { margin-right: -64px; }
+    .blk.flip .ui { margin-right: 0; margin-left: -64px; }
+  }
+  code { font-family: var(--mono); font-size: 0.88em; padding: 1px 6px; border-radius: 5px; background: var(--paper-2); white-space: nowrap; color: var(--ink); }
+  .ui::before { content: ""; position: absolute; inset: 8% -4% -4%; z-index: -1; border-radius: 40px; background: radial-gradient(60% 60% at 50% 55%, color-mix(in srgb, var(--c) 18%, transparent), transparent 72%); filter: blur(30px); }
+  .num { display: inline-flex; align-items: center; gap: 10px; font-size: 13px; font-weight: 500; color: var(--ink-3); letter-spacing: 0.04em; }
+  .num i { width: 18px; height: 2px; border-radius: 2px; background: var(--c); }
+  h3 { margin: 14px 0 0; font-size: 15px; font-weight: 700; letter-spacing: 0; color: var(--c); }
+  .head { margin: 8px 0 0; font-size: clamp(25px, 2.3vw, 32px); line-height: 1.2; letter-spacing: -0.03em; font-weight: 720; text-wrap: balance; }
+  .copy { margin: 16px 0 0; font-size: 16px; line-height: 1.7; color: var(--ink-2); text-wrap: pretty; }
+  ul { list-style: none; margin: 22px 0 0; padding: 0; display: flex; flex-direction: column; gap: 10px; }
+  li { display: flex; gap: 10px; align-items: flex-start; font-size: 14.5px; line-height: 1.55; color: var(--ink); }
+  .ck { flex: none; display: grid; place-items: center; width: 18px; height: 18px; margin-top: 2px; border-radius: 50%; background: color-mix(in srgb, var(--c) 14%, transparent); color: var(--c); }
+  @media (max-width: 1000px) {
+    .blocks { padding: 0 18px; }
+    .blk, .blk.flip { grid-template-columns: minmax(0, 1fr); }
+    .blk.flip .txt, .blk.flip .ui { order: unset; }
+    .ui { overflow-x: auto; padding-bottom: 40px; }
+  }
+</style>
+
+<script>
+  import "../scripts/capabilities";
+</script>

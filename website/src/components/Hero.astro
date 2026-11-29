@@ -1,0 +1,1383 @@
+---
+/**
+ * The opening: "本地开发的控制中枢". A centred headline, and under it a high-fidelity replica of Kovra's main window
+ * (the 进程 page, in the app's own dark theme, see styles/app-ui.css). The window peeks in with a slight tilt; scrolling
+ * (pinned and scrubbed in scripts/hero.ts) straightens it, then a camera tour zooms to the process table, the
+ * external-process warning and the log panel, and pulls back out to the whole window.
+ * The replica is live (sparklines, uptimes, a streaming log) while it is on screen.
+ */
+import "../styles/app-ui.css";
+import { icons } from "./Icons";
+import { REPO_URL } from "../site";
+import { getLocale, localePath } from "../i18n";
+
+const locale = getLocale(Astro.url);
+const isEn = locale === "en";
+
+const W = 1200;
+const H = 864;
+
+const P = {
+  search: '<circle cx="11" cy="11" r="7"/><path d="m21 21-4.3-4.3"/>',
+  plus: '<path d="M5 12h14M12 5v14"/>',
+  down: '<path d="m6 9 6 6 6-6"/>',
+  right: '<path d="m9 6 6 6-6 6"/>',
+  panel: '<rect x="3" y="3" width="18" height="18" rx="2"/><path d="M9 3v18"/>',
+  branch: '<path d="M6 3v12"/><circle cx="18" cy="6" r="3"/><circle cx="6" cy="18" r="3"/><path d="M18 9a9 9 0 0 1-9 9"/>',
+  cpu: '<rect x="4" y="4" width="16" height="16" rx="2"/><rect x="9" y="9" width="6" height="6"/><path d="M15 2v2M15 20v2M2 15h2M2 9h2M20 15h2M20 9h2M9 2v2M9 20v2"/>',
+  logs: '<path d="M15 12h-5M15 8h-5M19 17V5a2 2 0 0 0-2-2H4"/><path d="M8 21h12a2 2 0 0 0 2-2v-1a1 1 0 0 0-1-1H11a1 1 0 0 0-1 1v1a2 2 0 1 1-4 0V5a2 2 0 1 0-4 0v2a1 1 0 0 0 1 1h3"/>',
+  proc: '<circle cx="6" cy="6" r="2.6"/><circle cx="18" cy="12" r="2.6"/><circle cx="6" cy="18" r="2.6"/><path d="m8.3 7.3 7.4 3.4M8.3 16.7l7.4-3.4"/>',
+  cog: '<circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M4.9 4.9 7 7M17 17l2.1 2.1M2 12h3M19 12h3M4.9 19.1 7 17M17 7l2.1-2.1"/>',
+  play: '<path d="M7 4.5v15l12-7.5z" fill="currentColor"/>',
+  stop: '<rect x="6" y="6" width="12" height="12" rx="1.5" fill="currentColor"/>',
+  redo: '<path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/>',
+  ext: '<path d="M15 3h6v6M10 14 21 3M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/>',
+  doc: '<path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5M9 13h6M9 17h6"/>',
+  more: '<circle cx="5" cy="12" r="1.2" fill="currentColor"/><circle cx="12" cy="12" r="1.2" fill="currentColor"/><circle cx="19" cy="12" r="1.2" fill="currentColor"/>',
+  alert: '<path d="m21.7 18-8-14a2 2 0 0 0-3.4 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.7-3Z"/><path d="M12 9v4M12 17h.01"/>',
+  up: '<path d="m5 12 7-7 7 7M12 19V5"/>',
+  dn: '<path d="M12 5v14m7-7-7 7-7-7"/>',
+};
+const ic = (k: keyof typeof P, s = 15, w = 1.7) =>
+  `<svg width="${s}" height="${s}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="${w}" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${P[k]}</svg>`;
+
+type St = "run" | "start" | "crash" | "stop";
+type Svc = { n: string; cmd: string; st: St; port?: number; up?: number; cpu?: number; mem?: number };
+type Env = { name: string; branch: string; c: string; meta: string; tone: string; open: boolean; svcs: Svc[] };
+const envs: Env[] = [
+  {
+    name: "主环境", branch: "main", c: "var(--lane-0)", meta: "3/3", tone: "ok", open: true,
+    svcs: [
+      { n: "web", cmd: "npm run dev", st: "run", port: 3000, up: 5047, cpu: 1.8, mem: 212 },
+      { n: "api", cmd: "uvicorn app:app --port 8000", st: "run", port: 8000, up: 5046, cpu: 0.9, mem: 386 },
+      { n: "worker", cmd: "python -m app.worker", st: "run", up: 5046, cpu: 0.4, mem: 148 },
+    ],
+  },
+  {
+    name: "682-login", branch: "feature/682-login", c: "var(--lane-3)", meta: "2/3", tone: "bad", open: true,
+    svcs: [
+      { n: "web", cmd: "npm run dev -- --port 3010", st: "crash", port: 3010 },
+      { n: "api", cmd: "uvicorn app:app --port 8010", st: "run", port: 8010, up: 1331, cpu: 2.3, mem: 271 },
+      { n: "worker", cmd: "python -m app.worker", st: "run", up: 1330, cpu: 0.6, mem: 133 },
+    ],
+  },
+  {
+    name: "pay-page", branch: "feature/pay-page", c: "var(--lane-1)", meta: "3/3", tone: "ok", open: true,
+    svcs: [
+      { n: "web", cmd: "npm run dev -- --port 3020", st: "run", port: 3020, up: 421, cpu: 3.1, mem: 238 },
+      { n: "api", cmd: "mvn spring-boot:run", st: "run", port: 8020, up: 419, cpu: 6.4, mem: 612 },
+      { n: "worker", cmd: "python -m app.worker", st: "run", up: 418, cpu: 0.5, mem: 126 },
+    ],
+  },
+  {
+    name: "686-search", branch: "feature/686-search", c: "var(--lane-2)", meta: "启动中", tone: "run", open: false,
+    svcs: [
+      { n: "web", cmd: "npm run dev -- --port 3030", st: "start", port: 3030 },
+      { n: "api", cmd: "uvicorn app:app --port 8030", st: "start", port: 8030 },
+      { n: "worker", cmd: "python -m app.worker", st: "stop" },
+    ],
+  },
+];
+const label: Record<St, string> = { run: "运行中", start: "启动中", crash: "已崩溃 · 退出 1", stop: "已停止" };
+const tone: Record<St, string> = { run: "ok", start: "run", crash: "bad", stop: "idle" };
+const all = envs.flatMap((e) => e.svcs);
+const count = (s: St) => all.filter((x) => x.st === s).length;
+const sums = (e: Env) => (["run", "start", "crash", "stop"] as St[]).map((k) => ({ k, n: e.svcs.filter((x) => x.st === k).length })).filter((x) => x.n);
+const fmtUp = (s: number) => `${String(Math.floor(s / 60)).padStart(2, "0")}:${String(s % 60).padStart(2, "0")}`;
+
+// a calm pseudo-random series for the sparklines (the script keeps them moving)
+const series = (seed: number, base: number) => {
+  let x = seed * 9301 + 49297;
+  const r = () => ((x = (x * 9301 + 49297) % 233280) / 233280);
+  return Array.from({ length: 28 }, () => Math.max(0.06, Math.min(0.95, base + (r() - 0.5) * 0.34)));
+};
+const spark = (v: number[]) => {
+  const pts = v.map((y, i) => `${((i / (v.length - 1)) * 56).toFixed(1)},${(15 - y * 13).toFixed(1)}`);
+  return { line: `M${pts.join("L")}`, area: `M${pts.join("L")}L56,16L0,16Z` };
+};
+
+const sideEnvs = envs.map((e) => ({ name: e.name, meta: e.meta, tone: e.tone }));
+let seed = 3;
+
+const log0 = [
+  { t: "14:32:04.118", lv: "info", e: 0, s: "web", m: "  ➜  Local:   http://localhost:3000/" },
+  { t: "14:32:04.902", lv: "info", e: 2, s: "api", m: "Started PayApplication in 3.82 seconds (JVM running for 4.31)" },
+  { t: "14:32:05.377", lv: "info", e: 1, s: "api", m: 'INFO:     127.0.0.1:51236 - "POST /auth/session HTTP/1.1" 200 OK' },
+  { t: "14:32:05.840", lv: "error", e: 1, s: "web", m: "Error: listen EADDRINUSE: address already in use :::3010" },
+  { t: "14:32:06.212", lv: "warn", e: 3, s: "web", m: "[vite] waiting for api :8030 …  (attempt 2/10)" },
+  { t: "14:32:06.731", lv: "info", e: 0, s: "worker", m: "[worker] job sync_orders finished in 0.31s" },
+];
+const tagC = ["var(--lane-0)", "var(--lane-3)", "var(--lane-1)", "var(--lane-2)"];
+const lvText: Record<string, string> = { info: "信息", warn: "警告", error: "错误" };
+---
+
+<section class="hx" data-hero data-w={W} data-h={H} aria-label="Kovra">
+  <div class="hx-pin">
+    <div class="hx-head" data-head>
+      <h1 class="display hx-title">
+        <span class="hx-l">{isEn ? "Your Local Dev" : "本地开发的"}</span>
+        <span class="hx-l"><span class="hx-grad">{isEn ? "Control Center" : "控制中枢"}</span></span>
+      </h1>
+      <p class="hx-sub">{isEn ? "Every process, under control." : "每一个进程，尽在掌控。"}</p>
+      <p class="body-lg hx-p">
+        {
+          isEn
+            ? "A process console built for parallel development. Isolated environments per branch, zero port conflicts, auto-wired services — status, resources, and logs in one screen."
+            : "为并行开发而生的进程控制台。每个分支一套独立环境，端口零冲突，服务自动连通，所有进程的状态、资源与日志，一屏掌控。"
+        }
+      </p>
+      <div class="hx-ctas">
+        <a class="btn btn-ink" href={localePath("/download/", locale)}><Fragment set:html={icons.windows} />{isEn ? "Download Free" : "免费下载"}</a>
+        <a class="btn btn-line" href={REPO_URL} target="_blank" rel="noopener"><Fragment set:html={icons.github} />GitHub</a>
+      </div>
+    </div>
+
+    <div class="hx-caps" aria-hidden="true">
+      <div class="hx-cap" data-cap="0">
+        <h2>{isEn ? "Process Overview" : "进程总览"}</h2>
+        <p>{isEn ? "Every process across every environment — status, ports, and resources at a glance." : "所有环境的所有进程，状态、端口、资源一屏看清。"}</p>
+      </div>
+      <div class="hx-cap" data-cap="1">
+        <h2>{isEn ? "External Processes" : "外部进程"}</h2>
+        <p>{isEn ? "Spot port-squatting external processes instantly — stop or take over in one click." : "占着端口的外部进程，无所遁形，一键结束或接管。"}</p>
+      </div>
+      <div class="hx-cap" data-cap="2">
+        <h2>{isEn ? "Unified Logs" : "集中日志"}</h2>
+        <p>{isEn ? "All streams merged in one place with instant jump to errors." : "所有输出汇在一处，错误一键定位。"}</p>
+      </div>
+      <div class="hx-cap" data-cap="3">
+        <h2>{isEn ? "One window. Full command." : "一个窗口，掌控全局。"}</h2>
+      </div>
+    </div>
+
+    <div class="hx-stage">
+      <div class="hx-cam" data-cam style={`--W:${W}px;--H:${H}px`}>
+        <div class="hx-tilt" data-tilt>
+          <!-- ====================== the window (design size W x H, scaled by the camera) ====================== -->
+          <div class="hx-win app-ui" data-win aria-hidden="true">
+            <!-- integrated title bar -->
+            <div class="a-tb">
+              <span class="a-tb-ic" set:html={ic("panel", 16)} />
+              <span class="a-proj"><img src="/logo.svg" alt="" width="20" height="20" /><b>Demo</b><span set:html={ic("down", 14)} /></span>
+              <span class="a-cmdk"><span set:html={ic("search", 14)} />搜索或执行命令<kbd class="a-kbd">Ctrl K</kbd></span>
+              <span class="a-tb-fill"></span>
+              <span class="a-newenv"><span set:html={ic("plus", 14)} />新建环境</span>
+              <span class="a-wc">
+                <i><svg width="10" height="10" viewBox="0 0 10 10"><path d="M0 5.5h10" stroke="currentColor" fill="none"/></svg></i>
+                <i><svg width="10" height="10" viewBox="0 0 10 10"><rect x="0.5" y="0.5" width="9" height="9" stroke="currentColor" fill="none"/></svg></i>
+                <i><svg width="10" height="10" viewBox="0 0 10 10"><path d="M0 0l10 10M10 0L0 10" stroke="currentColor" fill="none"/></svg></i>
+              </span>
+            </div>
+
+            <div class="a-body">
+              <!-- sidebar -->
+              <aside class="a-side">
+                <div class="a-nav sel"><span class="ni" set:html={ic("proc")} /><span class="fl">进程</span><span class="cnt">12</span></div>
+                <div class="a-nav"><span class="ni" set:html={ic("logs")} /><span class="fl">日志</span><span class="bdg bad">3</span></div>
+                <div class="a-nav"><span class="ni" set:html={ic("cpu")} /><span class="fl">外部进程</span><span class="bdg bad" data-t="extbadge">1</span></div>
+                <div class="a-nav"><span class="ni" set:html={ic("branch")} /><span class="fl">Git</span><kbd class="a-kbd">Alt 0</kbd></div>
+                <div class="a-sec"><span>环境</span><span class="pl" set:html={ic("plus", 14)} /></div>
+                <div class="a-envs" data-t="envs">
+                  {sideEnvs.map((e) => (
+                    <div class="a-env">
+                      <i class="dot" data-tone={e.tone} />
+                      <span class="fl">{e.name}</span>
+                      <span class="mt">{e.meta}</span>
+                    </div>
+                  ))}
+                </div>
+                <span class="a-fill"></span>
+                <div class="a-set"><span class="ni" set:html={ic("cog")} /><span class="fl">设置</span><kbd class="a-kbd">Ctrl ,</kbd></div>
+              </aside>
+
+              <!-- main: the process page -->
+              <section class="a-main">
+                <header class="a-hd">
+                  <h3>进程</h3>
+                  <span class="sub" data-t="sub">4 个环境 · 12 个进程</span>
+                  <span class="a-fill"></span>
+                  <span class="a-filter"><span set:html={ic("search", 13)} />筛选进程或命令</span>
+                </header>
+                <div class="a-strip">
+                  <span class="chip on">全部<em>{all.length}</em></span>
+                  <span class="chip"><i class="dot" data-tone="ok" />运行中<em>{count("run")}</em></span>
+                  <span class="chip"><i class="dot" data-tone="run" />启动中<em>{count("start")}</em></span>
+                  <span class="chip"><i class="dot" data-tone="bad" />已崩溃<em>{count("crash")}</em></span>
+                  <span class="chip"><i class="dot" data-tone="idle" />已停止<em>{count("stop")}</em></span>
+                  <span class="a-fill"></span>
+                  <span class="seg"><b>按环境</b><span>不分组</span></span>
+                </div>
+
+                <div class="a-tbl" data-t="table">
+                  <div class="a-cols a-ch"><span>状态</span><span>进程</span><span>端口</span><span>运行时长</span><span>CPU / 内存</span><span></span></div>
+                  <div class="a-list">
+                    {envs.map((e) => (
+                      <section class="a-grp" data-t="grp">
+                        <div class="a-gh">
+                          <span class={`chev ${e.open ? "o" : ""}`} set:html={ic("right", 14)} />
+                          <b>{e.name}</b>
+                          <span class="br mono">{e.branch}</span>
+                          <span class="gs">
+                            {sums(e).map((x) => (
+                              <span><i class="dot" data-tone={tone[x.k]} />{x.n}</span>
+                            ))}
+                          </span>
+                          <span class="a-fill"></span>
+                          <span class="gi" set:html={ic("ext", 15)} />
+                          <span class="gi" set:html={ic("stop", 13)} />
+                          <span class="gi" set:html={ic("redo", 15)} />
+                          <span class="gi" set:html={ic("more", 15)} />
+                        </div>
+                        {e.open &&
+                          e.svcs.map((s) => {
+                            const live = s.st === "run";
+                            const v = live ? series(seed++, Math.min(0.8, 0.2 + (s.cpu ?? 1) / 9)) : [];
+                            const sp = live ? spark(v) : null;
+                            return (
+                              <>
+                                <div class={`a-cols a-row ${s.st === "crash" ? "crash" : ""}`} data-svc={live ? "" : undefined} data-t={s.st === "crash" ? "crashrow" : undefined}>
+                                  <span class={`stt ${s.st}`}>
+                                    <i class="dot" data-tone={tone[s.st]} />
+                                    {label[s.st]}
+                                  </span>
+                                  <span class="pr">
+                                    <span class="nm">{s.n}</span>
+                                    <span class="cmd mono">{s.cmd}</span>
+                                  </span>
+                                  <span class={`port mono ${s.st === "crash" ? "w" : ""}`}>
+                                    {s.st === "crash" && <span set:html={ic("alert", 12)} />}
+                                    {s.port ?? "—"}
+                                  </span>
+                                  <span class="up" data-up={live ? s.up : undefined}>{live ? fmtUp(s.up!) : "—"}</span>
+                                  <span class="use" data-cpu={live ? s.cpu : undefined} data-mem={live ? s.mem : undefined}>
+                                    {live && sp ? (
+                                      <>
+                                        <svg class="spark" viewBox="0 0 56 16" data-v={v.map((n) => n.toFixed(2)).join(",")} aria-hidden="true">
+                                          <path class="fa" d={sp.area} />
+                                          <path class="ln" d={sp.line} />
+                                        </svg>
+                                        <span class="mono tx">{s.cpu!.toFixed(1)}% · {s.mem} MB</span>
+                                      </>
+                                    ) : (
+                                      <span class="mono tx dim">—</span>
+                                    )}
+                                  </span>
+                                  <span class="act">
+                                    {live ? (
+                                      <>
+                                        <span class="gi" set:html={ic("redo", 15)} />
+                                        <span class="gi" set:html={ic("stop", 13)} />
+                                      </>
+                                    ) : s.st === "start" ? (
+                                      <span class="gi" set:html={ic("stop", 13)} />
+                                    ) : (
+                                      <span class="gi ac" set:html={ic("play", 14)} />
+                                    )}
+                                    <span class="gi" set:html={ic("doc", 15)} />
+                                  </span>
+                                </div>
+                                {s.st === "crash" && (
+                                  <div class="a-warn" data-t="warn">
+                                    <span class="wi" set:html={ic("alert", 14)} />
+                                    <span class="wt">端口 3010 已被外部进程 <b class="xp mono">node.exe</b> 占用 (PID 18424) · 刚刚</span>
+                                    <span class="wb">查看日志</span>
+                                    <span class="wb">改用其它端口</span>
+                                    <span class="wb ext" data-t="take">接管端口</span>
+                                  </div>
+                                )}
+                              </>
+                            );
+                          })}
+                      </section>
+                    ))}
+                  </div>
+                </div>
+
+                <div class="a-log" data-t="log">
+                  <div class="a-lh">
+                    <b>日志</b>
+                    <span class="lv"><span class="live"><i></i>实时</span></span>
+                    <span class="sp"></span>
+                    <span class="f on">全部</span>
+                    <span class="f">错误 <em class="eb" data-errs>1</em></span>
+                    <span class="f">警告</span>
+                    <span class="f">信息</span>
+                    <span class="a-fill"></span>
+                    <span class="sel">全部环境<span set:html={ic("down", 13)} /></span>
+                    <span class="gi" data-t="jump-up" set:html={ic("up", 15)} />
+                    <span class="gi" data-t="jump" set:html={ic("dn", 15)} />
+                  </div>
+                  <div class="a-lines mono" data-lines>
+                    {log0.map((l) => (
+                      <div class={`ln ${l.lv}`}>
+                        <span class="ts">{l.t}</span>
+                        <span class="lvl">{lvText[l.lv]}</span>
+                        <span class="tag"><i style={`background:${tagC[l.e]}`} />{envs[l.e].name}·{l.s}</span>
+                        <span class="ms">{l.m}</span>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              </section>
+            </div>
+          </div>
+
+          <!-- ====================== presenter callouts ====================== -->
+          <svg class="hx-leads" data-leads width={W} height={H} aria-hidden="true"></svg>
+          <div class="hx-co" data-co="envs" data-from="r"><i class="d g"></i><span>{isEn ? <>4 envs · 12 processes · <b>0 conflicts</b></> : <>4 个环境 · 12 个进程 · <b>0 冲突</b></>}</span></div>
+          <div class="hx-co" data-co="take" data-from="l"><i class="d a"></i><span>{isEn ? <>Port <b class="mono">3010</b> held by <b class="mono">node.exe</b> → 1-click takeover</> : <>端口 <b class="mono">3010</b> 被 <b class="mono">node.exe</b> 占用 → 一键接管</>}</span></div>
+          <div class="hx-co" data-co="jump" data-from="l"><i class="d r"></i><span>{isEn ? "Instant crash alert, jump straight to the error" : "崩溃即时提示，错误行一键定位"}</span></div>
+        </div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<style is:global>
+  /* ============================ page-level layout of the hero ============================ */
+  .hx {
+    position: relative;
+    --k: 1;
+  }
+  .hx-pin {
+    position: relative;
+    height: 100vh;
+    overflow: hidden;
+  }
+  .hx-head {
+    position: absolute;
+    left: 0;
+    right: 0;
+    top: max(92px, 10vh);
+    z-index: 3;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    text-align: center;
+    padding: 0 24px;
+    will-change: transform, opacity;
+  }
+  .hx-title {
+    font-size: clamp(48px, min(7.4vw, 11.2vh), 112px);
+    line-height: 1.08;
+    letter-spacing: -0.032em;
+  }
+  .hx-l {
+    display: block;
+  }
+  .hx-grad {
+    display: inline-block;
+    padding: 0 0.04em 0.06em;
+    background: linear-gradient(90deg, var(--e0), var(--e1) 35%, var(--e2) 70%, var(--e3));
+    background-size: 200% 100%;
+    -webkit-background-clip: text;
+    background-clip: text;
+    color: transparent;
+    animation: hx-slide 8s ease-in-out infinite alternate;
+  }
+  @keyframes hx-slide {
+    to {
+      background-position: 100% 0;
+    }
+  }
+  .hx-sub {
+    margin: clamp(10px, 1.6vh, 18px) 0 0;
+    font-size: clamp(20px, min(2.3vw, 3.4vh), 30px);
+    font-weight: 600;
+    letter-spacing: -0.02em;
+    line-height: 1.3;
+  }
+  .hx-p {
+    margin: clamp(10px, 1.6vh, 16px) 0 0;
+    max-width: 640px;
+    font-size: clamp(15px, min(1.3vw, 2.1vh), 18px);
+    line-height: 1.7;
+  }
+  .hx-ctas {
+    display: flex;
+    gap: 12px;
+    margin-top: clamp(20px, 3.2vh, 32px);
+  }
+
+  /* captions of the camera tour */
+  .hx-caps {
+    position: absolute;
+    left: 0;
+    right: 0;
+    top: 86px;
+    z-index: 6;
+    height: 88px;
+    pointer-events: none;
+    text-align: center;
+  }
+  .hx-cap {
+    position: absolute;
+    inset: 0;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    opacity: 0;
+    padding: 0 24px;
+  }
+  .hx-cap .hx-k {
+    font-size: 11px;
+    letter-spacing: 0.1em;
+    color: var(--ink-3);
+    margin-bottom: 4px;
+  }
+  .hx-cap h2 {
+    margin: 0;
+    font-size: clamp(26px, 2.3vw, 34px);
+    line-height: 1.2;
+    letter-spacing: -0.03em;
+    font-weight: 740;
+  }
+  .hx-cap p {
+    margin: 8px 0 0;
+    font-size: clamp(15px, 1.15vw, 17px);
+    line-height: 1.5;
+    color: var(--ink-2);
+  }
+  .hx-cap[data-cap="3"] h2 {
+    font-size: clamp(30px, 2.6vw, 38px);
+    margin-top: 16px;
+  }
+
+  .hx-stage {
+    position: absolute;
+    inset: 0;
+    z-index: 2;
+    pointer-events: none;
+    /* subtle 18px dissolve right below the caption band: soft edge without a wide milky haze */
+    -webkit-mask-image: linear-gradient(to bottom, transparent 0, transparent 184px, #000 202px);
+    mask-image: linear-gradient(to bottom, transparent 0, transparent 184px, #000 202px);
+  }
+  .hx-cam {
+    position: absolute;
+    left: 50%;
+    top: 50%;
+    width: var(--W);
+    height: var(--H);
+    margin: calc(var(--H) / -2) 0 0 calc(var(--W) / -2);
+    perspective: 2200px;
+  }
+  .hx-tilt {
+    position: relative;
+    width: 100%;
+    height: 100%;
+    transform-origin: 50% 0;
+    transform: rotateX(16deg);
+  }
+  @media (min-width: 900px) and (prefers-reduced-motion: no-preference) {
+    .hx:not([data-ready]) .hx-cam {
+      opacity: 0;
+    }
+  }
+
+  /* the window */
+  .hx-win {
+    position: relative;
+    width: var(--W);
+    height: var(--H);
+    display: flex;
+    flex-direction: column;
+    border-radius: 12px;
+    background: var(--side);
+    box-shadow:
+      0 0 0 1px rgba(13, 13, 15, 0.55),
+      inset 0 0 0 1px rgba(255, 255, 255, 0.09),
+      0 2px 6px rgba(13, 13, 15, 0.12),
+      0 40px 80px -24px rgba(13, 13, 15, 0.42),
+      0 90px 140px -50px rgba(13, 13, 15, 0.38);
+    overflow: hidden;
+    user-select: none;
+    pointer-events: none;
+  }
+
+  /* callouts: small glass chips on the paper, each with a hairline leader to a point in the UI */
+  .hx-co {
+    position: absolute;
+    z-index: 4;
+    left: 0;
+    top: 0;
+    width: 168px;
+    display: flex;
+    gap: 9px;
+    align-items: flex-start;
+    padding: 9px 12px 10px 11px;
+    border-radius: 11px;
+    font-size: 12.5px;
+    line-height: 1.5;
+    font-weight: 560;
+    letter-spacing: -0.005em;
+    color: var(--ink);
+    background: rgba(255, 255, 255, 0.72);
+    -webkit-backdrop-filter: blur(16px) saturate(1.4);
+    backdrop-filter: blur(16px) saturate(1.4);
+    box-shadow:
+      0 0 0 1px rgba(13, 13, 15, 0.08),
+      inset 0 1px 0 rgba(255, 255, 255, 0.9),
+      0 12px 28px -12px rgba(13, 13, 15, 0.3);
+    pointer-events: none;
+    opacity: 0;
+  }
+  .hx-co b {
+    font-weight: 700;
+  }
+  .hx-co .mono {
+    font-size: 11.5px;
+  }
+  .hx-co .d {
+    flex: none;
+    width: 7px;
+    height: 7px;
+    margin-top: 6px;
+    border-radius: 50%;
+  }
+  .hx-co .d.g {
+    background: var(--ok);
+    box-shadow: 0 0 0 3px rgba(18, 184, 134, 0.18);
+  }
+  .hx-co .d.a {
+    background: var(--warn);
+    box-shadow: 0 0 0 3px rgba(232, 137, 12, 0.18);
+  }
+  .hx-co .d.r {
+    background: var(--err);
+    box-shadow: 0 0 0 3px rgba(229, 72, 77, 0.18);
+  }
+  .hx-leads {
+    position: absolute;
+    left: 0;
+    top: 0;
+    z-index: 3;
+    overflow: visible;
+    pointer-events: none;
+    opacity: 0;
+  }
+  .hx-leads .under {
+    stroke: rgba(0, 0, 0, 0.35);
+    stroke-width: 3;
+    fill: none;
+    stroke-linecap: round;
+  }
+  .hx-leads .over {
+    stroke: rgba(255, 255, 255, 0.92);
+    stroke-width: 1;
+    fill: none;
+    stroke-linecap: round;
+  }
+  .hx-leads .dot0 {
+    fill: #fff;
+    stroke: rgba(0, 0, 0, 0.45);
+    stroke-width: 1.5;
+  }
+  .hx-leads .ring {
+    fill: none;
+    stroke: rgba(255, 255, 255, 0.7);
+    stroke-width: 1;
+    transform-box: fill-box;
+    transform-origin: center;
+    animation: hx-ping 2.4s ease-out infinite;
+  }
+  @keyframes hx-ping {
+    0% {
+      transform: scale(0.6);
+      opacity: 0.9;
+    }
+    100% {
+      transform: scale(2.4);
+      opacity: 0;
+    }
+  }
+
+  /* static composition: no pin (reduced motion, or a narrow screen) */
+  @media (max-width: 899px), (prefers-reduced-motion: reduce) {
+    .hx-pin {
+      height: auto;
+      overflow: visible;
+      padding: 112px 0 72px;
+    }
+    .hx-head {
+      position: static;
+    }
+    .hx-caps {
+      display: none;
+    }
+    .hx-stage {
+      position: relative;
+      inset: auto;
+      -webkit-mask-image: none;
+      mask-image: none;
+      margin-top: 44px;
+      height: calc(var(--k) * 864px);
+    }
+    .hx-cam {
+      left: 50%;
+      top: 0;
+      margin: 0;
+      transform: translateX(-50%) scale(var(--k));
+      transform-origin: top center;
+    }
+    .hx-tilt {
+      transform: none;
+    }
+    .hx-co,
+    .hx-leads {
+      opacity: 1;
+    }
+  }
+  @media (max-width: 899px) {
+    .hx-co,
+    .hx-leads {
+      display: none;
+    }
+    .hx-pin {
+      padding-top: 104px;
+    }
+    .hx-stage {
+      margin-top: 32px;
+    }
+  }
+
+  /* ============================ the replica (.app-ui) ============================ */
+  .hx-win {
+    font-size: 13px;
+    line-height: 20px;
+  }
+  .hx-win * {
+    box-sizing: border-box;
+  }
+  .hx-win .mono {
+    font-family: var(--ui-mono);
+  }
+  .hx-win h3 {
+    margin: 0;
+  }
+  .hx-win .a-tb-fill {
+    flex: 1;
+  }
+  .hx-win .a-fill {
+    flex: 1;
+  }
+  .hx-win svg {
+    display: block;
+  }
+  .hx-win .a-kbd {
+    font-family: var(--ui-sans);
+    font-size: 11px;
+    line-height: 16px;
+    padding: 0 5px;
+    border-radius: 4px;
+    color: var(--muted);
+    box-shadow: inset 0 0 0 1px var(--line2);
+    margin-left: auto;
+  }
+  /* status dots (the app's own vocabulary) */
+  .hx-win .dot {
+    width: 10px;
+    height: 10px;
+    border-radius: 50%;
+    flex: none;
+    display: inline-block;
+    box-sizing: border-box;
+    position: relative;
+  }
+  .hx-win .dot[data-tone="ok"] {
+    background: var(--ok-solid);
+  }
+  .hx-win .dot[data-tone="run"] {
+    background: transparent;
+    border: 2px solid color-mix(in srgb, var(--warn-solid) 30%, transparent);
+    border-top-color: var(--warn-solid);
+    animation: hx-spin 0.9s linear infinite;
+  }
+  .hx-win .dot[data-tone="idle"] {
+    box-shadow: inset 0 0 0 1.5px var(--idle);
+  }
+  .hx-win .dot[data-tone="bad"] {
+    background: var(--bad-solid) linear-gradient(45deg, transparent 43%, #fff 43% 57%, transparent 57%) center / 6px 6px no-repeat;
+  }
+  .hx-win .dot[data-tone="bad"]::after {
+    content: "";
+    position: absolute;
+    inset: 2px;
+    background: linear-gradient(-45deg, transparent 43%, #fff 43% 57%, transparent 57%);
+  }
+  @keyframes hx-spin {
+    to {
+      transform: rotate(360deg);
+    }
+  }
+
+  /* title bar */
+  .hx-win .a-tb {
+    flex: none;
+    height: 40px;
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    padding-left: 6px;
+    position: relative;
+  }
+  .hx-win .a-tb-ic {
+    width: 32px;
+    height: 28px;
+    display: grid;
+    place-items: center;
+    color: var(--text2);
+  }
+  .hx-win .a-proj {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    height: 28px;
+    padding: 0 8px;
+    border-radius: 8px;
+    color: var(--text);
+  }
+  .hx-win .a-proj img {
+    border-radius: 5px;
+    display: block;
+  }
+  .hx-win .a-proj b {
+    font-weight: 600;
+  }
+  .hx-win .a-proj svg {
+    color: var(--muted);
+  }
+  .hx-win .a-cmdk {
+    position: absolute;
+    left: 50%;
+    top: 6px;
+    margin-left: -186px;
+    width: 372px;
+    height: 28px;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 0 8px 0 10px;
+    border-radius: 8px;
+    background: rgba(255, 255, 255, 0.06);
+    color: var(--text2);
+    font-size: 13px;
+  }
+  .hx-win .a-cmdk svg {
+    color: var(--muted);
+  }
+  .hx-win .a-newenv {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    height: 28px;
+    padding: 0 12px 0 9px;
+    border-radius: 8px;
+    background: var(--panel);
+    box-shadow: inset 0 0 0 1px var(--line2);
+    color: var(--text);
+    margin-right: 4px;
+  }
+  .hx-win .a-wc {
+    display: flex;
+  }
+  .hx-win .a-wc i {
+    width: 46px;
+    height: 40px;
+    display: grid;
+    place-items: center;
+    color: var(--text);
+  }
+
+  .hx-win .a-body {
+    flex: 1;
+    min-height: 0;
+    display: flex;
+    gap: 4px;
+    padding: 0 4px 4px 0;
+  }
+
+  /* sidebar */
+  .hx-win .a-side {
+    flex: none;
+    width: 236px;
+    display: flex;
+    flex-direction: column;
+    gap: 1px;
+    padding: 4px 8px 6px;
+  }
+  .hx-win .a-envs {
+    display: flex;
+    flex-direction: column;
+    gap: 1px;
+  }
+  .hx-win .a-nav,
+  .hx-win .a-env,
+  .hx-win .a-set {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    height: 28px;
+    padding: 0 10px;
+    border-radius: 6px;
+    color: var(--text);
+  }
+  .hx-win .a-nav.sel {
+    background: var(--sel);
+  }
+  .hx-win .ni {
+    display: grid;
+    place-items: center;
+    color: var(--muted);
+  }
+  .hx-win .fl {
+    flex: 1;
+  }
+  .hx-win .a-nav .cnt,
+  .hx-win .bdg {
+    font-size: 11px;
+    line-height: 18px;
+    min-width: 18px;
+    text-align: center;
+    border-radius: 999px;
+    padding: 0 6px;
+    font-variant-numeric: tabular-nums;
+  }
+  .hx-win .a-nav .cnt {
+    color: var(--muted);
+    font-size: 12px;
+    padding: 0;
+  }
+  .hx-win .bdg.bad {
+    background: var(--bad-bg);
+    color: var(--bad);
+  }
+  .hx-win .a-sec {
+    display: flex;
+    align-items: center;
+    margin-top: 12px;
+    padding: 4px 10px;
+    font-size: 12px;
+    color: var(--muted);
+  }
+  .hx-win .a-sec .pl {
+    margin-left: auto;
+    display: grid;
+  }
+  .hx-win .a-env .mt {
+    font-size: 12px;
+    color: var(--muted);
+    font-variant-numeric: tabular-nums;
+  }
+  .hx-win .a-set {
+    color: var(--text2);
+    margin-top: 6px;
+    position: relative;
+  }
+  .hx-win .a-set::before {
+    content: "";
+    position: absolute;
+    left: -2px;
+    right: -2px;
+    top: -4px;
+    height: 1px;
+    background: var(--line);
+  }
+
+  /* the main panel */
+  .hx-win .a-main {
+    flex: 1;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    background: var(--panel);
+    border-radius: 8px;
+    box-shadow: inset 0 0 0 1px var(--line);
+    overflow: hidden;
+  }
+  .hx-win .a-hd {
+    flex: none;
+    height: 52px;
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    padding: 0 20px;
+  }
+  .hx-win .a-hd h3 {
+    font-size: 16px;
+    font-weight: 600;
+  }
+  .hx-win .a-hd .sub {
+    font-size: 12px;
+    color: var(--muted);
+  }
+  .hx-win .a-filter {
+    width: 200px;
+    height: 28px;
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    padding: 0 8px;
+    border-radius: 6px;
+    box-shadow: inset 0 0 0 1px var(--line2);
+    color: var(--muted);
+  }
+  .hx-win .a-strip {
+    flex: none;
+    height: 36px;
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    padding: 0 16px;
+  }
+  .hx-win .chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    height: 28px;
+    padding: 0 10px;
+    border-radius: 6px;
+    color: var(--text);
+  }
+  .hx-win .chip.on {
+    background: var(--sel);
+  }
+  .hx-win .chip em {
+    font-style: normal;
+    font-size: 12px;
+    color: var(--muted);
+    font-variant-numeric: tabular-nums;
+  }
+  .hx-win .seg {
+    display: inline-flex;
+    gap: 2px;
+    font-size: 12px;
+    color: var(--muted);
+  }
+  .hx-win .seg > * {
+    height: 24px;
+    line-height: 24px;
+    padding: 0 8px;
+    border-radius: 6px;
+  }
+  .hx-win .seg b {
+    font-weight: 400;
+    background: var(--sel);
+    color: var(--text);
+  }
+
+  /* the table */
+  .hx-win .a-tbl {
+    flex: 1;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+  }
+  .hx-win .a-cols {
+    display: grid;
+    align-items: center;
+    column-gap: 12px;
+    padding: 0 12px;
+    grid-template-columns: 124px minmax(0, 1fr) 84px 92px 172px 76px;
+  }
+  .hx-win .a-ch {
+    flex: none;
+    height: 32px;
+    font-size: 12px;
+    color: var(--muted);
+    border-bottom: 1px solid var(--line);
+    padding: 0 18px;
+  }
+  .hx-win .a-list {
+    flex: 1;
+    min-height: 0;
+    overflow: hidden;
+    padding: 0 6px 6px;
+  }
+  .hx-win .a-grp {
+    margin-top: 4px;
+  }
+  .hx-win .a-gh {
+    height: 32px;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 0 8px;
+    border-radius: 6px;
+    background: var(--subtle);
+  }
+  .hx-win .a-gh .chev {
+    color: var(--muted);
+    display: grid;
+    margin-right: -2px;
+    transition: none;
+  }
+  .hx-win .a-gh .chev.o svg {
+    transform: rotate(90deg);
+  }
+  .hx-win .a-gh b {
+    font-weight: 600;
+  }
+  .hx-win .a-gh .br {
+    font-size: 12px;
+    color: var(--muted);
+  }
+  .hx-win .a-gh .gs {
+    display: inline-flex;
+    gap: 10px;
+    margin-left: 4px;
+    font-size: 12px;
+    color: var(--muted);
+    font-variant-numeric: tabular-nums;
+  }
+  .hx-win .a-gh .gs > span {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+  }
+  .hx-win .a-gh .gs .dot {
+    width: 9px;
+    height: 9px;
+  }
+  .hx-win .gi {
+    width: 28px;
+    height: 28px;
+    display: grid;
+    place-items: center;
+    border-radius: 6px;
+    color: var(--text2);
+  }
+  .hx-win .a-gh .gi {
+    width: 26px;
+    height: 26px;
+    color: var(--muted);
+  }
+  .hx-win .gi.ac {
+    color: var(--accent);
+  }
+  .hx-win .a-row {
+    position: relative;
+    height: 36px;
+    margin: 1px 2px 0;
+    border-radius: 6px;
+    padding: 0 16px;
+  }
+  .hx-win .a-row.crash {
+    background: var(--bad-bg);
+  }
+  .hx-win .a-row.crash::before {
+    content: "";
+    position: absolute;
+    left: 0;
+    top: 8px;
+    bottom: 8px;
+    width: 2px;
+    border-radius: 2px;
+    background: var(--bad-solid);
+  }
+  .hx-win .stt {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    white-space: nowrap;
+  }
+  .hx-win .stt.crash {
+    color: var(--bad);
+  }
+  .hx-win .stt.stop {
+    color: var(--muted);
+  }
+  .hx-win .pr {
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+  }
+  .hx-win .nm {
+    font-size: 13px;
+    line-height: 17px;
+  }
+  .hx-win .cmd {
+    font-size: 11px;
+    line-height: 14px;
+    color: var(--muted);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .hx-win .port {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    font-size: 13px;
+    color: var(--text2);
+  }
+  .hx-win .port.w {
+    color: var(--warn);
+  }
+  .hx-win .up {
+    font-size: 13px;
+    color: var(--text2);
+    font-variant-numeric: tabular-nums;
+  }
+  .hx-win .use {
+    display: flex;
+    align-items: center;
+    gap: 9px;
+    white-space: nowrap;
+  }
+  .hx-win .use .tx {
+    font-size: 12px;
+    color: var(--text2);
+    font-variant-numeric: tabular-nums;
+  }
+  .hx-win .use .dim,
+  .hx-win .up:empty {
+    color: var(--muted);
+  }
+  .hx-win .spark {
+    width: 56px;
+    height: 16px;
+    flex: none;
+    overflow: visible;
+  }
+  .hx-win .spark .ln {
+    fill: none;
+    stroke: var(--accent);
+    stroke-width: 1.25;
+    stroke-linejoin: round;
+    stroke-linecap: round;
+  }
+  .hx-win .spark .fa {
+    fill: var(--accent);
+    opacity: 0.14;
+  }
+  .hx-win .act {
+    display: flex;
+    justify-content: flex-end;
+    gap: 0;
+  }
+
+  /* the crash fix bar */
+  .hx-win .a-warn {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    min-height: 36px;
+    margin: 1px 8px 2px;
+    padding: 5px 40px 5px 12px;
+    border-radius: 6px;
+    background: var(--bad-bg);
+    font-size: 12px;
+    transition: box-shadow 0.3s;
+  }
+  .hx-win .a-warn .wi {
+    color: var(--bad);
+    display: grid;
+  }
+  .hx-win .a-warn .wt {
+    color: var(--bad);
+    white-space: nowrap;
+    margin-right: 10px;
+  }
+  .hx-win .a-warn .xp {
+    font-size: 11px;
+    font-weight: 500;
+    padding: 0 5px;
+    border-radius: 4px;
+    background: var(--ext-bg);
+    color: var(--ext);
+    box-shadow: inset 0 0 0 1px var(--ext-bd);
+  }
+  .hx-win .a-warn .wb {
+    height: 24px;
+    line-height: 24px;
+    padding: 0 10px;
+    border-radius: 6px;
+    background: var(--panel);
+    box-shadow: inset 0 0 0 1px var(--line2);
+    color: var(--text);
+    white-space: nowrap;
+  }
+  .hx-win .a-warn .wb.ext {
+    background: var(--ext-bg);
+    color: var(--ext);
+    box-shadow: inset 0 0 0 1px var(--ext-bd);
+  }
+  .hx-win .a-warn.hx-focus {
+    box-shadow: 0 0 0 1px var(--bad-bd), 0 0 24px -4px rgba(243, 130, 119, 0.45);
+  }
+
+  /* the merged log */
+  .hx-win .a-log {
+    flex: none;
+    height: 166px;
+    display: flex;
+    flex-direction: column;
+    border-top: 1px solid var(--line);
+    background: var(--term);
+  }
+  .hx-win .a-lh {
+    flex: none;
+    height: 34px;
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    padding: 0 10px 0 16px;
+    border-bottom: 1px solid var(--line);
+  }
+  .hx-win .a-lh b {
+    font-weight: 600;
+    margin-right: 6px;
+  }
+  .hx-win .a-lh .live {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    height: 20px;
+    padding: 0 8px;
+    border-radius: 999px;
+    background: var(--ok-bg);
+    color: var(--ok);
+    font-size: 11px;
+  }
+  .hx-win .a-lh .live i {
+    width: 6px;
+    height: 6px;
+    border-radius: 50%;
+    background: var(--ok-solid);
+    animation: hx-pulse 1.6s ease-in-out infinite;
+  }
+  @keyframes hx-pulse {
+    50% {
+      opacity: 0.35;
+    }
+  }
+  .hx-win .a-lh .sp {
+    width: 1px;
+    height: 14px;
+    background: var(--line2);
+    margin: 0 8px;
+  }
+  .hx-win .a-lh .f {
+    height: 24px;
+    line-height: 24px;
+    padding: 0 9px;
+    border-radius: 6px;
+    font-size: 12px;
+    color: var(--muted);
+  }
+  .hx-win .a-lh .f.on {
+    background: var(--sel);
+    color: var(--text);
+  }
+  .hx-win .a-lh .f em {
+    font-style: normal;
+    color: var(--bad);
+    margin-left: 2px;
+    font-variant-numeric: tabular-nums;
+  }
+  .hx-win .a-lh .sel {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    height: 24px;
+    padding: 0 8px;
+    margin-right: 6px;
+    border-radius: 6px;
+    box-shadow: inset 0 0 0 1px var(--line2);
+    font-size: 12px;
+    color: var(--text2);
+  }
+  .hx-win .a-lh .gi {
+    width: 26px;
+    height: 26px;
+    color: var(--text2);
+  }
+  .hx-win .a-lines {
+    -webkit-mask-image: linear-gradient(to bottom, transparent 0, #000 12px);
+    mask-image: linear-gradient(to bottom, transparent 0, #000 12px);
+    flex: 1;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+    justify-content: flex-end;
+    overflow: hidden;
+    padding-bottom: 3px;
+  }
+  .hx-win .ln {
+    position: relative;
+    flex: none;
+    height: 20px;
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    padding: 0 16px;
+    font-size: 12px;
+    white-space: pre;
+    color: var(--text);
+  }
+  .hx-win .ln .ts {
+    flex: none;
+    width: 90px;
+    color: var(--muted);
+    font-variant-numeric: tabular-nums;
+  }
+  .hx-win .ln .lvl {
+    flex: none;
+    width: 28px;
+    font-family: var(--ui-sans);
+    font-size: 11px;
+    color: var(--muted);
+  }
+  .hx-win .ln .tag {
+    flex: none;
+    width: 150px;
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    color: var(--text2);
+    overflow: hidden;
+  }
+  .hx-win .ln .tag i {
+    flex: none;
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+  }
+  .hx-win .ln .ms {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .hx-win .ln.error {
+    background: var(--bad-bg);
+    color: var(--bad);
+  }
+  .hx-win .ln.error::before {
+    content: "";
+    position: absolute;
+    left: 0;
+    top: 0;
+    bottom: 0;
+    width: 2px;
+    background: var(--bad-solid);
+  }
+  .hx-win .ln.error .lvl {
+    color: var(--bad);
+  }
+  .hx-win .ln.warn {
+    background: var(--warn-bg);
+  }
+  .hx-win .ln.warn .lvl {
+    color: var(--warn);
+  }
+  .hx-win .ln.new {
+    animation: hx-in 0.4s ease-out;
+  }
+  @keyframes hx-in {
+    from {
+      opacity: 0;
+      transform: translateY(6px);
+    }
+  }
+</style>

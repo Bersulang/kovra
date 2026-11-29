@@ -1,0 +1,136 @@
+---
+import { getLocale } from "../i18n";
+
+const isEn = getLocale(Astro.url) === "en";
+
+const faqs = isEn
+  ? [
+      ["Is Kovra free?", "Completely free. Kovra is open source under the MIT License — all source code is on GitHub to use, modify, and share."],
+      ["Which operating systems are supported?", "Windows 10 and Windows 11 (x64) are supported today. macOS support is currently in development."],
+      ["Does Kovra modify my repository?", "Stack detection is strictly read-only. Creating an environment uses git worktree and optionally copies git-ignored local files like .env; ports and service URLs are injected purely via environment variables at launch."],
+      ["How is this different from Docker Compose?", "Kovra runs your native dev commands (npm run dev, uvicorn, mvn spring-boot:run…) directly on your machine with full HMR and debugging — no Dockerfiles required. It solves running multiple branches side by side."],
+      ["What if my stack isn't auto-detected?", "Choose 'Custom command' in service settings and place {{port}} where the port goes. Kovra substitutes each environment's allocated port at launch."],
+      ["Where is my data stored?", "Project configs, settings, and service logs live locally in ~/.kovra. Project definitions are plain editable YAML files — back up or migrate by copying the folder."],
+    ]
+  : [
+      ["Kovra 免费吗？", "完全免费。Kovra 以 MIT 许可证开源，代码都在 GitHub 上，可以自由使用、修改和分发。"],
+      ["支持哪些系统？", "目前支持 Windows 10 和 Windows 11（x64）。macOS 版正在开发中。"],
+      ["会修改我的仓库吗？", "识别服务时只读取文件，不会写入。新建环境时用 git worktree 新建工作树和分支，并按你的勾选复制 .env 这类被 git 忽略的本地配置；端口和服务地址都在启动时通过环境变量传入。"],
+      ["和 Docker Compose 有什么不同？", "Kovra 直接在本机运行你平时用的开发命令（npm run dev、uvicorn、mvn spring-boot:run……），热更新和调试照常工作，也不需要写 Dockerfile。它解决的是开发阶段多个分支同时运行的问题。"],
+      ["识别不了我的技术栈怎么办？", "在服务设置里选「自定义命令」，在命令里端口号的位置写 {{port}}，Kovra 启动时会换成每个环境自己的端口。"],
+      ["数据存在哪里？", "项目文件、设置和服务日志都在本机的 ~/.kovra 目录里。项目文件是可以直接编辑的 YAML，备份或迁移时复制整个目录即可。"],
+    ];
+---
+
+<section class="faq" id="faq">
+  <div class="wrap">
+    <div class="head">
+      <span class="kicker">{isEn ? "FAQ" : "问答"}</span>
+      <h2 class="title">{isEn ? "Common questions" : "你可能想问"}</h2>
+    </div>
+    <div class="list">
+      {
+        faqs.map(([q, a], i) => (
+          <details>
+            <summary>
+              <span>{q}</span>
+              <i aria-hidden="true" />
+            </summary>
+            <p>{a}</p>
+          </details>
+        ))
+      }
+    </div>
+  </div>
+</section>
+
+<style>
+  .faq {
+    padding: 100px 0 80px;
+  }
+  .list {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 14px;
+    margin-top: 48px;
+    align-items: start;
+  }
+  details {
+    border-radius: 20px;
+    background: var(--card);
+    box-shadow: 0 0 0 1px var(--rule) inset;
+    interpolate-size: allow-keywords;
+    transition: box-shadow 0.3s;
+  }
+  details[open] {
+    box-shadow: var(--shadow);
+  }
+  details::details-content {
+    height: 0;
+    overflow: hidden;
+    transition: height 0.45s var(--ease), content-visibility 0.45s allow-discrete;
+  }
+  details[open]::details-content {
+    height: auto;
+  }
+  summary {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 16px;
+    padding: 22px 24px;
+    font-size: 17px;
+    font-weight: 650;
+    cursor: pointer;
+    list-style: none;
+  }
+  summary::-webkit-details-marker {
+    display: none;
+  }
+  summary i {
+    flex: none;
+    position: relative;
+    width: 28px;
+    height: 28px;
+    border-radius: 50%;
+    background: var(--paper);
+    transition: background 0.3s, transform 0.45s var(--ease);
+  }
+  summary i::before,
+  summary i::after {
+    content: "";
+    position: absolute;
+    left: 9px;
+    top: 13px;
+    width: 10px;
+    height: 2px;
+    border-radius: 2px;
+    background: var(--ink);
+  }
+  summary i::after {
+    transform: rotate(90deg);
+    transition: transform 0.45s var(--ease);
+  }
+  details[open] summary i {
+    background: var(--ink);
+    transform: rotate(180deg);
+  }
+  details[open] summary i::before,
+  details[open] summary i::after {
+    background: #fff;
+  }
+  details[open] summary i::after {
+    transform: rotate(0deg);
+  }
+  details p {
+    margin: 0;
+    padding: 0 24px 22px;
+    font-size: 15.5px;
+    color: var(--ink-2);
+  }
+  @media (max-width: 860px) {
+    .list {
+      grid-template-columns: minmax(0, 1fr);
+    }
+  }
+</style>

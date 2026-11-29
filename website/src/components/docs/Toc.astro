@@ -1,0 +1,69 @@
+---
+import type { Heading } from "./nav";
+import { REPO_URL } from "../../site";
+import type { Locale } from "../../i18n";
+
+interface Props {
+  headings: Heading[];
+  id: string;
+  locale?: Locale;
+}
+const { headings, id, locale = "zh" } = Astro.props;
+const isEn = locale === "en";
+const docPath = isEn ? `en/${id}.md` : `${id}.md`;
+const editHref = `${REPO_URL}/edit/main/website/src/content/docs/${docPath}`;
+---
+
+<nav class="docs-toc" aria-label={isEn ? "On this page" : "本页内容"}>
+  <p class="docs-toc-title">{isEn ? "On this page" : "本页内容"}</p>
+  <ul>
+    {
+      headings.map((h) => (
+        <li class:list={[h.depth === 3 && "is-sub"]}>
+          <a href={`#${h.slug}`} data-slug={h.slug}>{h.text}</a>
+        </li>
+      ))
+    }
+  </ul>
+  <div class="docs-toc-meta">
+    <a href={editHref} target="_blank" rel="noopener">{isEn ? "Edit this page on GitHub ↗" : "在 GitHub 上编辑此页 ↗"}</a>
+    <a href="#top">{isEn ? "Back to top ↑" : "返回顶部 ↑"}</a>
+  </div>
+</nav>
+
+<script>
+  // Highlights the last heading that has reached the top of the reading area.
+  const links = [...document.querySelectorAll<HTMLAnchorElement>(".docs-toc a[data-slug]")];
+  const heads = [...document.querySelectorAll<HTMLElement>(".docs-prose h2[id], .docs-prose h3[id]")];
+  if (links.length && heads.length) {
+    const byId = new Map(links.map((a) => [a.dataset.slug ?? "", a]));
+    let ticking = false;
+    const update = () => {
+      ticking = false;
+      let active: HTMLElement | null = null;
+      for (const h of heads) {
+        if (h.getBoundingClientRect().top <= 160) active = h;
+        else break;
+      }
+      if (!active) active = heads[0];
+      for (const a of links) {
+        const on = a === byId.get(active.id);
+        a.classList.toggle("is-active", on);
+        if (on) a.setAttribute("aria-current", "true");
+        else a.removeAttribute("aria-current");
+      }
+    };
+    window.addEventListener(
+      "scroll",
+      () => {
+        if (!ticking) {
+          ticking = true;
+          requestAnimationFrame(update);
+        }
+      },
+      { passive: true },
+    );
+    window.addEventListener("resize", update);
+    update();
+  }
+</script>

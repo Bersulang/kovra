@@ -1,0 +1,117 @@
+---
+import Base from "../layouts/Base.astro";
+import ReleaseBlock from "../components/changelog/ReleaseBlock.astro";
+import { getReleases } from "../lib/releases";
+import { REPO_URL } from "../site";
+import { getLocale } from "../i18n";
+
+const locale = getLocale(Astro.url);
+const isEn = locale === "en";
+// read at build time from the app's own changelog, newest first
+const releases = getReleases(locale);
+---
+
+<Base
+  title={isEn ? "Changelog · Kovra" : "更新日志 · Kovra"}
+  description={
+    isEn
+      ? "New features, improvements, and fixes in every Kovra release. Subscribe via RSS or browse all releases on GitHub."
+      : "Kovra 每个版本的新增、改进与修复。可通过 RSS 订阅，或在 GitHub 查看全部发布。"
+  }
+>
+  <section class="changelog">
+    <div class="wrap">
+      <header class="head" data-reveal>
+        <h1 class="title">{isEn ? "Changelog" : "更新日志"}</h1>
+        <p class="body-lg">
+          {
+            isEn
+              ? "Every release's additions, improvements, and fixes in reverse chronological order — sourced directly from the app."
+              : "每个版本的新增、改进与修复，按时间倒序排列。与应用内的更新日志来自同一份数据。"
+          }
+        </p>
+        <div class="links">
+          <a class="btn btn-line" href="/changelog.xml">
+            <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true">
+              <path d="M4 11a9 9 0 0 1 9 9" /><path d="M4 4a16 16 0 0 1 16 16" /><circle cx="5" cy="19" r="1.2" fill="currentColor" />
+            </svg>
+            {isEn ? "Subscribe RSS" : "订阅 RSS"}
+          </a>
+          <a class="btn btn-line" href={`${REPO_URL}/releases`} target="_blank" rel="noopener">{isEn ? "All releases on GitHub" : "在 GitHub 查看所有发布"}</a>
+        </div>
+      </header>
+
+      {
+        releases.length === 0 ? (
+          <p class="empty">{isEn ? "No releases yet." : "还没有发布的版本。"}</p>
+        ) : (
+          <div class="releases">
+            {releases.map((release, index) => (
+              <ReleaseBlock release={release} index={index} />
+            ))}
+          </div>
+        )
+      }
+    </div>
+  </section>
+</Base>
+
+<style>
+  .changelog {
+    padding: 130px 0 140px;
+  }
+  .head {
+    max-width: 760px;
+    margin-bottom: 72px;
+  }
+  .links {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 12px;
+    margin-top: 32px;
+  }
+  .links .btn svg {
+    margin-right: -2px;
+  }
+  .releases {
+    position: relative;
+  }
+  .empty {
+    margin: 0;
+    padding: 48px 0;
+    color: var(--ink-3);
+  }
+  @media (max-width: 720px) {
+    .changelog {
+      padding-top: 110px;
+    }
+    .head {
+      margin-bottom: 48px;
+    }
+    .links .btn {
+      flex: 1 1 auto;
+    }
+  }
+</style>
+
+<script>
+  // copy a version's link: the page URL with its #v anchor
+  const isEn = document.documentElement.lang === "en";
+  document.addEventListener("click", async (e) => {
+    const btn = (e.target as Element | null)?.closest<HTMLButtonElement>("button[data-copy]");
+    if (!btn) return;
+    const label = btn.querySelector<HTMLElement>(".copy-label");
+    const url = `${location.origin}${location.pathname}${btn.dataset.copy ?? ""}`;
+    let text = isEn ? "Copied" : "已复制";
+    try {
+      await navigator.clipboard.writeText(url);
+    } catch {
+      text = isEn ? "Failed" : "复制失败";
+    }
+    if (label) {
+      const old = label.textContent;
+      label.textContent = text;
+      setTimeout(() => (label.textContent = old), 1600);
+    }
+  });
+</script>

@@ -1,0 +1,358 @@
+---
+import devicon from "@iconify-json/devicon/icons.json";
+import logos from "@iconify-json/logos/icons.json";
+
+type IconData = { body: string; width?: number; height?: number };
+type IconCollection = { width?: number; height?: number; icons: Record<string, IconData> };
+
+type StackItem = {
+  name: string;
+  body: string;
+  w: number;
+  h: number;
+  variant?: "square" | "wide";
+};
+
+const pick = (
+  source: "dev" | "logos",
+  key: string,
+  name: string,
+  variant?: "square" | "wide",
+): StackItem => {
+  const col = (source === "dev" ? devicon : logos) as unknown as IconCollection;
+  const entry = col.icons[key];
+  if (!entry) throw new Error(`Missing icon: ${source}:${key}`);
+  return {
+    name,
+    body: entry.body,
+    w: entry.width ?? col.width ?? 128,
+    h: entry.height ?? col.height ?? 128,
+    variant,
+  };
+};
+
+// Scope internal SVG gradient/mask/clipPath IDs per copy so duplicate marquee lanes never collide
+const scopeIds = (body: string, suffix: string): string => {
+  const ids = [...body.matchAll(/\bid="([^"]+)"/g)].map((m) => m[1]);
+  if (ids.length === 0) return body;
+  let out = body;
+  for (const id of new Set(ids)) {
+    const next = `${id}-${suffix}`;
+    out = out
+      .replaceAll(`id="${id}"`, `id="${next}"`)
+      .replaceAll(`url(#${id})`, `url(#${next})`)
+      .replaceAll(`href="#${id}"`, `href="#${next}"`);
+  }
+  return out;
+};
+
+const rowFrontend: StackItem[] = [
+  pick("dev", "vitejs", "Vite"),
+  pick("dev", "nextjs", "Next.js"),
+  pick("dev", "react", "React"),
+  pick("dev", "vuejs", "Vue"),
+  pick("dev", "nuxtjs", "Nuxt"),
+  pick("dev", "astro", "Astro"),
+  pick("dev", "angular", "Angular"),
+  pick("dev", "remix", "Remix"),
+  pick("dev", "nestjs", "NestJS"),
+  pick("dev", "nodejs", "Node.js"),
+  pick("dev", "typescript", "TypeScript", "square"),
+  pick("dev", "bun", "Bun"),
+];
+
+const rowBackend: StackItem[] = [
+  pick("dev", "springboot", "Spring Boot"),
+  pick("dev", "quarkus", "Quarkus"),
+  pick("dev", "python", "Python"),
+  pick("dev", "fastapi", "FastAPI"),
+  pick("logos", "django-icon", "Django", "square"),
+  pick("dev", "flask", "Flask"),
+  pick("dev", "streamlit", "Streamlit"),
+  pick("logos", "go", "Go", "wide"),
+  pick("dev", "rust", "Rust"),
+  pick("dev", "laravel", "Laravel"),
+  pick("dev", "ruby", "Rails"),
+  pick("dev", "dotnetcore", ".NET"),
+];
+
+const rows = [
+  { label: "前端与全栈框架", items: rowFrontend, cls: "r0" },
+  { label: "后端与语言生态", items: rowBackend, cls: "r1" },
+];
+---
+
+<div class="wall" aria-label="自动识别的技术栈">
+  {
+    rows.map((row, r) => (
+      <div class:list={["track", row.cls]} aria-label={row.label}>
+        {[0, 1].map((copy) => (
+          <ul class="lane" aria-hidden={copy === 1 ? "true" : undefined}>
+            {row.items.map((it, idx) => (
+              <li class:list={["tile", it.variant]}>
+                <span class="ic" aria-hidden="true">
+                  <svg viewBox={`0 0 ${it.w} ${it.h}`} set:html={scopeIds(it.body, `${r}-${copy}-${idx}`)} />
+                </span>
+                <span class="nm">{it.name}</span>
+              </li>
+            ))}
+          </ul>
+        ))}
+      </div>
+    ))
+  }
+</div>
+
+<style>
+  .wall {
+    width: min(1480px, 100%);
+    margin: clamp(48px, 5.5vw, 72px) auto 0;
+    padding: 16px 0 24px;
+    overflow: hidden;
+    display: flex;
+    flex-direction: column;
+    gap: 20px;
+    -webkit-mask-image: linear-gradient(
+      90deg,
+      transparent 0%,
+      rgba(0, 0, 0, 0.12) 4%,
+      rgba(0, 0, 0, 0.55) 10%,
+      #000 17%,
+      #000 83%,
+      rgba(0, 0, 0, 0.55) 90%,
+      rgba(0, 0, 0, 0.12) 96%,
+      transparent 100%
+    );
+    mask-image: linear-gradient(
+      90deg,
+      transparent 0%,
+      rgba(0, 0, 0, 0.12) 4%,
+      rgba(0, 0, 0, 0.55) 10%,
+      #000 17%,
+      #000 83%,
+      rgba(0, 0, 0, 0.55) 90%,
+      rgba(0, 0, 0, 0.12) 96%,
+      transparent 100%
+    );
+  }
+
+  .track {
+    display: flex;
+    width: max-content;
+    animation: stack-drift 62s linear infinite;
+    will-change: transform;
+  }
+  .track.r0 {
+    animation-duration: 62s;
+    animation-delay: -10s;
+  }
+  .track.r1 {
+    animation-duration: 68s;
+    animation-direction: reverse;
+    animation-delay: -28s;
+  }
+  .track:hover {
+    animation-play-state: paused;
+  }
+
+  @keyframes stack-drift {
+    from {
+      transform: translate3d(0, 0, 0);
+    }
+    to {
+      transform: translate3d(-50%, 0, 0);
+    }
+  }
+
+  .lane {
+    display: flex;
+    gap: 20px;
+    padding: 0 20px 0 0;
+    margin: 0;
+    list-style: none;
+  }
+
+  .tile {
+    flex: none;
+    position: relative;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 11px;
+    width: 120px;
+    height: 120px;
+    padding: 14px 8px;
+    border-radius: 26px;
+    background: var(--card);
+    box-shadow:
+      0 0 0 1px rgba(13, 13, 15, 0.055),
+      inset 0 1px 0 rgba(255, 255, 255, 0.9),
+      0 2px 6px -2px rgba(24, 22, 18, 0.05),
+      0 12px 24px -18px rgba(24, 22, 18, 0.14);
+    transition:
+      transform 0.38s var(--ease),
+      box-shadow 0.38s var(--ease),
+      opacity 0.3s var(--ease);
+  }
+
+  .ic {
+    width: 44px;
+    height: 44px;
+    display: grid;
+    place-items: center;
+    flex: none;
+  }
+
+  .tile svg {
+    width: 38px;
+    height: 38px;
+    display: block;
+    transition: transform 0.38s var(--ease);
+  }
+  .tile.square svg {
+    width: 34px;
+    height: 34px;
+    border-radius: 7px;
+    overflow: hidden;
+  }
+  .tile.wide svg {
+    width: 46px;
+    height: auto;
+  }
+
+  .nm {
+    font-size: 13px;
+    font-weight: 560;
+    line-height: 1.25;
+    letter-spacing: -0.01em;
+    color: var(--ink-2);
+    white-space: nowrap;
+    transition: color 0.3s var(--ease);
+  }
+
+  .track:has(.tile:hover) .tile:not(:hover) {
+    opacity: 0.72;
+  }
+
+  .tile:hover {
+    transform: translateY(-4px);
+    z-index: 2;
+    box-shadow:
+      0 0 0 1px rgba(13, 13, 15, 0.11),
+      inset 0 1px 0 #ffffff,
+      0 16px 32px -16px rgba(13, 13, 15, 0.2),
+      0 4px 10px -4px rgba(13, 13, 15, 0.06);
+  }
+  .tile:hover svg {
+    transform: scale(1.06);
+  }
+  .tile:hover .nm {
+    color: var(--ink);
+  }
+
+  @media (max-width: 960px) {
+    .tile {
+      width: 106px;
+      height: 106px;
+      border-radius: 22px;
+      gap: 9px;
+    }
+    .ic {
+      width: 38px;
+      height: 38px;
+    }
+    .tile svg {
+      width: 33px;
+      height: 33px;
+    }
+    .tile.square svg {
+      width: 29px;
+      height: 29px;
+      border-radius: 6px;
+    }
+    .tile.wide svg {
+      width: 40px;
+      height: auto;
+    }
+    .nm {
+      font-size: 12px;
+    }
+  }
+
+  @media (max-width: 640px) {
+    .wall {
+      gap: 14px;
+      -webkit-mask-image: linear-gradient(
+        90deg,
+        transparent 0%,
+        rgba(0, 0, 0, 0.45) 6%,
+        #000 12%,
+        #000 88%,
+        rgba(0, 0, 0, 0.45) 94%,
+        transparent 100%
+      );
+      mask-image: linear-gradient(
+        90deg,
+        transparent 0%,
+        rgba(0, 0, 0, 0.45) 6%,
+        #000 12%,
+        #000 88%,
+        rgba(0, 0, 0, 0.45) 94%,
+        transparent 100%
+      );
+    }
+    .lane {
+      gap: 14px;
+      padding-right: 14px;
+    }
+    .tile {
+      width: 92px;
+      height: 92px;
+      padding: 10px 6px;
+      border-radius: 20px;
+      gap: 7px;
+    }
+    .ic {
+      width: 32px;
+      height: 32px;
+    }
+    .tile svg {
+      width: 28px;
+      height: 28px;
+    }
+    .tile.square svg {
+      width: 25px;
+      height: 25px;
+      border-radius: 5px;
+    }
+    .tile.wide svg {
+      width: 34px;
+      height: auto;
+    }
+    .nm {
+      font-size: 11.5px;
+    }
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .wall {
+      -webkit-mask-image: none;
+      mask-image: none;
+      gap: 14px;
+    }
+    .track {
+      animation: none;
+      width: 100%;
+      justify-content: center;
+    }
+    .lane[aria-hidden="true"] {
+      display: none;
+    }
+    .lane {
+      flex-wrap: wrap;
+      justify-content: center;
+      padding: 0 24px;
+    }
+  }
+</style>

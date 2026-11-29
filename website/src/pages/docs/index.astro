@@ -1,0 +1,365 @@
+---
+import DocsLayout from "../../layouts/DocsLayout.astro";
+import { getDocs, groupPages } from "../../components/docs/nav";
+import { getLocale, localePath } from "../../i18n";
+
+const locale = getLocale(Astro.url);
+const isEn = locale === "en";
+const pages = await getDocs(locale);
+const groups = groupPages(pages, locale);
+const startName = isEn ? "Getting Started" : "开始";
+const startGroup = groups.find((g) => g.name === startName);
+const restGroups = groups.filter((g) => g.name !== startName);
+const quick = pages.find((p) => p.id === "quick-start");
+
+const docIcons: Record<string, string> = {
+  "quick-start": '<path d="M13 2 3 14h9l-1 8 10-12h-9l1-8z"/>',
+  concepts: '<path d="m12 3 9 5-9 5-9-5 9-5Z"/><path d="m3 13 9 5 9-5"/>',
+  "add-project": '<path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7Z"/><path d="M12 10v6M9 13h6"/>',
+  "new-environment": '<circle cx="6" cy="6" r="2.5"/><circle cx="6" cy="18" r="2.5"/><circle cx="18" cy="8" r="2.5"/><path d="M6 8.5v7"/><path d="M18 10.5c0 4-6 3-11 5.5"/>',
+  "ports-and-links": '<path d="M9 2v6"/><path d="M15 2v6"/><path d="M6 8h12v4a6 6 0 0 1-12 0V8Z"/><path d="M12 18v4"/>',
+  "logs-and-terminal": '<path d="m4 17 6-6-6-6"/><path d="M12 19h8"/>',
+  "external-processes": '<path d="M9 10h.01"/><path d="M15 10h.01"/><path d="M12 2a8 8 0 0 0-8 8v12l3-3 2.5 2.5L12 19l2.5 2.5L17 19l3 3V10a8 8 0 0 0-8-8Z"/>',
+  "git-tool": '<circle cx="18" cy="18" r="3"/><circle cx="6" cy="6" r="3"/><path d="M6 21V9a9 9 0 0 0 9 9"/>',
+  shortcuts: '<rect x="2" y="5" width="20" height="14" rx="2"/><path d="M6 9h.01M10 9h.01M14 9h.01M18 9h.01M8 13h8"/>',
+  stacks: '<rect x="4" y="4" width="16" height="16" rx="2"/><rect x="9" y="9" width="6" height="6"/><path d="M15 2v2M15 20v2M2 15h2M2 9h2M20 15h2M20 9h2M9 2v2M9 20v2"/>',
+  "project-file": '<path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6M8 13h8M8 17h5"/>',
+  "data-dir": '<ellipse cx="12" cy="5" rx="8" ry="3"/><path d="M4 5v14c0 1.66 3.58 3 8 3s8-1.34 8-3V5"/><path d="M4 12c0 1.66 3.58 3 8 3s8-1.34 8-3"/>',
+  faq: '<circle cx="12" cy="12" r="9"/><path d="M9.1 9a3 3 0 0 1 5.8 1c0 2-3 3-3 3"/><path d="M12 17h.01"/>',
+};
+
+const startMeta: Record<string, { tag: string; color: string }> = isEn
+  ? {
+      "quick-start": { tag: "5-min guide", color: "var(--e0)" },
+      concepts: { tag: "Core model", color: "var(--e1)" },
+    }
+  : {
+      "quick-start": { tag: "5 分钟上手", color: "var(--e0)" },
+      concepts: { tag: "核心模型", color: "var(--e1)" },
+    };
+
+const iconSvg = (id: string) =>
+  `<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${docIcons[id] ?? docIcons["project-file"]}</svg>`;
+
+const countLabel = (n: number) => (isEn ? `${n} ${n === 1 ? "guide" : "guides"}` : `${n} 篇`);
+---
+
+<DocsLayout
+  title={isEn ? "Docs · Kovra" : "文档 · Kovra"}
+  description={isEn ? "Kovra documentation: installation, daily workflows, configuration, and troubleshooting." : "Kovra 的使用文档：从安装到日常使用、配置和排错。"}
+>
+  <div class="ix">
+    <header class="ix-hero">
+      <p class="kicker">{isEn ? "Documentation" : "文档"}</p>
+      <h1 class="ix-h1">{isEn ? "Kovra Docs" : "Kovra 文档"}</h1>
+      <p class="ix-lead">
+        {
+          isEn
+            ? "Kovra runs a dedicated stack of local services for every git worktree — zero port conflicts, auto-wired services, unified logs, and an IDEA-style Git client."
+            : "Kovra 为每个 git 工作树独立运行整套本地服务：端口自动错开、服务自动连通、日志集中查看，并内置接近 IDEA 的 Git 工具。"
+        }
+      </p>
+      <div class="ix-actions">
+        {
+          quick && (
+            <a class="ix-btn pri" href={quick.url}>
+              <span>{isEn ? "Get started" : "从快速开始读起"}</span>
+              <span aria-hidden="true">→</span>
+            </a>
+          )
+        }
+        <a class="ix-btn sec" href={localePath("/download/", locale)}>{isEn ? "Download app" : "下载客户端"}</a>
+      </div>
+    </header>
+
+    {
+      startGroup && (
+        <section class="ix-sec">
+          <div class="ix-sec-hd">
+            <h2>{startGroup.name}</h2>
+            <span class="ix-cnt mono">{countLabel(startGroup.pages.length)}</span>
+          </div>
+          <div class="ix-start">
+            {startGroup.pages.map((p) => {
+              const meta = startMeta[p.id] ?? { tag: isEn ? "Start" : "入门", color: "var(--e0)" };
+              return (
+                <a class="ix-feat" href={p.url} style={`--c:${meta.color}`}>
+                  <div class="ix-feat-top">
+                    <span class="ix-ico accent" set:html={iconSvg(p.id)} />
+                    <span class="ix-tag">{meta.tag}</span>
+                  </div>
+                  <h3>{p.title}</h3>
+                  <p>{p.description}</p>
+                  <span class="ix-go" aria-hidden="true">
+                    <span>{isEn ? "Read guide" : "开始阅读"}</span>
+                    <span>→</span>
+                  </span>
+                </a>
+              );
+            })}
+          </div>
+        </section>
+      )
+    }
+
+    {
+      restGroups.map((g) => (
+        <section class="ix-sec">
+          <div class="ix-sec-hd">
+            <h2>{g.name}</h2>
+            <span class="ix-cnt mono">{countLabel(g.pages.length)}</span>
+          </div>
+          <div class="ix-grid">
+            {g.pages.map((p) => (
+              <a class="ix-card" href={p.url}>
+                <span class="ix-ico" set:html={iconSvg(p.id)} />
+                <div class="ix-body">
+                  <h3>
+                    <span>{p.title}</span>
+                    <span class="ix-arr" aria-hidden="true">→</span>
+                  </h3>
+                  <p>{p.description}</p>
+                </div>
+              </a>
+            ))}
+          </div>
+        </section>
+      ))
+    }
+  </div>
+</DocsLayout>
+
+<style>
+  .ix-hero {
+    padding-bottom: 32px;
+    border-bottom: 1px solid var(--rule);
+  }
+  .ix-h1 {
+    margin: 12px 0 0;
+    font-size: clamp(32px, 3.6vw, 44px);
+    line-height: 1.1;
+    letter-spacing: -0.035em;
+    font-weight: 740;
+    color: var(--ink);
+  }
+  .ix-lead {
+    margin: 14px 0 0;
+    max-width: 660px;
+    font-size: 16.5px;
+    line-height: 1.7;
+    color: var(--ink-2);
+    text-wrap: pretty;
+  }
+  .ix-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 10px;
+    margin-top: 24px;
+  }
+  .ix-btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    height: 40px;
+    padding: 0 18px;
+    border-radius: 999px;
+    font-size: 14px;
+    font-weight: 600;
+    transition: transform 0.25s var(--ease), box-shadow 0.25s var(--ease), background 0.2s;
+  }
+  .ix-btn.pri {
+    color: #fff;
+    background: var(--ink);
+    box-shadow: 0 8px 24px -10px rgba(13, 13, 15, 0.45);
+  }
+  .ix-btn.pri:hover {
+    transform: translateY(-2px);
+    box-shadow: 0 12px 28px -10px rgba(13, 13, 15, 0.55);
+  }
+  .ix-btn.sec {
+    color: var(--ink);
+    background: var(--card);
+    box-shadow: 0 0 0 1px var(--rule-2) inset;
+  }
+  .ix-btn.sec:hover {
+    transform: translateY(-2px);
+    box-shadow: 0 0 0 1px var(--ink-3) inset;
+  }
+
+  .ix-sec {
+    margin-top: 40px;
+  }
+  .ix-sec-hd {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    margin-bottom: 14px;
+  }
+  .ix-sec-hd h2 {
+    margin: 0;
+    font-size: 13px;
+    font-weight: 650;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+    color: var(--ink-3);
+  }
+  .ix-cnt {
+    font-size: 12px;
+    color: var(--ink-3);
+  }
+
+  /* featured 2-column starter pair */
+  .ix-start {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 16px;
+  }
+  .ix-feat {
+    display: flex;
+    flex-direction: column;
+    padding: 24px 24px 22px;
+    border-radius: 16px;
+    background: var(--card);
+    box-shadow:
+      0 0 0 1px var(--rule) inset,
+      0 2px 6px rgba(13, 13, 15, 0.03);
+    transition:
+      transform 0.3s var(--ease),
+      box-shadow 0.25s var(--ease);
+  }
+  .ix-feat:hover {
+    transform: translateY(-2px);
+    box-shadow:
+      0 0 0 1px color-mix(in srgb, var(--c) 40%, var(--rule)) inset,
+      0 14px 32px -18px rgba(13, 13, 15, 0.18);
+  }
+  .ix-feat-top {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+  }
+  .ix-tag {
+    font-size: 12px;
+    font-weight: 600;
+    padding: 3px 9px;
+    border-radius: 999px;
+    color: var(--c);
+    background: color-mix(in srgb, var(--c) 10%, transparent);
+  }
+  .ix-feat h3 {
+    margin: 16px 0 0;
+    font-size: 19px;
+    font-weight: 680;
+    letter-spacing: -0.02em;
+    color: var(--ink);
+  }
+  .ix-feat p {
+    margin: 8px 0 0;
+    font-size: 14.5px;
+    line-height: 1.65;
+    color: var(--ink-2);
+    text-wrap: pretty;
+  }
+  .ix-go {
+    margin-top: auto;
+    padding-top: 16px;
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    font-size: 13.5px;
+    font-weight: 600;
+    color: var(--c);
+  }
+  .ix-go span:last-child {
+    transition: transform 0.25s var(--ease);
+  }
+  .ix-feat:hover .ix-go span:last-child {
+    transform: translateX(4px);
+  }
+
+  /* standard 2-column doc cards */
+  .ix-grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 14px;
+  }
+  .ix-card {
+    display: flex;
+    align-items: flex-start;
+    gap: 14px;
+    padding: 18px 20px;
+    border-radius: 14px;
+    background: var(--card);
+    box-shadow: 0 0 0 1px var(--rule) inset;
+    transition:
+      transform 0.28s var(--ease),
+      box-shadow 0.22s var(--ease);
+  }
+  .ix-card:hover {
+    transform: translateY(-2px);
+    box-shadow:
+      0 0 0 1px var(--rule-2) inset,
+      0 10px 26px -16px rgba(13, 13, 15, 0.16);
+  }
+  .ix-ico {
+    flex: none;
+    display: grid;
+    place-items: center;
+    width: 36px;
+    height: 36px;
+    border-radius: 10px;
+    background: var(--paper-2);
+    color: var(--ink-2);
+    transition: background 0.2s, color 0.2s;
+  }
+  .ix-ico.accent {
+    background: color-mix(in srgb, var(--c) 11%, transparent);
+    color: var(--c);
+  }
+  .ix-card:hover .ix-ico {
+    background: color-mix(in srgb, var(--e0) 10%, transparent);
+    color: var(--e0);
+  }
+  .ix-body {
+    min-width: 0;
+    flex: 1;
+  }
+  .ix-card h3 {
+    margin: 0;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    font-size: 15.5px;
+    font-weight: 650;
+    letter-spacing: -0.015em;
+    color: var(--ink);
+  }
+  .ix-arr {
+    font-size: 15px;
+    color: var(--ink-3);
+    opacity: 0;
+    transform: translateX(-4px);
+    transition: opacity 0.2s, transform 0.25s var(--ease), color 0.2s;
+  }
+  .ix-card:hover .ix-arr {
+    opacity: 1;
+    transform: none;
+    color: var(--e0);
+  }
+  .ix-card p {
+    margin: 5px 0 0;
+    font-size: 13.5px;
+    line-height: 1.6;
+    color: var(--ink-2);
+    text-wrap: pretty;
+  }
+
+  @media (max-width: 720px) {
+    .ix-start,
+    .ix-grid {
+      grid-template-columns: minmax(0, 1fr);
+    }
+  }
+</style>

@@ -1,0 +1,51 @@
+---
+import "../styles/global.css";
+import Nav from "../components/Nav.astro";
+import Footer from "../components/Footer.astro";
+import { getLocale, switchLocalePath, type Locale } from "../i18n";
+
+interface Props {
+  title?: string;
+  description?: string;
+  locale?: Locale;
+}
+
+const locale = Astro.props.locale ?? getLocale(Astro.url);
+const isEn = locale === "en";
+const {
+  title = isEn ? "Kovra — Local Development Control Center" : "Kovra — 本地开发的控制中枢",
+  description = isEn
+    ? "The local process console built for parallel git worktree development. Isolated environments, zero port conflicts, auto-wired services, and unified logs. Free & open source."
+    : "为并行开发而生的进程控制台。每个分支一套独立环境，端口零冲突，服务自动连通，所有进程的状态、资源与日志，一屏掌控。免费开源。",
+} = Astro.props;
+
+const zhUrl = new URL(switchLocalePath(Astro.url.pathname, "zh"), Astro.site ?? Astro.url).href;
+const enUrl = new URL(switchLocalePath(Astro.url.pathname, "en"), Astro.site ?? Astro.url).href;
+---
+
+<!doctype html>
+<html lang={isEn ? "en" : "zh-CN"}>
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="theme-color" content="#f6f5f1" />
+    <title>{title}</title>
+    <meta name="description" content={description} />
+    <meta property="og:title" content={title} />
+    <meta property="og:description" content={description} />
+    <link rel="alternate" hreflang="zh-CN" href={zhUrl} />
+    <link rel="alternate" hreflang="en" href={enUrl} />
+    <link rel="alternate" hreflang="x-default" href={zhUrl} />
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+  </head>
+  <body id="top">
+    <Nav locale={locale} />
+    <main>
+      <slot />
+    </main>
+    <Footer locale={locale} />
+    <script>
+      import "../scripts/motion.ts";
+    </script>
+  </body>
+</html>

@@ -1,0 +1,21 @@
+---
+import { getCollection, getEntry, render } from "astro:content";
+import DocsLayout from "../../layouts/DocsLayout.astro";
+
+export async function getStaticPaths() {
+  const entries = await getCollection("docs", (e) => !e.id.startsWith("en/"));
+  return entries.map((entry) => ({ params: { slug: entry.id } }));
+}
+
+const { slug } = Astro.params;
+const entry = await getEntry("docs", slug);
+if (!entry) throw new Error(`Unknown docs page: ${slug}`);
+const { Content, headings } = await render(entry);
+const toc = headings
+  .filter((h) => h.depth === 2 || h.depth === 3)
+  .map((h) => ({ depth: h.depth, slug: h.slug, text: h.text }));
+---
+
+<DocsLayout title={`${entry.data.title} · Kovra 文档`} description={entry.data.description} currentId={entry.id} headings={toc}>
+  <Content />
+</DocsLayout>

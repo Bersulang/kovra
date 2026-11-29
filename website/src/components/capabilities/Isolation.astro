@@ -1,0 +1,87 @@
+---
+import { ic } from "./lib";
+---
+
+<div class="iso">
+  <div class="app-ui k-win" data-win="isolation">
+    <div class="bg" aria-hidden="true">
+      <div class="bh"><b>进程</b><span class="k-faint">4 个环境 · 8 个进程</span></div>
+      <div class="bl"></div><div class="bl s"></div><div class="bl"></div><div class="bl s"></div><div class="bl"></div>
+    </div>
+    <div class="scrim"></div>
+    <div class="dlg" data-a style="--i:0">
+      <div class="dh"><b>新建环境</b><span class="k-faint"><Fragment set:html={ic("x", 16)} /></span></div>
+      <div class="db">
+        <div class="lab">环境名</div>
+        <div class="name"><span class="mono" data-typed>682-login</span><i class="caret"></i></div>
+        <div class="row2 lab"><span>这个环境要改哪些仓库</span><span class="k-faint s12">没勾选的不在这个环境里 <Fragment set:html={ic("info", 13)} /></span></div>
+        <div class="repos">
+          <div class="rp" data-a style="--i:1"><span class="k-cb on"><Fragment set:html={ic("check", 11, 3)} /></span><b>web</b><span class="grow"></span><span class="k-faint s12">基于</span><span class="sel mono">main <Fragment set:html={ic("chevD", 14)} /></span></div>
+          <div class="rp" data-a style="--i:2"><span class="k-cb on"><Fragment set:html={ic("check", 11, 3)} /></span><b>api</b><span class="grow"></span><span class="k-faint s12">基于</span><span class="sel mono">main <Fragment set:html={ic("chevD", 14)} /></span></div>
+          <div class="rp" data-a style="--i:3"><span class="k-cb"></span><span class="two"><b>auth</b><span class="k-faint s12">不在这个环境里</span></span></div>
+        </div>
+        <div class="plan" data-a style="--i:4">
+          <div class="lab s12 k-faint">将会创建 <Fragment set:html={ic("info", 13)} /></div>
+          <div class="pl"><span class="k-faint w">web</span><span class="mono d">web_<span data-en>682-login</span></span><span class="k-faint">· 分支</span><span class="mono">feature/<span data-en>682-login</span></span></div>
+          <div class="pl"><span class="k-faint w">api</span><span class="mono d">api_<span data-en>682-login</span></span><span class="k-faint">· 分支</span><span class="mono">feature/<span data-en>682-login</span></span></div>
+          <div class="pl s12 k-faint">不在这个环境里：auth</div>
+          <div class="pl s12 k-faint cp"><Fragment set:html={ic("copy", 12)} />同时复制被 git 忽略的本地配置：<span class="mono">.env.local</span></div>
+        </div>
+      </div>
+      <div class="df"><span class="k-btn">取消</span><span class="k-btn pri">创建</span></div>
+    </div>
+  </div>
+
+  <div class="app-ui env" data-a style="--i:6" data-env-panel>
+    <div class="eh"><i class="k-dot"></i><b>682-login · web</b><span class="k-faint">启动时的环境变量</span></div>
+    <div class="ev" data-a style="--i:7"><span class="k">PORT</span>=<span class="v">3010</span><span class="c"># 自动错开的端口</span></div>
+    <div class="ev" data-a style="--i:8"><span class="k">VITE_API_URL</span>=<span class="v">http://localhost:8010</span><span class="c"># 指向本环境的 api</span></div>
+    <div class="ev" data-a style="--i:9"><span class="k">KOVRA_ENV</span>=<span class="v">682-login</span></div>
+  </div>
+</div>
+
+<style>
+  .iso { position: relative; padding-bottom: 36px; }
+  .k-win { height: 640px; }
+  .bg { position: absolute; inset: 0; padding: 16px 20px; background: var(--panel); }
+  .bh { display: flex; gap: 12px; align-items: baseline; font-size: 16px; margin-bottom: 18px; }
+  .bh span { font-size: 12px; }
+  .bl { height: 40px; border-radius: 6px; background: var(--subtle); margin-top: 8px; }
+  .bl.s { height: 44px; background: transparent; border-bottom: 1px solid var(--line); }
+  .scrim { position: absolute; inset: 0; background: var(--scrim); }
+  .dlg { position: absolute; left: 50%; top: 28px; translate: -50% 0; width: min(540px, calc(100% - 48px)); background: var(--raised); border-radius: 12px; box-shadow: var(--shadow-3); }
+  .dh { display: flex; justify-content: space-between; align-items: center; height: 48px; padding: 0 20px; border-bottom: 1px solid var(--line); font-size: 14px; }
+  .db { padding: 14px 20px 16px; }
+  .lab { font-size: 13px; margin: 0 0 6px; }
+  .row2 { display: flex; justify-content: space-between; align-items: center; margin-top: 14px; }
+  .s12 { font-size: 12px; display: inline-flex; align-items: center; gap: 4px; }
+  .name { display: flex; align-items: center; height: 32px; padding: 0 10px; border: 1px solid var(--line2); border-radius: 6px; background: var(--panel); font-size: 13px; }
+  .caret { width: 1px; height: 15px; background: var(--text); margin-left: 1px; opacity: 0; }
+  [data-live] .caret { animation: blink 1s steps(1) infinite; }
+  @keyframes blink { 50% { opacity: 1; } }
+  .repos { border: 1px solid var(--line); border-radius: 10px; overflow: hidden; background: var(--panel); }
+  .rp { display: flex; align-items: center; gap: 12px; padding: 0 14px; min-height: 46px; border-top: 1px solid var(--line); }
+  .rp:first-child { border-top: 0; }
+  .rp b { font-weight: 600; }
+  .grow { flex: 1; }
+  .two { display: flex; flex-direction: column; padding: 6px 0; line-height: 18px; }
+  .sel { display: inline-flex; align-items: center; justify-content: space-between; width: 164px; height: 28px; padding: 0 8px 0 10px; border: 1px solid var(--line2); border-radius: 6px; font-size: 12px; background: var(--panel); }
+  .sel :global(svg) { color: var(--muted); }
+  .plan { margin-top: 14px; padding: 10px 14px; border-radius: 10px; background: var(--subtle); border: 1px solid var(--line); }
+  .plan .lab { margin-bottom: 2px; }
+  .pl { display: flex; align-items: center; gap: 8px; font-size: 12px; line-height: 24px; white-space: nowrap; }
+  .pl .w { width: 44px; }
+  .pl .d { width: 150px; }
+  .cp { gap: 6px; }
+  .df { display: flex; justify-content: flex-end; gap: 8px; padding: 12px 20px; border-top: 1px solid var(--line); }
+  .df .k-btn { height: 28px; padding: 0 14px; font-size: 13px; }
+
+  .env { position: absolute; right: -40px; bottom: 0; width: 430px; padding: 12px 14px; border-radius: 12px; background: var(--panel); box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.1), 0 0 0 2px rgba(13, 13, 15, 0.85), 0 30px 60px -20px rgba(13, 13, 15, 0.55); font-family: var(--ui-mono); font-size: 12px; z-index: 2; }
+  .eh { display: flex; align-items: center; gap: 8px; font-family: var(--ui-sans); font-size: 12px; margin-bottom: 8px; }
+  .eh b { font-weight: 600; }
+  .ev { line-height: 22px; white-space: nowrap; color: var(--text2); }
+  .ev .k { color: var(--syn-attr); }
+  .ev .v { color: var(--syn-string); }
+  .ev .c { color: var(--muted); margin-left: 10px; font-family: var(--ui-sans); }
+  @media (max-width: 1100px) { .env { right: 0; } }
+</style>

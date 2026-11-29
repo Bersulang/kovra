@@ -1,0 +1,312 @@
+import { openMergeDialog, openPatchApply, openRebaseDialog, openShelve } from "../lib/gittoolactions";
+import { ArrowUpRight, Cpu, Download, FolderPlus, GitBranch, GitCommitHorizontal, GitGraph, Play, Plus, RotateCw, Settings as Cog, Square, SquareTerminal, FileText, CornerDownLeft, X } from "lucide-react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { portQuery } from "../lib/external";
+import { openPush, updateProject } from "../lib/gitactions";
+import { runSync, useGitUi } from "../lib/gitstore";
+import { openStash } from "../lib/gitstashactions";
+import { keys } from "../lib/format";
+import { useEscape } from "../lib/keys";
+import { loadRecent, pushRecent, rank, saveRecent } from "../lib/palette";
+import { sourceRows } from "../lib/project";
+import { displayName, envTone, isActive, serviceTone, type DotTone } from "../lib/status";
+import { takePaletteReturn, useStore } from "../lib/store";
+import { Dot } from "./Dot";
+import { openLogFile } from "./menus";
+import { labels, lang, t } from "../lib/i18n";
+
+type Group = "proc" | "batch" | "jump" | "action";
+const GROUP_LABEL = labels({ proc: "进程", batch: "批量", jump: "跳转", action: "动作" });
+
+interface Cmd {
+  id: string;
+  group: Group;
+  label: string;
+  icon?: ReactNode;
+  tone?: DotTone;
+  /** the shortcut the command also has */
+  keys?: string;
+  /** a command that opens a service: which one (the palette lists the open environment's first) */
+  opens?: string;
+  run: () => void;
+}
+
+const ORDER: Group[] = ["proc", "batch", "jump", "action"];
+const ic = 13;
+
+/** Everything the palette can do right now, from what is on screen: services, environments and the few global actions. */
+function useCommands(): Cmd[] {
+  const { view, selectedEnv, sel, projectId, termTab, tabs, gitPage, logsPage, externalPage } = useStore();
+  const st = useStore.getState;
+  const out: Cmd[] = [];
+  if (view && projectId) {
+    const envs = view.environments;
+    const here = envs.find((e) => e.id === selectedEnv);
+    const open = (envId: string, key: string) => () => {
+      st().selectEnv(envId);
+      st().openService(key);
+    };
+    envs.forEach((e, i) => {
+      const ctrlN = i < 9 ? keys("Ctrl", String(i + 1)) : undefined;
+      const cur = e.id === selectedEnv;
+      out.push({
+        id: `env:open:${e.id}`,
+        group: "jump",
+        label: i < 9 ? t("只看环境 {p0}：{name}", { p0: i + 1, name: e.name }) : t("只看 {name}", { name: e.name }),
+        tone: envTone(e),
+        keys: ctrlN,
+        run: () => {
+          st().setEnvFilter(e.id);
+          st().selectEnv(e.id);
+          st().openProcesses();
+        },
+      });
+      const anyIdle = e.services.some((s) => !isActive(s.status));
+      const anyActive = e.services.some((s) => isActive(s.status));
+      out.push({ id: `env:start:${e.id}`, group: "batch", label: t("全部启动 {name}", { name: e.name }), icon: <Play size={ic} />, keys: cur ? keys("Ctrl", "Shift", "S") : undefined, run: () => void st().startEnv(e.id) });
+      if (anyActive) out.push({ id: `env:stop:${e.id}`, group: "batch", label: t("全部停止 {name}", { name: e.name }), icon: <Square size={ic - 2} />, keys: cur ? keys("Ctrl", "Shift", "X") : undefined, run: () => void st().stopEnv(e.id) });
+      if (!anyIdle || anyActive) out.push({ id: `env:restart:${e.id}`, group: "batch", label: t("全部重启 {name}", { name: e.name }), icon: <RotateCw size={ic} />, keys: cur ? keys("Ctrl", "Shift", "R") : undefined, run: () => void st().restartEnv(e.id) });
+      for (const r of sourceRows(e).filter((x) => x.kind !== "absent")) {
+        const svc = e.services.find((s) => s.repo === r.repo);
+        if (!svc) continue;
+        out.push({
+          id: `branch:${e.id}:${r.repo}`,
+          group: "jump",
+          label: t("切换 {name} 中 {displayName} 的分支…", { name: e.name, displayName: displayName(svc, e.services) }),
+          icon: <GitBranch size={ic} />,
+          run: () => {
+            st().selectEnv(e.id);
+            st().openService(svc.key);
+            st().setBranchRequest(r.repo);
+          },
+        });
+      }
+      for (const s of e.services) {
+        const name = `${e.name} / ${displayName(s, e.services)}`;
+        const tone = serviceTone(s.status);
+        out.push({ id: `svc:logs:${e.id}:${s.key}`, group: "proc", label: t("打开 {name} 的日志", { name }), tone, run: () => (st().selectEnv(e.id), st().openService(s.key, "logs")) });
+        out.push({ id: `svc:open:${e.id}:${s.key}`, group: "proc", label: t("打开 {name}", { name }), tone, opens: `${e.id}
+${s.key}`, run: open(e.id, s.key) });
+        if (s.status === "external" && s.external) {
+          const ext = s.external;
+          out.push({ id: `svc:takeover:${s.key}`, group: "proc", label: t("接管 {name}", { name }), icon: <ArrowUpRight size={ic} />, tone, run: () => void st().takeOver(s.key, ext) });
+          continue;
+        }
+        if (isActive(s.status)) out.push({ id: `svc:stop:${s.key}`, group: "proc", label: t("停止 {name}", { name }), tone, run: () => void st().stopService(s.key) });
+        else out.push({ id: `svc:start:${s.key}`, group: "proc", label: t("启动 {name}", { name }), tone, run: () => void st().startService(s.key) });
+        out.push({ id: `svc:restart:${s.key}`, group: "proc", label: t("重启 {name}", { name }), tone, run: () => void st().restartService(s.key) });
+      }
+    });
+    out.push({ id: "act:only-crashed", group: "jump", label: t("只看已崩溃的进程"), icon: <X size={ic} />, run: () => (st().setEnvFilter(null), st().openProcesses(), st().setStatusFilter("crashed")) });
+    out.push({ id: "act:all-procs", group: "jump", label: t("显示全部进程"), run: () => (st().setEnvFilter(null), st().setStatusFilter("all"), st().openProcesses()) });
+    out.push({ id: "act:logs", group: "jump", label: t("打开合并日志"), icon: <FileText size={ic} />, run: () => st().openLogs() });
+    out.push({ id: "act:new-env", group: "action", label: t("新建环境"), icon: <FolderPlus size={ic} />, keys: keys("Ctrl", "N"), run: () => st().setNewEnv(true) });
+    out.push({ id: "act:add-service", group: "action", label: t("添加服务…"), icon: <Plus size={ic} />, run: () => st().setAddService(true) });
+    out.push({ id: "act:external", group: "action", label: t("打开外部进程"), icon: <Cpu size={ic} />, run: () => st().openExternal() });
+    out.push({
+      id: "act:kill-port",
+      group: "action",
+      label: t("结束占用端口的进程…"),
+      icon: <Cpu size={ic} />,
+      run: () =>
+        st().askPrompt({
+          title: t("结束占用端口的进程"),
+          label: t("端口号"),
+          value: "",
+          confirmLabel: t("查找"),
+          onSubmit: (v) => {
+            const port = portQuery(v);
+            if (port == null) return t("请输入 1–65535 的端口号");
+            st().openExternal({ query: String(port) });
+            return null;
+          },
+        }),
+    });
+    const graphRow = here ? sourceRows(here).find((r) => r.kind !== "absent" && r.path) : undefined;
+    const graphRepo = graphRow?.repo ?? useStore.getState().projects.find((p) => p.id === projectId)?.repos[0]?.name;
+    if (graphRepo) {
+      // Git: the page, on where it was last (else on the repository of the open environment)
+      const git = (tab: "commit" | "log") => () => {
+        if (st().gitPage) st().openGit(tab);
+        else st().openGit(tab, graphRepo, graphRow?.path ?? undefined);
+        if (tab === "commit") useGitUi.getState().focusMessage();
+      };
+      out.push({ id: "act:git-commit", group: "action", label: t("Git: 提交…"), icon: <GitCommitHorizontal size={ic} />, keys: keys("Alt", "0"), run: git("commit") });
+      out.push({ id: "act:git-log", group: "action", label: t("Git: 日志…"), icon: <GitGraph size={ic} />, keys: keys("Alt", "9"), run: git("log") });
+      const sync = (kind: "fetch") => () => {
+        git("commit")();
+        const g = st().gitPage;
+        if (g) void runSync(kind, g.path);
+      };
+      // the branch commands act on the worktree the page shows (the page is opened first)
+      const onPage = (fn: (path: string) => void) => () => {
+        git("commit")();
+        const g = st().gitPage;
+        if (g) fn(g.path);
+      };
+      out.push({ id: "act:git-branches", group: "action", label: t("Git: 分支…"), icon: <GitBranch size={ic} />, keys: keys("Ctrl", "Shift", "`"), run: onPage(() => useGitUi.getState().setPopup(true)) });
+      out.push({ id: "act:git-newbranch", group: "action", label: t("Git: 新建分支…"), icon: <GitBranch size={ic} />, run: onPage((path) => useGitUi.getState().setDialog({ kind: "newBranch", path })) });
+      out.push({ id: "act:git-stash", group: "action", label: t("Git: 储藏更改…"), icon: <GitBranch size={ic} />, run: onPage((path) => openStash(path)) });
+      out.push({ id: "act:git-compare", group: "action", label: t("Git: 比较…"), icon: <GitGraph size={ic} />, run: onPage((path) => useGitUi.getState().setDialog({ kind: "compareRefs", path })) });
+      out.push({ id: "act:git-remotes", group: "action", label: t("Git: 管理远程仓库…"), icon: <GitBranch size={ic} />, run: onPage((path) => useGitUi.getState().setDialog({ kind: "remotes", path })) });
+      out.push({ id: "act:git-merge", group: "action", label: t("Git: 合并…"), icon: <GitBranch size={ic} />, run: onPage((path) => openMergeDialog(path)) });
+      out.push({ id: "act:git-rebase", group: "action", label: t("Git: 变基…"), icon: <GitBranch size={ic} />, run: onPage((path) => openRebaseDialog(path)) });
+      out.push({ id: "act:git-apply-patch", group: "action", label: t("Git: 应用补丁…"), icon: <GitGraph size={ic} />, run: onPage((path) => openPatchApply(path)) });
+      out.push({ id: "act:git-shelve", group: "action", label: t("Git: 搁置更改…"), icon: <GitGraph size={ic} />, run: onPage((path) => openShelve(path, [])) });
+      out.push({ id: "act:git-stash-list", group: "action", label: t("Git: 储藏列表"), icon: <GitGraph size={ic} />, run: () => (git("commit")(), st().setGitTab("stash")) });
+      out.push({ id: "act:git-fetch", group: "action", label: t("Git: 获取"), icon: <Download size={ic} />, run: sync("fetch") });
+      out.push({ id: "act:git-update", group: "action", label: t("Git: 更新项目…"), icon: <GitBranch size={ic} />, keys: keys("Ctrl", "T"), run: onPage((path) => void updateProject(path)) });
+      out.push({ id: "act:git-push", group: "action", label: t("Git: 推送…"), icon: <GitBranch size={ic} />, keys: keys("Ctrl", "Shift", "K"), run: onPage((path) => openPush(path)) });
+      out.push({ id: "act:git-console", group: "action", label: t("Git: 打开 Git 控制台"), icon: <SquareTerminal size={ic} />, run: () => (git("commit")(), useGitUi.getState().setConsole(true)) });
+    }
+    const cur = sel[selectedEnv ?? ""] ?? "";
+    const onServicePage = !gitPage && !logsPage && !externalPage;
+    const service = cur.startsWith("s:") ? here?.services.find((s) => s.key === cur.slice(2)) : undefined;
+    if (service) {
+      const name = displayName(service, here!.services);
+      out.push({ id: `act:new-term:${service.key}`, group: "action", label: t("在 {name} 中新开终端", { name }), icon: <SquareTerminal size={ic} />, keys: onServicePage ? keys("Ctrl", "Shift", "`") : undefined, run: () => void st().openTerminal(service.key) });
+      const extra = termTab[service.key];
+      if (extra && (tabs[service.key] ?? "terminal") === "terminal") out.push({ id: `act:close-term:${service.key}`, group: "action", label: t("关闭 {name} 的当前终端", { name }), icon: <X size={ic} />, keys: onServicePage ? keys("Ctrl", "Shift", "W") : undefined, run: () => void st().closeTerminal(extra) });
+      out.push({ id: `act:log:${service.key}`, group: "action", label: t("打开 {name} 的日志文件", { name }), icon: <FileText size={ic} />, run: () => void openLogFile(service) });
+    }
+  }
+  out.push({ id: "act:add-project", group: "action", label: t("添加项目"), icon: <FolderPlus size={ic} />, run: () => st().setAddProject(true) });
+  out.push({ id: "act:settings", group: "action", label: t("打开设置"), icon: <Cog size={ic} />, keys: keys("Ctrl", ","), run: () => st().setSettingsOpen(true) });
+  return out;
+}
+
+/** 命令面板: a centred layer, 560 px wide. ↑ ↓ choose, Enter runs, Esc closes. */
+export function CommandPalette() {
+  const setPaletteOpen = useStore((s) => s.setPaletteOpen);
+  const all = useCommands();
+  const [q, setQ] = useState("");
+  const [at, setAt] = useState(0);
+  const [recent, setRecent] = useState(() => loadRecent(safeStorage()));
+  const box = useRef<HTMLDivElement>(null);
+  const [before] = useState(() => ({ current: takePaletteReturn() ?? (document.activeElement as HTMLElement | null) }));
+  const close = () => setPaletteOpen(false);
+  useEscape(close);
+
+  useEffect(() => {
+    const prev = before.current;
+    return () => {
+      // the focus goes back to where it was (the terminal, the tree)
+      setTimeout(() => {
+        const a = document.activeElement;
+        if (prev && document.contains(prev) && (!a || a === document.body)) prev.focus({ preventScroll: true });
+      });
+    };
+  }, []);
+
+  const envNow = useStore((s) => s.selectedEnv ?? "");
+  const shown = useMemo(() => {
+    const byId = new Map(all.map((c) => [c.id, c]));
+    if (q.trim()) return rank(all, q, recent).slice(0, 60);
+    // nothing typed: what was used last, then the way into every environment and the actions
+    const rec = recent.map((id) => byId.get(id)).filter((c): c is Cmd => !!c).slice(0, 5);
+    const rest = all.filter((c) => !rec.includes(c) && (c.group === "action" || c.id.startsWith("env:open:") || c.opens?.startsWith(`${envNow}
+`)));
+    return [...rec, ...rest].slice(0, 40);
+  }, [all, q, recent, envNow]);
+
+  const recentSet = useMemo(() => new Set(q.trim() ? [] : recent.slice(0, 5)), [q, recent]);
+  // grouped: 最近 first (empty query), then 服务 / 环境 / 动作
+  const sections = useMemo(() => {
+    const recentRows = shown.filter((c) => recentSet.has(c.id));
+    const rows = shown.filter((c) => !recentSet.has(c.id));
+    const out: { name: string; items: Cmd[] }[] = [];
+    if (recentRows.length) out.push({ name: t("最近"), items: recentRows });
+    for (const g of ORDER) {
+      const items = rows.filter((c) => c.group === g);
+      if (items.length) out.push({ name: GROUP_LABEL[g], items });
+    }
+    return out;
+  }, [shown, recentSet, lang()]);
+  const flat = sections.flatMap((s) => s.items);
+  const active = Math.min(at, Math.max(flat.length - 1, 0));
+
+  useEffect(() => {
+    box.current?.querySelector('[data-active="true"]')?.scrollIntoView({ block: "nearest" });
+  }, [active, flat.length]);
+
+  const run = (c: Cmd | undefined) => {
+    if (!c) return;
+    const next = pushRecent(recent, c.id);
+    setRecent(next);
+    saveRecent(safeStorage(), next);
+    close();
+    c.run();
+  };
+
+  let n = -1;
+  return (
+    <div className="backdrop fixed inset-0 z-[60] bg-black/15 dark:bg-black/35" data-testid="palette-scrim" onMouseDown={(e) => e.target === e.currentTarget && close()}>
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-label={t("命令面板")}
+        data-testid="palette"
+        className="pop absolute left-1/2 top-[70px] w-[560px] max-w-[calc(100vw-32px)] -translate-x-1/2 overflow-hidden rounded-xl border border-line2 bg-panel shadow-[var(--pop-shadow)]"
+      >
+        <input
+          autoFocus
+          aria-label={t("命令")}
+          aria-controls="palette-list"
+          aria-activedescendant={flat[active] ? `pal-${active}` : undefined}
+          placeholder={t("输入命令或名称，例如：重启 web")}
+          value={q}
+          onChange={(e) => (setQ(e.target.value), setAt(0))}
+          onKeyDown={(e) => {
+            if (e.nativeEvent.isComposing) return;
+            if (e.key === "ArrowDown") (e.preventDefault(), setAt((i) => Math.min(i + 1, flat.length - 1)));
+            else if (e.key === "ArrowUp") (e.preventDefault(), setAt((i) => Math.max(i - 1, 0)));
+            else if (e.key === "Enter") (e.preventDefault(), run(flat[active]));
+          }}
+          className="w-full border-0 border-b border-line bg-transparent px-4 py-3.5 text-[14px] text-fg outline-none placeholder:text-faint focus-visible:outline-none"
+        />
+        <div ref={box} id="palette-list" role="listbox" aria-label={t("命令")} className="max-h-[min(420px,60vh)] overflow-y-auto pb-1.5">
+          {flat.length === 0 && <div className="px-4 py-6 text-center text-[13px] text-faint">{t("没有匹配的命令")}</div>}
+          {sections.map((sec) => (
+            <div key={sec.name} role="group" aria-label={sec.name}>
+              <div className="px-4 pb-1 pt-2 text-[11px] text-faint">{sec.name}</div>
+              {sec.items.map((c) => {
+                const i = ++n;
+                const on = i === active;
+                return (
+                  <div
+                    key={c.id}
+                    id={`pal-${i}`}
+                    role="option"
+                    aria-selected={on}
+                    data-active={on || undefined}
+                    data-cmd={c.id}
+                    onMouseMove={() => setAt(i)}
+                    onClick={() => run(c)}
+                    className={`flex cursor-pointer items-center gap-2.5 px-4 py-[7px] ${on ? "bg-sel" : ""}`}
+                  >
+                    <span className="flex w-4 shrink-0 items-center justify-center text-muted">{c.tone ? <Dot tone={c.tone} /> : (c.icon ?? <SquareTerminal size={ic} />)}</span>
+                    <span className="min-w-0 flex-1 truncate">{c.label}</span>
+                    {on ? (
+                      <span className="inline-flex shrink-0 items-center gap-1 text-[11px] text-faint">{c.keys ? <span className="mr-1">{c.keys}</span> : null}<CornerDownLeft size={11} /> Enter</span>
+                    ) : (
+                      c.keys && <span className="shrink-0 text-[11px] text-faint">{c.keys}</span>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          ))}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function safeStorage(): Storage | null {
+  try {
+    return localStorage;
+  } catch {
+    return null;
+  }
+}
+

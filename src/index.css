@@ -1,0 +1,732 @@
+@import "tailwindcss";
+/* fonts ship with the app (nothing is loaded from the network): Latin only, Chinese falls back to Microsoft YaHei UI.
+   Weights 400 and 600 only (YaHei has no medium). */
+@import "@fontsource/inter/latin-400.css";
+@import "@fontsource/inter/latin-600.css";
+@import "@fontsource/jetbrains-mono/latin-400.css";
+@import "@fontsource/jetbrains-mono/latin-600.css";
+
+
+@custom-variant dark (&:where([data-theme="dark"], [data-theme="dark"] *));
+
+/* ---- Tailwind v4 theme mapping ---- */
+@theme inline {
+  --color-app: var(--app);
+  --color-bg: var(--app);
+  --color-side: var(--side);
+  --color-panel: var(--panel);
+  --color-panel2: var(--subtle);
+  --color-raised: var(--raised);           /* NEW */
+  --color-subtle: var(--subtle);           /* NEW */
+  --color-hover: var(--hover);
+  --color-sel: var(--sel);
+  --color-sel-active: var(--sel-active);   /* NEW */
+  --color-line: var(--line);
+  --color-line2: var(--line2);
+  --color-line-strong: var(--line-strong); /* NEW */
+  --color-fg: var(--text);
+  --color-muted: var(--text2);
+  --color-faint: var(--muted);
+  --color-pine: var(--accent);             /* name kept for the thousands of existing uses; new code writes accent */
+  --color-pine-hover: var(--accent-hover);
+  --color-sprout: var(--accent);
+  --color-accent: var(--accent);           /* NEW alias */
+  --color-accent-hover: var(--accent-hover);
+  --color-accent-bg: var(--accent-bg);
+  --color-accent-bg2: var(--accent-bg2);   /* NEW */
+  --color-ok: var(--ok);
+  --color-ok-bg: var(--ok-bg);             /* NEW */
+  --color-warn: var(--warn);
+  --color-warn-bg: var(--warn-bg);         /* NEW */
+  --color-err: var(--bad);
+  --color-bad-bg: var(--bad-bg);
+  --color-info: var(--info);               /* NEW */
+  --color-info-bg: var(--info-bg);         /* NEW */
+  --color-ext: var(--ext);
+  --color-ext-bg: var(--ext-bg);
+
+  /* type scale: replaces text-[11px] [11.5px] [12px] [12.5px] [13px] [13.5px] [15px]; the line-height travels with the size.
+     NOTE this REDEFINES Tailwind's text-sm (14 -> 13), text-base (16 -> 14), text-lg (18 -> 16): grep the few existing uses first. */
+  --text-2xs: 11px;  --text-2xs--line-height: 16px;
+  --text-xs: 12px;   --text-xs--line-height: 18px;
+  --text-sm: 13px;   --text-sm--line-height: 20px;   /* the BASE size of the app */
+  --text-base: 14px; --text-base--line-height: 22px;
+  --text-lg: 16px;   --text-lg--line-height: 24px;
+  --text-xl: 20px;   --text-xl--line-height: 28px;
+  --font-sans: Inter, "Microsoft YaHei UI", "Microsoft YaHei", "PingFang SC", "Segoe UI", system-ui, sans-serif;
+  --font-mono: "JetBrains Mono", "Cascadia Mono", Consolas, "Microsoft YaHei UI", monospace;
+  /* radius: Tailwind's defaults already ARE the scale (sm 4, md 6, lg 8, xl 12, 2xl 16); add the popup step */
+  --radius-pop: 10px;
+  --shadow-pop: var(--shadow-2);
+  --shadow-dialog: var(--shadow-3);
+  --ease-out: cubic-bezier(0.16, 1, 0.3, 1);
+  --ease-in: cubic-bezier(0.7, 0, 0.84, 0);
+  --ease-std: cubic-bezier(0.2, 0, 0, 1);
+}
+
+:root {
+  /* ---- surfaces: light: side < app < panel(white); subtle is a step darker than panel ---- */
+  --side: #fbfcfe;      /* sidebar, top chrome, status bar */
+  --app: #e4e6eb;        /* page canvas behind cards (tailwind: bg-app, bg-bg, bg-panel2) */
+  --panel: #ffffff;    /* cards, tables, inputs, dialogs, terminal, diff */
+  --raised: #ffffff;  /* menus, popovers, select lists, dialogs */
+  --subtle: #f4f6f8;  /* group header rows, table headers, sticky bars: one step darker than panel */
+  --hover: rgba(18, 22, 29, 0.045);
+  --sel: rgba(18, 22, 29, 0.07);                 /* selected row when the list does NOT have focus (neutral) */
+  --sel-active: rgba(57, 103, 193, 0.13);    /* selected row when the list has focus / the open item (accent tint) */
+  --line: rgba(18, 22, 29, 0.065);               /* structural hairlines: separators, card borders */
+  --line2: rgba(18, 22, 29, 0.13);             /* control borders (input, outline button) */
+  --line-strong: rgba(18, 22, 29, 0.42);  /* checkbox / radio / switch off-state outline (>= 3:1 against panel) */
+  /* ---- text ---- */
+  --text: #14161a;
+  --text2: #57585a;   /* secondary: >= 7:1 on panel */
+  --muted: #737476;   /* tertiary / placeholder / meta (tailwind: text-faint): >= 4.5:1 on panel and side */
+  /* ---- accent (interactive: primary button, focus, selection tint, checkbox, link, HEAD) ---- */
+  --accent: #3967c1;
+  --accent-hover: #2855ad;
+  --accent-bg: #e6f0ff;     /* chip / soft button / selected card fill */
+  --accent-bg2: #d3e4ff;   /* stronger tint (pressed soft, selected+hover) */
+  --on-accent: #ffffff;
+  --focus: #4777d2;
+  --accent-fg: #3967c1;  /* accent as TEXT / icon colour (== --accent unless the fill is too dark for text, e.g. D2 dark) */
+  --accent-grad: linear-gradient(180deg, #3967c1, #3967c1);  /* primary button / logo glow fill */
+  --on-accent-grad: #ffffff;
+  /* ---- status: --x text/icon (AA on panel and on its own -bg), -bg tint, -bd border, -solid dot / bar fill ---- */
+  --ok: #26753e; --ok-bg: #ebf6ed; --ok-bd: #b6ddbd; --ok-solid: #579f68;
+  --warn: #8c5f0e; --warn-bg: #f9f1e7; --warn-bd: #e9cca6; --warn-solid: #c78a33;
+  --bad: #af3d36; --bad-bg: #fdefed; --bad-bd: #f6c3bc; --bad-solid: #d6645a;
+  --info: #3f62a2; --info-bg: #edf3fe; --info-bd: #bcd2f9; --info-solid: #698ccc;
+  --ext: #685c81; --ext-bg: #f4f0fc; --ext-bd: #d7c9f3; --ext-solid: #9185a9;
+  --idle: #7e8084;
+  --danger: #b3261e; --on-danger: #ffffff;
+  /* ---- terminal (follows the theme: the terminal IS the page) ---- */
+  --term: var(--panel);
+  --term-text: var(--text);
+  --term-dim: var(--muted);
+  --prompt: var(--accent);
+  --ansi-0: #212429; /* black */
+  --ansi-1: #b32322; /* red */
+  --ansi-2: #00792f; /* green */
+  --ansi-3: #825c00; /* yellow */
+  --ansi-4: #1d60bc; /* blue */
+  --ansi-5: #913797; /* magenta */
+  --ansi-6: #00717c; /* cyan */
+  --ansi-7: #7f8083; /* white */
+  --ansi-8: #53555a; /* bright-black */
+  --ansi-9: #cc3336; /* bright-red */
+  --ansi-10: #008831; /* bright-green */
+  --ansi-11: #926f00; /* bright-yellow */
+  --ansi-12: #1a73d5; /* bright-blue */
+  --ansi-13: #a646ad; /* bright-magenta */
+  --ansi-14: #008388; /* bright-cyan */
+  --ansi-15: #aaabad; /* bright-white */
+  /* ---- git: file status colours (text), annotate age, graph lanes ---- */
+  --git-added: #1d7d3e;
+  --git-modified: #2460b7;
+  --git-deleted: #606369;
+  --git-renamed: #724aab;
+  --git-conflict: #c52c2a;
+  --git-untracked: #915c08;
+  --anno-0: #f5f7f9;
+  --anno-1: #eef3fc;
+  --anno-2: #e6efff;
+  --anno-3: #deebff;
+  --anno-4: #d6e7ff;
+  --anno-5: #cfe3ff;
+  --anno-u: #fce7bc;
+  --lane-0: #3280dd;
+  --lane-1: #c66000;
+  --lane-2: #139948;
+  --lane-3: #9763cc;
+  --lane-4: #ce514d;
+  --lane-5: #009aa6;
+  --lane-6: #9f7c00;
+  --lane-7: #c3518d;
+  /* ---- diff: row background / gutter / changed-word, per kind ---- */
+  --diff-add: #e1fbe5; --diff-add-gut: #cef6d5; --diff-add-word: #a3eab1;
+  --diff-del: #ffedeb; --diff-del-gut: #ffdfdd; --diff-del-word: #ffc2be;
+  --diff-mod: #e7f5ff; --diff-mod-gut: #d9edff; --diff-mod-word: #baddff;  /* merge tool: changed on one side */
+  --diff-empty: #f2f3f5;
+  --diff-fold: #eef3fb;
+  --diff-cur: #2a71d6;
+  /* ---- syntax (>= 4.5:1 on panel, diff-add and diff-del) ---- */
+  --syn-keyword: #7945ab;
+  --syn-string: #21763c;
+  --syn-comment: #696d74;
+  --syn-number: #994a00;
+  --syn-type: #00737e;
+  --syn-function: #2460b7;
+  --syn-variable: #14161a;
+  --syn-punct: #57585a;
+  --syn-tag: #af283d;
+  --syn-attr: #845b00;
+  --syn-meta: #804f7c;
+  /* ---- overlays ---- */
+  --scrim: rgba(16, 20, 28, 0.36);
+  --tip-bg: #1b1f27;
+  --tip-fg: #f4f6f8;
+  --shadow-1: 0 1px 2px rgba(16, 24, 40, 0.06), 0 1px 1px rgba(16, 24, 40, 0.04);
+  --shadow-2: 0 0 0 1px rgba(16, 24, 40, 0.06), 0 4px 8px -2px rgba(16, 24, 40, 0.06), 0 12px 28px -6px rgba(16, 24, 40, 0.16);
+  --shadow-3: 0 0 0 1px rgba(16, 24, 40, 0.06), 0 8px 16px -4px rgba(16, 24, 40, 0.08), 0 32px 80px -12px rgba(16, 24, 40, 0.30);
+  --inset-hi: inset 0 1px 0 rgba(255, 255, 255, 0.8);  /* 1px top highlight on raised surfaces */
+  /* ---- short aliases of the status colours (dialogs, menus) ---- */
+  --ok-fg: var(--ok);
+  --warn-fg: var(--warn);
+  --err-fg: var(--bad);
+  --err-bg: var(--bad-bg);
+  --err-bd: var(--bad-bd);
+  --idle-fg: var(--text2);
+  --idle-bg: var(--hover);
+  --idle-bd: var(--line2);
+  --shadow: var(--shadow-1);
+  --pop-shadow: var(--shadow-3);
+  color-scheme: light;
+}
+
+[data-theme="dark"] {
+  /* ---- surfaces: dark: elevation = lighter. side < app < panel < raised ---- */
+  --side: #1f2024;      /* sidebar, top chrome, status bar */
+  --app: #2d2f33;        /* page canvas behind cards (tailwind: bg-app, bg-bg, bg-panel2) */
+  --panel: #18191d;    /* cards, tables, inputs, dialogs, terminal, diff */
+  --raised: #282a2f;  /* menus, popovers, select lists, dialogs */
+  --subtle: rgba(255, 255, 255, 0.03);  /* group header rows, table headers, sticky bars: LIGHTER than panel (white 3.5%), never darker */
+  --hover: rgba(255, 255, 255, 0.06);
+  --sel: rgba(255, 255, 255, 0.1);                 /* selected row when the list does NOT have focus (neutral) */
+  --sel-active: rgba(123, 164, 240, 0.22);    /* selected row when the list has focus / the open item (accent tint) */
+  --line: rgba(255, 255, 255, 0.07);               /* structural hairlines: separators, card borders */
+  --line2: rgba(255, 255, 255, 0.14);             /* control borders (input, outline button) */
+  --line-strong: rgba(255, 255, 255, 0.36);  /* checkbox / radio / switch off-state outline (>= 3:1 against panel) */
+  /* ---- text ---- */
+  --text: #e6e8eb;
+  --text2: #b0b1b2;   /* secondary: >= 7:1 on panel */
+  --muted: #8d8e8f;   /* tertiary / placeholder / meta (tailwind: text-faint): >= 4.5:1 on panel and side */
+  /* ---- accent (interactive: primary button, focus, selection tint, checkbox, link, HEAD) ---- */
+  --accent: #7ba4f0;
+  --accent-hover: #8ab4ff;
+  --accent-bg: #202e47;     /* chip / soft button / selected card fill */
+  --accent-bg2: #273c64;   /* stronger tint (pressed soft, selected+hover) */
+  --on-accent: #0c1421;
+  --focus: #87b1fd;
+  --accent-fg: #7ba4f0;  /* accent as TEXT / icon colour (== --accent unless the fill is too dark for text, e.g. D2 dark) */
+  --accent-grad: linear-gradient(180deg, #7ba4f0, #7ba4f0);  /* primary button / logo glow fill */
+  --on-accent-grad: #0c1421;
+  /* ---- status: --x text/icon (AA on panel and on its own -bg), -bg tint, -bd border, -solid dot / bar fill ---- */
+  --ok: #76c788; --ok-bg: #233226; --ok-bd: #295935; --ok-solid: #69b27a;
+  --warn: #e5b568; --warn-bg: #362c1c; --warn-bd: #65470f; --warn-solid: #e8b458;
+  --bad: #f38277; --bad-bg: #3c2826; --bad-bd: #733a35; --bad-solid: #e47c72;
+  --info: #8eb1f1; --info-bg: #262e3d; --info-bd: #344c79; --info-solid: #809fd7;
+  --ext: #b8a8d8; --ext-bg: #302a3b; --ext-bd: #544272; --ext-solid: #a496bf;
+  --idle: #7e8085;
+  --danger: #e0685c; --on-danger: #1c0b09;
+  /* ---- terminal (follows the theme: the terminal IS the page) ---- */
+  --term: var(--panel);
+  --term-text: var(--text);
+  --term-dim: var(--muted);
+  --prompt: var(--accent);
+  --ansi-0: #67696c; /* black */
+  --ansi-1: #ff7064; /* red */
+  --ansi-2: #53be70; /* green */
+  --ansi-3: #c79e41; /* yellow */
+  --ansi-4: #61a4ff; /* blue */
+  --ansi-5: #d97bde; /* magenta */
+  --ansi-6: #57b5bf; /* cyan */
+  --ansi-7: #c3c4c7; /* white */
+  --ansi-8: #616368; /* bright-black */
+  --ansi-9: #ff857d; /* bright-red */
+  --ansi-10: #5edb81; /* bright-green */
+  --ansi-11: #deba50; /* bright-yellow */
+  --ansi-12: #6cc0ff; /* bright-blue */
+  --ansi-13: #f791fd; /* bright-magenta */
+  --ansi-14: #64d1d7; /* bright-cyan */
+  --ansi-15: #f1f2f4; /* bright-white */
+  /* ---- git: file status colours (text), annotate age, graph lanes ---- */
+  --git-added: #61cb7c;
+  --git-modified: #7cb2ff;
+  --git-deleted: #8f9297;
+  --git-renamed: #c3a5f9;
+  --git-conflict: #ff7e76;
+  --git-untracked: #e9b452;
+  --anno-0: #232527;
+  --anno-1: #242930;
+  --anno-2: #262d39;
+  --anno-3: #273042;
+  --anno-4: #28344b;
+  --anno-5: #293854;
+  --anno-u: #4c3a13;
+  --lane-0: #71b4ff;
+  --lane-1: #f49752;
+  --lane-2: #68ca80;
+  --lane-3: #c699f8;
+  --lane-4: #fe8b83;
+  --lane-5: #00cbd4;
+  --lane-6: #cdaf33;
+  --lane-7: #f38abe;
+  /* ---- diff: row background / gutter / changed-word, per kind ---- */
+  --diff-add: #1c3723; --diff-add-gut: #1d3f26; --diff-add-word: #1b552c;
+  --diff-del: #462625; --diff-del-gut: #512928; --diff-del-word: #753232;
+  --diff-mod: #223147; --diff-mod-gut: #243753; --diff-mod-word: #2c4a78;  /* merge tool: changed on one side */
+  --diff-empty: #252629;
+  --diff-fold: #252a34;
+  --diff-cur: #71acff;
+  /* ---- syntax (>= 4.5:1 on panel, diff-add and diff-del) ---- */
+  --syn-keyword: #cf9bff;
+  --syn-string: #83d494;
+  --syn-comment: #969aa1;
+  --syn-number: #fea668;
+  --syn-type: #65d0dc;
+  --syn-function: #79b8ff;
+  --syn-variable: #e6e8eb;
+  --syn-punct: #b0b1b2;
+  --syn-tag: #ff828b;
+  --syn-attr: #eabc6e;
+  --syn-meta: #d29ccc;
+  /* ---- overlays ---- */
+  --scrim: rgba(0, 0, 0, 0.56);
+  --tip-bg: #e9ebef;
+  --tip-fg: #14161b;
+  --shadow-1: 0 1px 2px rgba(0, 0, 0, 0.4);
+  --shadow-2: 0 0 0 1px rgba(255, 255, 255, 0.08), 0 8px 24px rgba(0, 0, 0, 0.5);
+  --shadow-3: 0 0 0 1px rgba(255, 255, 255, 0.09), 0 24px 64px rgba(0, 0, 0, 0.6);
+  --inset-hi: inset 0 1px 0 rgba(255, 255, 255, 0.05);  /* 1px top highlight on raised surfaces */
+  --ok-fg: var(--ok);
+  --warn-fg: var(--warn);
+  --err-fg: var(--bad);
+  --err-bg: var(--bad-bg);
+  --err-bd: var(--bad-bd);
+  --idle-fg: var(--text2);
+  --idle-bg: var(--hover);
+  --idle-bd: var(--line2);
+  --shadow: var(--shadow-1);
+  --pop-shadow: var(--shadow-3);
+  color-scheme: dark;
+}
+
+/* ---- non-colour tokens (identical in both themes) ---- */
+:root {
+  /* spacing: 4px grid. Tailwind p-1 = 4px, p-2 = 8px ... use the scale; no p-[Npx]. Allowed half steps: 2px (0.5), 6px (1.5), 10px (2.5). */
+  /* control heights */
+  --h-xs: 20px;    /* tag, kbd, inline icon button */
+  --h-sm: 24px;    /* toolbar icon button, compact input, tab inside a panel, per-row action */
+  --h-md: 28px;    /* DEFAULT: button, input, select, list / tree / log row, tab */
+  --h-lg: 32px;    /* page-header primary action, dialog footer buttons, the sidebar search field */
+  --h-row-2: 44px; /* two-line list row (sidebar environment) */
+  --h-bar: 44px;   /* page header (project / env / service title row) */
+  --h-status: 28px;
+  /* radius */
+  --r-xs: 4px;     /* kbd, tag, checkbox, small badge (diff changed-word: 2px) */
+  --r-sm: 6px;     /* button, input, select, menu item, list-row selection, tooltip */
+  --r-md: 8px;     /* card, table container, segmented control container, banner */
+  --r-pop: 10px;   /* menu, popover, select list */
+  --r-lg: 12px;    /* dialog */
+  --r-xl: 16px;    /* command palette; hero tile of an empty state */
+  --r-full: 999px; /* pill, dot, switch */
+  /* motion */
+  --dur-1: 80ms;   /* press, hover colour in, checkbox tick */
+  --dur-2: 120ms;  /* tooltip, small fades, chevron turn, hover colour out */
+  --dur-3: 160ms;  /* menu / popover in, tab indicator, row insert */
+  --dur-4: 200ms;  /* dialog in, toast in, tree expand (<= 30 rows). ui-check asserts .modal is 150-200 ms */
+  --dur-5: 280ms;  /* sidebar collapse, panel slide: the longest allowed */
+  --ease-out: cubic-bezier(0.16, 1, 0.3, 1);   /* entrances: fast start, long soft landing */
+  --ease-in: cubic-bezier(0.7, 0, 0.84, 0);    /* exits */
+  --ease-std: cubic-bezier(0.2, 0, 0, 1);      /* moves inside the screen (indicator slide, resize, collapse) */
+  /* z layers (the numbers the app already uses are kept) */
+  --z-sticky: 10; --z-splitter: 15; --z-popover: 40; --z-modal: 50; --z-palette: 60; --z-popover-in-modal: 70; --z-toast: 90; --z-tooltip: 100;
+}
+
+/* =================== recommended base rules (replace the matching blocks of index.css) =================== */
+html, body, #root { height: 100%; }
+body {
+  margin: 0;
+  background: var(--app);
+  color: var(--text);
+  font-family: var(--font-sans);
+  font-size: 13px;
+  line-height: 20px;
+  font-weight: 400;
+  overflow: hidden;
+  text-rendering: auto;   /* never optimizeLegibility: slow on long lists, no effect on CJK */
+}
+/* tabular numbers wherever numbers align: ports, times, counts, hashes, line numbers, diff stats */
+.tnum, .font-mono, kbd { font-variant-numeric: tabular-nums; }
+code, kbd, pre, .font-mono { font-variant-ligatures: none; }   /* no ligatures in logs, hashes, diffs */
+
+::selection { background: color-mix(in srgb, var(--accent) 28%, transparent); }
+
+/* focus: ONE rule for the whole app. Keyboard only. 2px outline in --focus, 2px offset; inset (-2px) inside lists and menus. */
+:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+.tree-row:focus-visible, .sel-btn:focus-visible, [role="option"]:focus-visible, [role="menuitem"]:focus-visible { outline-offset: -2px; }
+input:not([type="checkbox"]):not([type="radio"]):focus-visible, textarea:focus-visible,
+[role="dialog"]:focus-visible, [role="menu"]:focus-visible, [role="listbox"]:focus-visible { outline: none; }   /* fields show focus with their own border */
+
+/* scrollbars (WebView2 / Chromium on Windows): 10px hit area, 4px visible thumb at rest, 6px on hover.
+   When ::-webkit-scrollbar is styled Chromium ignores scrollbar-width / scrollbar-color, so pick ONE: this draft uses ::-webkit-*. */
+*::-webkit-scrollbar { width: 10px; height: 10px; }
+*::-webkit-scrollbar-track { background: transparent; }
+*::-webkit-scrollbar-thumb { background: color-mix(in srgb, var(--text) 20%, transparent); border-radius: 10px; border: 3px solid transparent; background-clip: content-box; }
+*::-webkit-scrollbar-thumb:hover { background: color-mix(in srgb, var(--text) 38%, transparent); border-width: 2px; background-clip: content-box; }
+*::-webkit-scrollbar-corner { background: transparent; }
+
+/* checkbox / radio: the NATIVE input, restyled (appearance: none). No markup change, so every existing and future checkbox gets it,
+   and Playwright's check() / isChecked() / getByRole("checkbox") keep working (a hidden-input + span design would break them).
+   This also fixes the undefined var(--accent) that rendered browser blue. */
+input[type="checkbox"], input[type="radio"] {
+  -webkit-appearance: none; appearance: none; flex: none; margin: 0; width: 16px; height: 16px; vertical-align: middle;
+  border: 1.5px solid var(--line-strong); background: var(--panel) center / 12px no-repeat;
+  transition: background-color var(--dur-1) linear, border-color var(--dur-1) linear;
+}
+input[type="checkbox"] { border-radius: 4px; }
+input[type="radio"] { border-radius: 50%; }
+input[type="checkbox"]:hover:not(:disabled), input[type="radio"]:hover:not(:disabled) { border-color: var(--accent); }
+input[type="checkbox"]:checked, input[type="checkbox"]:indeterminate { background-color: var(--accent); border-color: var(--accent); }
+input[type="checkbox"]:checked { background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12' fill='none' stroke='%23fff' stroke-width='2.25' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M2.5 6.4l2.4 2.4 4.6-5.2'/%3E%3C/svg%3E"); }
+input[type="checkbox"]:indeterminate { background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12' fill='none' stroke='%23fff' stroke-width='2.25' stroke-linecap='round'%3E%3Cpath d='M3 6h6'/%3E%3C/svg%3E"); }
+[data-theme="dark"] input[type="checkbox"]:checked { background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12' fill='none' stroke='%230c1421' stroke-width='2.25' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M2.5 6.4l2.4 2.4 4.6-5.2'/%3E%3C/svg%3E"); }
+[data-theme="dark"] input[type="checkbox"]:indeterminate { background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12' fill='none' stroke='%230c1421' stroke-width='2.25' stroke-linecap='round'%3E%3Cpath d='M3 6h6'/%3E%3C/svg%3E"); }
+input[type="radio"]:checked { background-color: var(--accent); border-color: var(--accent); box-shadow: inset 0 0 0 3px var(--panel); }
+input[type="checkbox"]:disabled, input[type="radio"]:disabled { border-color: var(--line); background-color: var(--subtle); }
+input[type="checkbox"]:checked:disabled, input[type="checkbox"]:indeterminate:disabled { background-color: color-mix(in srgb, var(--accent) 38%, var(--panel)); border-color: transparent; }
+
+/* motion keyframes: transform and opacity only */
+@keyframes fade-in { from { opacity: 0; } to { opacity: 1; } }
+@keyframes pop-in { from { opacity: 0; transform: translateY(-4px) scale(0.98); } to { opacity: 1; transform: none; } }
+@keyframes modal-in { from { opacity: 0; transform: translateY(8px) scale(0.98); } to { opacity: 1; transform: none; } }
+@keyframes toast-in { from { opacity: 0; transform: translateX(16px); } to { opacity: 1; transform: none; } }
+@keyframes row-in { from { opacity: 0; transform: translateY(-4px); } to { opacity: 1; transform: none; } }
+@keyframes dot-ping { 0% { box-shadow: 0 0 0 0 color-mix(in srgb, var(--warn-solid) 55%, transparent); } 100% { box-shadow: 0 0 0 6px transparent; } }
+@keyframes shimmer { from { background-position: 100% 0; } to { background-position: -100% 0; } }
+@keyframes indet { from { transform: translateX(-100%); } to { transform: translateX(300%); } }
+@keyframes spin { to { transform: rotate(360deg); } }
+@keyframes peek-in { from { opacity: 0; transform: translateX(-12px); } to { opacity: 1; transform: none; } }
+.spin { animation: spin 0.9s linear infinite; }
+.pop { animation: pop-in var(--dur-3) var(--ease-out); transform-origin: var(--origin, top left); }
+.backdrop { animation: fade-in var(--dur-3) linear; }
+.modal { animation: modal-in var(--dur-4) var(--ease-out); }
+.toast { animation: toast-in var(--dur-4) var(--ease-out); }
+.tip { animation: fade-in var(--dur-2) linear; }
+.peek { animation: peek-in var(--dur-3) var(--ease-out); }
+
+/* status dots: one vocabulary (sidebar, cards, toasts). The "starting" dot animates ON the element (ui-check reads its animation-name). */
+.dot { width: 8px; height: 8px; border-radius: 50%; flex: none; display: inline-block; }
+.dot[data-tone="ok"] { background: var(--ok-solid); }
+.dot[data-tone="bad"] { background: var(--bad-solid); }
+.dot[data-tone="warn"] { background: var(--warn-solid); }
+.dot[data-tone="run"] { background: var(--warn-solid); animation: dot-ping 1.4s var(--ease-out) infinite; }
+.dot[data-tone="idle"] { background: transparent; box-shadow: inset 0 0 0 1.5px var(--idle); }
+.dot[data-tone="ext"] { background: transparent; box-shadow: inset 0 0 0 2px var(--ext-solid); }   /* ui-check asserts an rgb() in this box-shadow */
+.skeleton { background: linear-gradient(90deg, var(--hover) 30%, color-mix(in srgb, var(--hover) 35%, transparent) 50%, var(--hover) 70%); background-size: 200% 100%; animation: shimmer 1.3s linear infinite; }
+
+@media (prefers-reduced-motion: reduce) {
+  /* remove movement, keep information: loops stop, slides/scales go, fades stay instantaneous; the spinner stays (it is feedback, not decoration) */
+  *:not(.spin), *:not(.spin)::before, *:not(.spin)::after {
+    animation-duration: 0.01ms !important; animation-iteration-count: 1 !important; transition-duration: 0.01ms !important; scroll-behavior: auto !important;
+  }
+  .dot[data-tone="run"] { box-shadow: 0 0 0 3px color-mix(in srgb, var(--warn-solid) 35%, transparent); }   /* static ring instead of the ping */
+}
+
+/* =====================================================================================================
+   ISLANDS direction: calm process-first UI in the look of IntelliJ IDEA's New UI "Islands" theme (macOS-style roundness, Windows 10 header).
+   Panels (sidebar, tables, diff, details) are rounded ISLANDS on a window background, separated by a small gap instead of hard lines.
+   Facts used from JetBrains' Islands documentation (plugins.jetbrains.com/docs/intellij/supporting-islands-theme.html):
+     island radius 10px (Island.arc 20 = 2x), gap between islands 4px (Island.borderWidth 5 minus 1), compact 8px / 3px,
+     island border colour = tool window background (no visible border), status bar / stripe / main toolbar borders transparent,
+     main window background LIGHTER than the islands in dark themes and DARKER in light themes, contrast island vs window >= 1.20:1.
+   Variables: --window-bg, --island-*, --header-h, --sel-radius, --wc-* (window controls).
+   --app is the WINDOW background (the frame between the islands). --side = tool-window islands (sidebar), --panel = editor-like islands.
+   Text that sits directly on --window-bg (status bar, header) must use --text2, not --muted (muted is 3.7:1 there).
+   ===================================================================================================== */
+:root {
+  --window-bg: var(--app);
+  --island-gap: 4px; --island-radius: 10px; --island-gap-compact: 3px; --island-radius-compact: 8px;
+  --header-h: 40px; --h-status: 28px;
+  --sel-radius: 6px;                 /* tree / list / table row selection is a rounded pill inset by 4px */
+  --r-xs: 4px; --r-sm: 6px; --r-md: 8px; --r-pop: 10px; --r-lg: 12px; --r-xl: 12px;
+  --h-xs: 20px; --h-sm: 24px; --h-md: 28px; --h-lg: 32px; --h-row-2: 44px; --h-bar: 40px;
+  --dur-1: 80ms; --dur-2: 120ms; --dur-3: 140ms; --dur-4: 180ms; --dur-5: 240ms;   /* calm: no overshoot, dialog 180 ms */
+  --focus-ring: 0 0 0 2px var(--panel), 0 0 0 4px var(--focus);
+  --shadow-btn: none;
+  --wc-w: 46px; --wc-hover: var(--hover); --wc-close-hover: #c42b1c;
+  --st-running: var(--ok-solid); --st-starting: var(--warn-solid); --st-stopped: var(--idle); --st-crashed: var(--bad-solid); --st-warning: var(--warn-solid); --st-external: var(--ext-solid);
+}
+:root:not([data-theme="dark"]) {
+  --shadow-1: none;
+  --shadow-2: 0 0 0 1px rgba(20, 24, 33, 0.07), 0 6px 20px -4px rgba(20, 24, 33, 0.18);
+  --shadow-3: 0 0 0 1px rgba(20, 24, 33, 0.08), 0 16px 44px -10px rgba(20, 24, 33, 0.30);
+  --scrim: rgba(20, 24, 33, 0.28);
+}
+[data-theme="dark"] {
+  --shadow-1: none;
+  --shadow-2: 0 0 0 1px rgba(255, 255, 255, 0.08), 0 6px 20px -4px rgba(0, 0, 0, 0.55);
+  --shadow-3: 0 0 0 1px rgba(255, 255, 255, 0.09), 0 16px 44px -10px rgba(0, 0, 0, 0.7);
+  --scrim: rgba(0, 0, 0, 0.5);
+}
+/* status dots: shape + colour (identical to the process direction) */
+.dot { width: 10px; height: 10px; border-radius: 50%; flex: none; display: inline-block; box-sizing: border-box; }
+.dot[data-tone="ok"] { background: var(--st-running); box-shadow: none; animation: none; }
+.dot[data-tone="run"] { background: transparent; border: 2px solid color-mix(in srgb, var(--st-starting) 30%, transparent); border-top-color: var(--st-starting); animation: spin 0.9s linear infinite; box-shadow: none; }
+.dot[data-tone="idle"] { background: transparent; box-shadow: inset 0 0 0 1.5px var(--st-stopped); animation: none; }
+.dot[data-tone="bad"] { background: var(--st-crashed) linear-gradient(45deg, transparent 43%, #fff 43% 57%, transparent 57%) center / 6px 6px no-repeat; position: relative; box-shadow: none; animation: none; }
+.dot[data-tone="bad"]::after { content: ""; position: absolute; inset: 2px; background: linear-gradient(-45deg, transparent 43%, #fff 43% 57%, transparent 57%); }
+.dot[data-tone="warn"] { background: var(--st-warning); border-radius: 2px; clip-path: polygon(50% 0, 100% 100%, 0 100%); animation: none; box-shadow: none; }
+.dot[data-tone="ext"] { background: transparent; box-shadow: inset 0 0 0 1.5px var(--st-external); border: 0; border-radius: 50%; animation: none; }
+@media (prefers-reduced-motion: reduce) { .dot[data-tone="run"] { animation: none; border-top-color: var(--st-starting); border-right-color: var(--st-starting); } }
+
+
+/* =================== component rules =================== */
+/* ---- header chips (status, branch, port) ---- */
+.chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex: none;
+  font-size: 12px;
+  line-height: 18px;
+  padding: 3px 9px;
+  border-radius: 999px;
+  background: var(--hover);
+  border: 1px solid transparent;
+  color: var(--text2);
+  white-space: nowrap;
+}
+button.chip,
+a.chip { cursor: pointer; }
+button.chip:hover,
+a.chip:hover { background: var(--sel); color: var(--text); }
+.chip[data-tone="bad"] { background: var(--bad-bg); border-color: transparent; color: var(--bad); }
+.chip[data-tone="ok"] { background: var(--ok-bg); border-color: transparent; color: var(--ok); }
+.chip[data-tone="warn"] { background: var(--warn-bg); border-color: transparent; color: var(--warn); }
+.chip[data-tone="ext"] { background: var(--ext-bg); border-color: transparent; color: var(--ext); }
+
+/* ---- header action buttons: icon only on narrow windows ---- */
+@media (max-width: 1100px) {
+  .hdr-btn .lbl {
+    display: none;
+  }
+  .hdr-btn {
+    width: 32px;
+    padding-inline: 0;
+  }
+}
+
+/* ---- tooltip, popups, dialogs, toasts ---- */
+.tip {
+  position: fixed;
+  z-index: 100;
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  max-width: 340px;
+  padding: 5px 9px;
+  border-radius: 6px;
+  background: var(--tip-bg);
+  color: var(--tip-fg);
+  font-size: 12px;
+  line-height: 1.5;
+  white-space: pre-line;
+  pointer-events: none;
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.22);
+  animation: fade-in 120ms ease-out;
+}
+.tip > span {
+  /* a path or a long name has no spaces: it may break anywhere rather than run out of the box */
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.tip kbd {
+  flex-shrink: 0;
+  font: 11px var(--font-mono);
+  opacity: 0.75;
+  border: 1px solid currentColor;
+  border-radius: 4px;
+  padding: 0 4px;
+}
+/* a dialog is open: the toasts go behind its backdrop, so that they never cover its buttons (they are readable again when it closes) */
+body:has([role="dialog"][aria-modal="true"]) [data-testid="toasts"] { z-index: 40; }
+/* ---- git graph: ref pills (the colour is the lane of their commit) ---- */
+.gpill {
+  --c: var(--text2);
+  display: inline-flex;
+  align-items: center;
+  flex: none;
+  gap: 4px;
+  max-width: 200px;
+  height: 18px;
+  padding: 0 6px;
+  border-radius: 5px;
+  border: 1px solid color-mix(in srgb, var(--c) 42%, transparent);
+  background: color-mix(in srgb, var(--c) 12%, var(--panel));
+  color: color-mix(in srgb, var(--c) 70%, var(--text));
+  font: 600 11px/16px var(--font-mono);
+  white-space: nowrap;
+}
+.gpill > .gpill-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.gpill[data-kind="remote"] { border-style: dashed; background: color-mix(in srgb, var(--c) 6%, var(--panel)); color: color-mix(in srgb, var(--c) 50%, var(--text2)); font-weight: 400; }
+.gpill[data-kind="tag"] { --c: var(--warn); }
+.gpill[data-kind="head"] { border: 1.5px solid var(--accent); background: var(--accent-bg); color: var(--accent); padding-left: 0; gap: 5px; font-weight: 600; }
+.gpill-head {
+  align-self: stretch;
+  display: inline-flex;
+  align-items: center;
+  padding: 0 5px;
+  border-radius: 3px 0 0 3px;
+  background: var(--accent);
+  color: var(--on-accent);
+  font: 700 9px/1 var(--font-sans);
+  letter-spacing: 0.04em;
+}
+.gpill-env {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  max-width: 90px;
+  margin-right: -3px;
+  padding: 0 4px;
+  border-radius: 3px;
+  background: color-mix(in srgb, var(--text) 9%, transparent);
+  color: var(--text2);
+  font: 500 10px/14px var(--font-sans);
+}
+.gpill-more { --c: var(--text2); font-weight: 500; padding: 0 5px; background: var(--idle-bg); border-color: var(--line2); }
+.grow[data-dim="true"] > :not(.ggraph) { opacity: 0.38; }
+.grow[data-hl="off"] > :not(.ggraph) { opacity: 0.5; }
+.grow[data-hl="on"] [data-testid="gg-subject"] { font-weight: 600; }
+.grow[data-hit="true"] { background: color-mix(in srgb, var(--accent) 9%, transparent); }
+.grow[data-sel="true"] { background: var(--sel); }
+.grow[data-hit="true"][data-sel="true"] { background: color-mix(in srgb, var(--accent) 17%, var(--sel)); }
+.grow:hover:not([data-sel="true"]) { background: var(--hover); }
+.gmark { background: color-mix(in srgb, var(--warn) 38%, transparent); color: inherit; border-radius: 2px; }
+
+/* ---- the Git page: change list and diff viewer ---- */
+.gfile[data-kind="added"] { color: var(--git-added); }
+.gfile[data-kind="modified"] { color: var(--git-modified); }
+.gfile[data-kind="deleted"] { color: var(--git-deleted); text-decoration: line-through; }
+.gfile[data-kind="renamed"] { color: var(--git-renamed); }
+.gfile[data-kind="conflicted"] { color: var(--git-conflict); font-weight: 600; }
+.gfile[data-kind="untracked"] { color: var(--git-untracked); }
+.gfile[data-kind="ignored"] { color: var(--muted); }
+.grow2 { cursor: default; }
+.grow2:hover { background: var(--hover); }
+.grow2[data-cur="true"] { background: var(--sel); }
+.grow2[data-open="true"] { background: color-mix(in srgb, var(--accent) 13%, transparent); }
+.grow2[data-cur="true"][data-open="true"] { background: color-mix(in srgb, var(--accent) 20%, var(--sel)); }
+
+.dscroll { overflow: auto; position: relative; font: 12px/20px var(--font-mono); tab-size: 4; background: var(--panel); }
+.dscroll.nobar { scrollbar-width: none; }
+.dscroll.nobar::-webkit-scrollbar { display: none; }
+.dl { display: flex; height: 20px; white-space: pre; background: var(--panel); }
+.dl > .dg { position: sticky; left: 0; z-index: 2; display: flex; flex: none; background: inherit; }
+.dl > .dt { flex: none; padding: 0 8px 0 4px; }
+.dl[data-t="add"] { background: var(--diff-add); }
+.dl[data-t="del"] { background: var(--diff-del); }
+.dl[data-t="empty"] { background: var(--diff-empty); background-image: repeating-linear-gradient(135deg, transparent 0 4px, color-mix(in srgb, var(--muted) 14%, transparent) 4px 5px); }
+.dl[data-t="add"] .dn { background: var(--diff-add-gut); }
+.dl[data-t="del"] .dn { background: var(--diff-del-gut); }
+.dl[data-t="empty"] .dn { background: var(--diff-empty); }
+.dn { flex: none; text-align: right; padding: 0 6px; color: var(--muted); user-select: none; background: var(--panel); border-right: 1px solid var(--line); }
+.dm { flex: none; width: 14px; text-align: center; color: var(--muted); user-select: none; }
+.dw-add { background: var(--diff-add-word); border-radius: 2px; }
+.dw-del { background: var(--diff-del-word); border-radius: 2px; }
+.dl-fold { display: flex; height: 20px; width: 100%; align-items: center; gap: 6px; border: 0; padding: 0 0 0 0; background: var(--diff-fold); color: var(--text2); font: 12px/20px var(--font-sans); cursor: pointer; text-align: left; }
+.dl-fold:hover { color: var(--text); background: color-mix(in srgb, var(--diff-fold) 70%, var(--accent)); }
+.dl-fold > span { position: sticky; left: 8px; display: inline-flex; align-items: center; gap: 6px; }
+.dl[data-cur="true"] .dg::before, .dl[data-cur-row="true"] .dg::before { content: ""; position: absolute; left: 0; top: 0; bottom: 0; width: 3px; background: var(--diff-cur); }
+.dl[data-off="true"] > .dt { opacity: 0.45; }
+.dl .dact { visibility: hidden; }
+.dl:hover .dact, .dl .dact:focus-visible { visibility: visible; }
+.dcheck { width: 22px; flex: none; display: flex; align-items: center; justify-content: center; }
+.indet { position: relative; height: 2px; overflow: hidden; background: color-mix(in srgb, var(--accent) 18%, transparent); }
+.indet::after { content: ""; position: absolute; inset: 0 auto 0 0; width: 35%; background: var(--accent); animation: indet 1.2s ease-in-out infinite; }
+
+/* ---- the sidebar tree and the overview cards ---- */
+.tree-row[data-flash="true"] { background: var(--warn-bg); box-shadow: inset 0 0 0 2px var(--warn-bd); }
+
+/* ---- terminals (xterm.js): the terminal is the page, not a box on it ---- */
+.xterm-host { width: 100%; height: 100%; }
+.xterm-host .xterm { height: 100%; }
+.xterm .xterm-viewport { background-color: transparent !important; }
+.xterm-host .xterm-viewport::-webkit-scrollbar { width: 10px; }
+.xterm-host .xterm-viewport::-webkit-scrollbar-thumb { background: color-mix(in srgb, var(--term-text) 22%, transparent); border-radius: 5px; }
+.xterm-host .xterm-viewport::-webkit-scrollbar-thumb:hover { background: color-mix(in srgb, var(--term-text) 38%, transparent); }
+/* an error line: the whole row, tinted (the text stays readable beneath it) */
+.xterm-decoration.err-deco {
+  width: 100% !important;
+  background: color-mix(in srgb, var(--bad) 12%, transparent);
+  pointer-events: none;
+}
+/* a run of a command: a line over its row, the outcome on the right, a dot in front of the line */
+.xterm-decoration.run-deco {
+  width: 100% !important;
+}
+.run-deco {
+  box-sizing: border-box;
+  border-top: 1px solid var(--line);
+  pointer-events: none;
+  font-family: var(--font-sans);
+}
+.run-deco .run-dot {
+  position: absolute;
+  left: -15px;
+  top: 50%;
+  width: 8px;
+  height: 8px;
+  margin-top: -4px;
+  border-radius: 50%;
+  background: var(--term-dim);
+}
+.run-deco[data-state="ok"] .run-dot { background: var(--ok); }
+.run-deco[data-state="bad"] .run-dot { background: var(--bad); }
+.run-deco .run-label {
+  position: absolute;
+  right: 0;
+  top: 1px;
+  max-width: 55%;
+  padding: 0 6px;
+  border-radius: 4px;
+  background: var(--term);
+  color: var(--term-dim);
+  font-size: 11px;
+  line-height: 16px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  pointer-events: auto;
+}
+.run-deco[data-state="ok"] .run-label .run-end { color: var(--ok); }
+.run-deco[data-state="bad"] .run-label .run-end { color: var(--bad); }
+
+/* ---- the external processes page: checkbox, process, directory, port, source, running time, actions ---- */
+.ext-grid {
+  display: grid;
+  align-items: center;
+  column-gap: 12px;
+  grid-template-columns: 28px minmax(0, 1.6fr) minmax(0, 1fr) 84px minmax(0, 1.2fr) 70px 150px;
+}
+.ext-inline-dir { display: none; }
+@media (max-width: 1000px) {
+  .ext-grid { grid-template-columns: 22px minmax(0, 1.4fr) 64px minmax(0, 1fr) 52px 116px; }
+  .ext-dir { display: none; }
+  .ext-inline-dir { display: block; }
+}
+
+/* Annotate column (file viewer and the sides of a diff) */
+.anno { flex: none; display: flex; align-items: center; gap: 6px; padding: 0 6px; width: 196px; height: 20px; overflow: hidden; white-space: nowrap; font: 12px/20px var(--font-sans); color: var(--muted); background: var(--anno-2); border-right: 1px solid var(--line); cursor: pointer; user-select: none; }
+.anno[data-start="true"] { box-shadow: inset 0 1px 0 color-mix(in srgb, var(--line2) 70%, transparent); }
+.anno[data-level="0"] { background: var(--anno-0); } .anno[data-level="1"] { background: var(--anno-1); } .anno[data-level="2"] { background: var(--anno-2); }
+.anno[data-level="3"] { background: var(--anno-3); } .anno[data-level="4"] { background: var(--anno-4); } .anno[data-level="5"] { background: var(--anno-5); }
+.anno[data-level="-1"] { background: var(--anno-u); font-style: italic; cursor: default; }
+.anno[data-hover="true"] { outline: 1px solid var(--accent); outline-offset: -1px; }
+.anno > .ah { font-family: var(--font-mono); font-size: 11px; color: var(--muted); }
+.anno > .aa { min-width: 0; flex: 1; overflow: hidden; text-overflow: ellipsis; color: var(--text); }
+.anno > .ad { flex: none; font-variant-numeric: tabular-nums; }
+
+/* Syntax colours of a highlighted line (src/lib/highlightcore.ts gives each run a one-letter class) */
+.syn-k { color: var(--syn-keyword); } .syn-s { color: var(--syn-string); } .syn-c { color: var(--syn-comment); font-style: italic; }
+.syn-n { color: var(--syn-number); } .syn-t { color: var(--syn-type); } .syn-f { color: var(--syn-function); } .syn-v { color: var(--syn-variable); }
+.syn-p { color: var(--syn-punct); } .syn-g { color: var(--syn-tag); } .syn-a { color: var(--syn-attr); } .syn-m { color: var(--syn-meta); }
+
+/* destructive confirm: one red, from the status palette (replaces the hard-coded #b3261e) */
+.btn-danger { background: var(--danger) !important; border-color: var(--danger) !important; color: var(--on-danger) !important; }
+.btn-danger:hover:not(:disabled) { background: color-mix(in srgb, var(--danger) 86%, #000) !important; }
+
+/* 设置: the app's sidebar on the left; on the right, grouped cards on a quiet canvas (a card is one step above it) */
+.settings-shell { --set-canvas: var(--subtle); --set-card: var(--panel); }
+[data-theme="dark"] .settings-shell { --set-canvas: var(--panel); --set-card: color-mix(in srgb, var(--raised) 78%, var(--panel)); }

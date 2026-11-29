@@ -1,0 +1,39 @@
+---
+import StackShowcase from "./stacks/StackShowcase.astro";
+import { getLocale } from "../i18n";
+
+const isEn = getLocale(Astro.url) === "en";
+---
+
+<section class="st" id="stacks">
+  <div class="wrap head">
+    <span class="kicker">{isEn ? "Ecosystem & Stacks" : "生态与技术栈"}</span>
+    <h2 class="title" set:html={isEn ? "Your favorite frameworks,<br />detected automatically." : "你常用的框架，<br />添加即自动识别。"} />
+    <p class="body-lg">
+      {
+        isEn
+          ? "27 built-in launchers across 8 language ecosystems. Read-only repo scanning matches commands and ports automatically; custom stacks plug in with a single command."
+          : "内置 27 种启动方式、覆盖 8 大语言生态，只读扫描仓库即自动匹配命令与端口；未预置的写一条命令即可接入。"
+      }
+    </p>
+  </div>
+
+  <StackShowcase />
+</section>
+
+<style>
+  .st {
+    padding: clamp(110px, 12vw, 168px) 0 clamp(24px, 3vw, 56px);
+  }
+  .head {
+    text-align: center;
+  }
+  .head .kicker {
+    justify-content: center;
+  }
+  .head .body-lg {
+    max-width: 640px;
+    margin-left: auto;
+    margin-right: auto;
+  }
+</style>

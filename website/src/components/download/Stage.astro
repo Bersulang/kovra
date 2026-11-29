@@ -1,0 +1,121 @@
+---
+// The centrepiece of the download page: the Kovra app icon, large, with depth, a slow colour halo and a contact shadow.
+// All motion lives in the page script (data-* hooks); this file is markup and look only.
+---
+
+<div class="stage" data-stage aria-hidden="true">
+  <div class="halo" data-halo></div>
+  <div class="halo halo-b" data-halo-b></div>
+  <div class="tilt" data-tilt>
+    <div class="float" data-float>
+      <div class="icon" data-icon>
+        <img src="/logo.svg" alt="" width="512" height="512" draggable="false" />
+        <span class="gloss" data-gloss></span>
+        <span class="rim"></span>
+      </div>
+    </div>
+  </div>
+  <div class="ground" data-ground></div>
+</div>
+
+<style>
+  .stage {
+    --s: clamp(232px, 27vw, 408px);
+    position: relative;
+    width: calc(var(--s) * 1.7);
+    height: calc(var(--s) * 1.5);
+    display: grid;
+    place-items: center;
+    perspective: 1100px;
+    user-select: none;
+  }
+  /* the four environment colours as a slow, soft aura behind the icon */
+  .halo {
+    position: absolute;
+    left: 50%;
+    top: 46%;
+    width: calc(var(--s) * 1.12);
+    height: calc(var(--s) * 1.12);
+    margin: calc(var(--s) * -0.56) 0 0 calc(var(--s) * -0.56);
+    border-radius: 50%;
+    background: conic-gradient(from 0deg, var(--e0), var(--e1), var(--e2), var(--e3), var(--e0));
+    filter: blur(calc(var(--s) * 0.17));
+    opacity: 0.3;
+    will-change: transform;
+  }
+  .halo-b {
+    width: calc(var(--s) * 0.8);
+    height: calc(var(--s) * 0.8);
+    margin: calc(var(--s) * -0.4) 0 0 calc(var(--s) * -0.4);
+    background: conic-gradient(from 180deg, var(--e3), var(--e2), var(--e1), var(--e0), var(--e3));
+    filter: blur(calc(var(--s) * 0.1));
+    opacity: 0.22;
+  }
+  .tilt {
+    position: relative;
+    z-index: 2;
+    transform-style: preserve-3d;
+    will-change: transform;
+  }
+  .float {
+    will-change: transform;
+  }
+  .icon {
+    position: relative;
+    width: var(--s);
+    height: var(--s);
+    border-radius: 21.9%;
+    box-shadow:
+      0 0 0 1px rgba(13, 13, 15, 0.5),
+      0 2px 4px rgba(13, 13, 15, 0.12),
+      0 24px 40px -14px rgba(13, 13, 15, 0.38),
+      0 60px 90px -36px rgba(13, 13, 15, 0.5);
+  }
+  .icon img {
+    display: block;
+    width: 100%;
+    height: 100%;
+    border-radius: inherit;
+  }
+  /* a light band that slides across the glass; its position is driven by the pointer */
+  .gloss {
+    position: absolute;
+    inset: 0;
+    border-radius: inherit;
+    pointer-events: none;
+    background: linear-gradient(118deg, transparent 32%, rgba(255, 255, 255, 0.2) 46%, rgba(255, 255, 255, 0.05) 54%, transparent 66%);
+    background-size: 260% 100%;
+    background-position: var(--gp, 100%) 0;
+    mix-blend-mode: soft-light;
+  }
+  .rim {
+    position: absolute;
+    inset: 0;
+    border-radius: inherit;
+    pointer-events: none;
+    box-shadow:
+      inset 0 1.5px 0 rgba(255, 255, 255, 0.22),
+      inset 0 0 0 1px rgba(255, 255, 255, 0.07),
+      inset 0 -24px 40px -26px rgba(52, 211, 153, 0.18);
+  }
+  .ground {
+    position: absolute;
+    left: 50%;
+    bottom: 6%;
+    width: calc(var(--s) * 0.78);
+    height: calc(var(--s) * 0.1);
+    margin-left: calc(var(--s) * -0.39);
+    border-radius: 50%;
+    background: radial-gradient(closest-side, rgba(13, 13, 15, 0.34), transparent);
+    filter: blur(8px);
+    z-index: 1;
+  }
+
+  @media (max-width: 960px) {
+    .stage {
+      --s: clamp(150px, 38vw, 220px);
+      width: calc(var(--s) * 1.5);
+      height: calc(var(--s) * 1.3);
+    }
+  }
+</style>

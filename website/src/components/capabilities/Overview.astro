@@ -1,0 +1,131 @@
+---
+import { ic, spark } from "./lib";
+type R = { st: "ok" | "run" | "bad" | "idle"; label: string; name: string; cmd: string; port: number; up: string; cpu: string; mem: string; sp: number[]; fix?: boolean; id?: string };
+const groups: { name: string; br: string; sum: [string, number][]; rows: R[] }[] = [
+  { name: "686-search", br: "feature/686-search", sum: [["bad", 1], ["idle", 1]], rows: [
+    { st: "idle", label: "未启动", name: "web", cmd: "npm run dev", port: 3030, up: "—", cpu: "", mem: "", sp: [] },
+    { st: "bad", label: "已崩溃 · 退出 1", name: "api", cmd: "python run.py", port: 8030, up: "—", cpu: "", mem: "", sp: [], fix: true },
+  ] },
+  { name: "pay-page", br: "feature/pay-page", sum: [["run", 1], ["ok", 1]], rows: [
+    { st: "ok", label: "运行中", name: "web", cmd: "npm run dev", port: 3020, up: "07:41", cpu: "2.3%", mem: "449 MB", sp: [0.2, 0.25, 0.4, 0.3, 0.55, 0.35, 0.3, 0.5, 0.42, 0.6, 0.38, 0.45] },
+    { st: "run", label: "启动中", name: "api", cmd: "python run.py", port: 8020, up: "—", cpu: "", mem: "55 MB", sp: [], id: "boot" },
+  ] },
+  { name: "主环境", br: "main", sum: [["ok", 2]], rows: [
+    { st: "ok", label: "运行中", name: "web", cmd: "npm run dev", port: 3000, up: "18:01", cpu: "0.9%", mem: "386 MB", sp: [0.3, 0.3, 0.35, 0.28, 0.4, 0.32, 0.3, 0.36, 0.3, 0.34, 0.31, 0.3] },
+    { st: "ok", label: "运行中", name: "api", cmd: "python run.py", port: 8000, up: "18:01", cpu: "1.2%", mem: "164 MB", sp: [0.15, 0.2, 0.18, 0.3, 0.22, 0.2, 0.4, 0.28, 0.22, 0.25, 0.2, 0.24] },
+  ] },
+  { name: "682-login", br: "feature/682-login", sum: [["ok", 2]], rows: [
+    { st: "ok", label: "运行中", name: "web", cmd: "npm run dev -- --port 3010", port: 3010, up: "22:01", cpu: "3.5%", mem: "261 MB", sp: [0.3, 0.5, 0.35, 0.6, 0.45, 0.7, 0.5, 0.42, 0.65, 0.5, 0.55, 0.6] },
+    { st: "ok", label: "运行中", name: "api", cmd: "python run.py", port: 8010, up: "22:01", cpu: "1.1%", mem: "172 MB", sp: [0.2, 0.22, 0.3, 0.25, 0.24, 0.35, 0.3, 0.26, 0.28, 0.4, 0.3, 0.27] },
+  ] },
+];
+let n = 0;
+const dot = (t: string) => (t === "ok" ? "" : t);
+---
+
+<div class="app-ui k-win ov" data-win="overview">
+  <header class="hd">
+    <h3>进程</h3>
+    <span class="k-faint sub">4 个环境 · 8 个进程</span>
+    <span class="grow"></span>
+    <span class="k-input" style="width:200px"><Fragment set:html={ic("search", 13)} />筛选进程或命令</span>
+  </header>
+  <div class="strip" data-a style="--i:0">
+    <span class="tab on">全部 <b class="k-faint tnum">8</b></span>
+    <span class="tab"><i class="k-dot"></i>运行中 <b class="k-faint tnum" data-c="ok">5</b></span>
+    <span class="tab"><i class="k-dot run"></i>启动中 <b class="k-faint tnum" data-c="run">1</b></span>
+    <span class="tab"><i class="k-dot bad"></i>已崩溃 <b class="k-faint tnum">1</b></span>
+    <span class="tab"><i class="k-dot idle"></i>已停止 <b class="k-faint tnum">1</b></span>
+    <span class="grow"></span>
+    <span class="seg on">按环境</span><span class="seg">不分组</span>
+  </div>
+  <div class="cols k-faint"><span>状态</span><span>进程</span><span>端口</span><span>运行时长</span><span>CPU / 内存</span><span></span></div>
+  <div class="list">
+    {groups.map((g) => (
+      <section class="grp">
+        <div class="gh" data-a style={`--i:${++n}`}>
+          <span class="k-faint chev"><Fragment set:html={ic("chevR", 14)} /></span>
+          <b>{g.name}</b><span class="mono br">{g.br}</span>
+          <span class="gs">{g.sum.map(([t, c]) => <span class="tnum"><i class={`k-dot ${dot(t)}`}></i>{c}</span>)}</span>
+          <span class="grow"></span>
+          <span class="k-ico"><Fragment set:html={ic("open")} /></span>
+          <span class="k-ico"><Fragment set:html={ic("stop", 12)} /></span>
+          <span class="k-ico">{g.rows.some((r) => r.st === "idle" || r.st === "bad") ? <Fragment set:html={ic("play", 14)} /> : <Fragment set:html={ic("restart")} />}</span>
+          <span class="k-ico"><Fragment set:html={ic("more", 16)} /></span>
+        </div>
+        {g.rows.map((r) => {
+          const sp = r.sp.length ? spark(r.sp) : null;
+          return (
+            <div class="rw" data-a data-row={r.id} style={`--i:${++n}`}>
+              <div class={`row ${r.st === "bad" ? "crash" : ""}`}>
+                <span class="state"><i class={`k-dot ${dot(r.st)}`} data-dot></i><span class={r.st === "bad" ? "err" : r.st === "idle" ? "k-faint" : ""} data-label>{r.label}</span></span>
+                <span class="pc"><span class="nm">{r.name}</span><span class="mono cm k-faint">{r.cmd}</span></span>
+                <span class="mono port k-faint">{r.port}</span>
+                <span class="k-faint tnum" data-up={r.up !== "—" ? r.up : undefined}>{r.up}</span>
+                <span class="use mono k-faint tnum">
+                  <span data-use>{r.cpu ? `${r.cpu} · ${r.mem}` : r.mem ? `— · ${r.mem}` : "—"}</span>
+                  {sp && (
+                    <svg class="k-sp" width={sp.w} height={sp.h} viewBox={`0 0 ${sp.w} ${sp.h}`} style={`--i:${n}`}>
+                      <path class="a" d={sp.area} fill="var(--accent)" fill-opacity="0.14" />
+                      <path class="l" d={sp.line} pathLength="1" stroke="var(--accent)" />
+                    </svg>
+                  )}
+                </span>
+                <span class="acts">
+                  {r.st === "ok" || r.st === "run" ? <><span class="k-ico"><Fragment set:html={ic("restart")} /></span><span class="k-ico"><Fragment set:html={ic("stop", 12)} /></span></> : <span class="k-ico acc"><Fragment set:html={ic("play")} /></span>}
+                  <span class="k-ico"><Fragment set:html={ic("file", 15)} /></span>
+                </span>
+              </div>
+              {r.fix && (
+                <div class="fix">
+                  <span class="err"><Fragment set:html={ic("alert", 13)} /></span>
+                  <span class="err txt">端口 {r.port} 被 python.exe（PID 12840）占用，未能启动</span>
+                  <span class="k-btn sm">接管端口</span><span class="k-btn sm">改用其它端口</span><span class="k-btn sm">查看日志</span>
+                </div>
+              )}
+            </div>
+          );
+        })}
+      </section>
+    ))}
+  </div>
+</div>
+
+<style>
+  .ov { --cols: 108px minmax(140px, 1.6fr) 52px 62px minmax(150px, 1.2fr) 80px; }
+  .hd { display: flex; align-items: center; gap: 12px; height: 52px; padding: 0 20px; }
+  .hd h3 { margin: 0; font-size: 16px; font-weight: 600; }
+  .sub { font-size: 12px; }
+  .grow { flex: 1; }
+  .strip { display: flex; align-items: center; gap: 4px; height: 36px; padding: 0 16px; font-size: 13px; }
+  .tab { display: inline-flex; align-items: center; gap: 6px; height: 28px; padding: 0 10px; border-radius: 6px; color: var(--text2); }
+  .tab.on { background: var(--sel); color: var(--text); }
+  .tab b { font-weight: 400; font-size: 12px; }
+  .seg { font-size: 12px; height: 24px; padding: 0 8px; border-radius: 6px; line-height: 24px; color: var(--muted); }
+  .seg.on { background: var(--sel); color: var(--text); }
+  .cols, .row { display: grid; grid-template-columns: var(--cols); align-items: center; column-gap: 12px; padding: 0 12px; }
+  .cols { height: 32px; font-size: 12px; border-bottom: 1px solid var(--line); }
+  .list { padding: 0 6px 12px; }
+  .grp { margin-top: 6px; }
+  .gh { display: flex; align-items: center; gap: 8px; height: 40px; padding: 0 8px; border-radius: 6px; background: var(--subtle); }
+  .gh b { font-weight: 600; }
+  .chev { display: flex; padding: 0 4px; transform: rotate(90deg); }
+  .br { font-size: 12px; color: var(--muted); }
+  .gs { display: inline-flex; gap: 10px; margin-left: 4px; font-size: 12px; color: var(--muted); }
+  .gs span { display: inline-flex; align-items: center; gap: 4px; }
+  .rw { margin: 1px 2px 0; }
+  .row { position: relative; min-height: 44px; padding-top: 4px; padding-bottom: 4px; border-radius: 6px; }
+  .row.crash::before { content: ""; position: absolute; left: 0; top: 8px; bottom: 8px; width: 2px; border-radius: 2px; background: var(--bad-solid); }
+  .row.crash { background: color-mix(in srgb, var(--bad-bg) 45%, transparent); }
+  .state { display: flex; align-items: center; gap: 8px; white-space: nowrap; }
+  .err { color: var(--bad); }
+  .pc { display: flex; flex-direction: column; min-width: 0; }
+  .nm { line-height: 18px; }
+  .cm { font-size: 11px; line-height: 14px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .port { font-size: 13px; }
+  .use { display: flex; align-items: center; gap: 8px; font-size: 12px; white-space: nowrap; }
+  .acts { display: flex; justify-content: flex-end; }
+  .acts .k-ico { width: 26px; }
+  .fix { display: flex; align-items: center; gap: 8px; margin: 1px 8px 2px; min-height: 36px; padding: 6px 12px; border-radius: 6px; background: var(--bad-bg); font-size: 12px; }
+  .fix .txt { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+</style>

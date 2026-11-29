@@ -1,0 +1,48 @@
+name: Bug 报告 / Bug report
+description: 报告一个问题 / Report something that is not working
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        感谢反馈。请尽量填全下面的信息，这样能更快定位问题。
+        Thanks for reporting. The more you fill in, the faster we can find the cause.
+  - type: input
+    id: version
+    attributes:
+      label: 版本 / Version
+      description: 设置 → 关于 里能看到 / Shown in Settings → About
+      placeholder: "1.0.0"
+    validations:
+      required: true
+  - type: textarea
+    id: diagnostics
+    attributes:
+      label: 诊断信息 / Diagnostics
+      description: 设置 → 关于 → 点「复制诊断信息」，粘贴到这里 / Settings → About → click "Copy Diagnostics" and paste it here
+      render: text
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: 复现步骤 / Steps to reproduce
+      placeholder: |
+        1. …
+        2. …
+        3. …
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: 期望的结果 / Expected behavior
+    validations:
+      required: true
+  - type: textarea
+    id: actual
+    attributes:
+      label: 实际的结果 / Actual behavior
+      description: 有截图或日志的话可以直接贴进来 / Paste screenshots or logs if you have them
+    validations:
+      required: true

@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512" role="img" aria-label="Kovra">
+  <path d="M 152 404 L 152 324 C 152 232 360 250 360 158 L 360 108" fill="none" stroke="#000" stroke-width="76" stroke-linecap="round"/>
+  <rect x="114" y="70" width="76" height="372" rx="38" fill="#000"/>
+  <rect x="322" y="272" width="76" height="170" rx="38" fill="#000"/>
+</svg>

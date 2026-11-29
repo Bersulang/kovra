@@ -1,0 +1,39 @@
+# Logs
+logs
+*.log
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+pnpm-debug.log*
+lerna-debug.log*
+
+node_modules
+dist
+dist-ssr
+release/
+*.local
+
+# Editor directories and files
+.vscode/*
+!.vscode/extensions.json
+.idea
+.DS_Store
+*.suo
+*.ntvs*
+*.njsproj
+*.sln
+*.sw?
+
+# docs/ holds only the screenshots the READMEs show; `npm run screenshot` writes many more, which stay local
+docs/*
+!docs/screenshots/
+docs/screenshots/*
+!docs/screenshots/add-project-parent.png
+!docs/screenshots/ext-page.png
+!docs/screenshots/logs-page.png
+!docs/screenshots/new-env.png
+!docs/screenshots/overview-all.png
+!docs/screenshots/palette.png
+!docs/screenshots/svc-running.png
+!docs/screenshots/svc-running-dark.png
+!docs/screenshots/toast-crash.png

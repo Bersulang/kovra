@@ -1,0 +1,267 @@
+---
+import { KIND_LABEL, KIND_LABEL_EN, type Release } from "../../lib/releases";
+import { getLocale } from "../../i18n";
+
+interface Props {
+  release: Release;
+  /** 0 is the newest release */
+  index: number;
+}
+const { release, index } = Astro.props;
+const isEn = getLocale(Astro.url) === "en";
+const labels = isEn ? KIND_LABEL_EN : KIND_LABEL;
+const latest = index === 0;
+const anchor = `v${release.version}`;
+const delay = Math.min(index, 4);
+---
+
+<article id={anchor} class:list={["rel", { latest }]} data-reveal style={`--d:${delay}`}>
+  <div class="side">
+    <div class="ver-row">
+      <h2 class="ver mono">v{release.version}</h2>
+      {latest && <span class="badge">{isEn ? "Latest" : "最新"}</span>}
+    </div>
+    <time class="date mono" datetime={release.date}>{release.date}</time>
+    <button class="copy" type="button" data-copy={`#${anchor}`} aria-label={isEn ? `Copy link to v${release.version}` : `复制 v${release.version} 的链接`}>
+      <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <path d="M10 13a5 5 0 0 0 7.5.5l3-3a5 5 0 0 0-7-7l-1.7 1.7" />
+        <path d="M14 11a5 5 0 0 0-7.5-.5l-3 3a5 5 0 0 0 7 7l1.7-1.7" />
+      </svg>
+      <span class="copy-label">{isEn ? "Copy link" : "复制链接"}</span>
+    </button>
+  </div>
+
+  <div class="card">
+    {release.title && <p class="rel-title">{release.title}</p>}
+    <ul class="changes">
+      {release.changes.map((c) => (
+        <li>
+          <span class={`tag ${c.kind}`}>{labels[c.kind]}</span>
+          <span class="txt">{c.text}</span>
+        </li>
+      ))}
+    </ul>
+  </div>
+</article>
+
+<style>
+  .rel {
+    position: relative;
+    display: grid;
+    grid-template-columns: 220px 1fr;
+    column-gap: 56px;
+    padding-bottom: 72px;
+    scroll-margin-top: 110px;
+  }
+  .rel:last-child {
+    padding-bottom: 0;
+  }
+
+  /* the timeline: a thin line through the gap between the columns, with a dot per version */
+  .rel::before {
+    content: "";
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    left: 248px;
+    width: 1px;
+    background: var(--rule-2);
+  }
+  .rel:first-child::before {
+    top: 36px;
+  }
+  .rel:last-child::before {
+    bottom: auto;
+    height: 40px;
+  }
+  .rel::after {
+    content: "";
+    position: absolute;
+    top: 36px;
+    left: 243px;
+    width: 11px;
+    height: 11px;
+    border-radius: 50%;
+    background: var(--paper);
+    box-shadow: 0 0 0 1.5px var(--ink-3);
+  }
+  .rel.latest::after {
+    background: var(--ink);
+    box-shadow: 0 0 0 1.5px var(--ink), 0 0 0 5px rgba(47, 107, 255, 0.12);
+  }
+
+  .side {
+    position: sticky;
+    top: 110px;
+    align-self: start;
+    padding-top: 22px;
+    padding-bottom: 8px;
+  }
+  .ver-row {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    flex-wrap: wrap;
+  }
+  .ver {
+    margin: 0;
+    font-size: clamp(28px, 2.6vw, 36px);
+    line-height: 1.1;
+    letter-spacing: -0.03em;
+    font-weight: 600;
+    color: var(--ink);
+  }
+  .badge {
+    display: inline-flex;
+    align-items: center;
+    height: 22px;
+    padding: 0 9px;
+    border-radius: 999px;
+    font-size: 12px;
+    font-weight: 600;
+    color: #fff;
+    background: linear-gradient(90deg, var(--e0), var(--e1), var(--e2), var(--e3));
+  }
+  .date {
+    display: block;
+    margin-top: 10px;
+    font-size: 14px;
+    color: var(--ink-3);
+  }
+  .copy {
+    margin-top: 16px;
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
+    height: 32px;
+    padding: 0 12px;
+    border: 0;
+    border-radius: 999px;
+    background: transparent;
+    box-shadow: 0 0 0 1px var(--rule-2) inset;
+    color: var(--ink-2);
+    font: inherit;
+    font-size: 13px;
+    font-weight: 500;
+    cursor: pointer;
+    transition: color 0.2s, box-shadow 0.2s, background 0.2s;
+  }
+  .copy:hover {
+    color: var(--ink);
+    box-shadow: 0 0 0 1px var(--ink-3) inset;
+    background: var(--card);
+  }
+  .copy:focus-visible {
+    outline: 2px solid var(--e0);
+    outline-offset: 2px;
+  }
+
+  .card {
+    min-width: 0;
+    margin-top: 16px;
+    padding: 30px 34px 26px;
+    border-radius: 20px;
+    background: var(--card);
+    border: 1px solid var(--rule);
+    box-shadow: 0 1px 2px rgba(13, 13, 15, 0.04), 0 14px 34px -24px rgba(13, 13, 15, 0.2);
+  }
+  /* the newest release: a subtle environment-colour edge */
+  .rel.latest .card {
+    border: 1px solid transparent;
+    background: linear-gradient(var(--card), var(--card)) padding-box, linear-gradient(120deg, var(--e0), var(--e1), var(--e2), var(--e3)) border-box;
+    box-shadow: 0 1px 2px rgba(13, 13, 15, 0.04), 0 22px 48px -26px rgba(13, 13, 15, 0.28);
+  }
+
+  .rel-title {
+    margin: 0 0 6px;
+    font-size: 20px;
+    line-height: 1.35;
+    font-weight: 650;
+    letter-spacing: -0.01em;
+    color: var(--ink);
+  }
+
+  .changes {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+  }
+  .changes li {
+    display: grid;
+    grid-template-columns: auto 1fr;
+    column-gap: 16px;
+    align-items: baseline;
+    padding: 14px 0;
+    border-top: 1px solid var(--rule);
+  }
+  .changes li:first-child {
+    border-top: 0;
+    padding-top: 12px;
+  }
+  .changes li:last-child {
+    padding-bottom: 0;
+  }
+  .txt {
+    font-size: 16px;
+    line-height: 1.65;
+    color: var(--ink);
+    text-wrap: pretty;
+  }
+
+  .tag {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-width: 46px;
+    height: 24px;
+    padding: 0 10px;
+    border-radius: 999px;
+    font-size: 12px;
+    font-weight: 600;
+    letter-spacing: 0.02em;
+    white-space: nowrap;
+    transform: translateY(-1px);
+  }
+  .tag.new {
+    color: #0b8f67;
+    background: rgba(18, 184, 134, 0.13);
+  }
+  .tag.improved {
+    color: #2456d9;
+    background: rgba(47, 107, 255, 0.11);
+  }
+  .tag.fixed {
+    color: #c25a0a;
+    background: rgba(255, 122, 26, 0.14);
+  }
+
+  @media (max-width: 820px) {
+    .rel {
+      grid-template-columns: 1fr;
+      column-gap: 0;
+      padding-left: 30px;
+      padding-bottom: 56px;
+    }
+    .rel::before {
+      left: 5px;
+    }
+    .rel:first-child::before {
+      top: 12px;
+    }
+    .rel:last-child::before {
+      height: 36px;
+    }
+    .rel::after {
+      left: 0;
+      top: 6px;
+    }
+    .side {
+      position: static;
+      padding-top: 0;
+    }
+    .card {
+      margin-top: 14px;
+      padding: 24px 22px 20px;
+    }
+  }
+</style>

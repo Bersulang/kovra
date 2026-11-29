@@ -1,0 +1,5 @@
+blank_issues_enabled: false
+contact_links:
+  - name: 文档 / Documentation
+    url: https://kovra.link/docs/
+    about: 先看看用户文档和常见问题 / Check the user docs and FAQ first

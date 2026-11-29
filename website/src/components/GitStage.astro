@@ -1,0 +1,270 @@
+---
+/**
+ * Git: the one dark stage of the page. It opens close up on a single commit with its context menu, then pulls back (pinned,
+ * motion.ts) to the whole log with its branch graph, and the headline and the list of what the Git tool does come in.
+ */
+import { getLocale } from "../i18n";
+
+const isEn = getLocale(Astro.url) === "en";
+
+const H = 40;
+const X = [22, 50, 78];
+const rows = isEn
+  ? ([
+      [2, "feat: export orders as CSV", "HEAD → feature/686-search", "Alex", "2m ago"],
+      [2, "fix: search pagination offset", "", "Alex", "18m ago"],
+      [1, "feat: add audit activity log", "develop", "Li Na", "1h ago"],
+      [0, "perf: virtualize list for 10k rows", "main", "Lei Wang", "3h ago"],
+      [1, "Merge branch 'main' into develop", "", "Li Na", "Yesterday"],
+      [0, "fix: timezone offset in date picker", "v1.3.0", "Lei Wang", "Yesterday"],
+      [2, "feat: fuzzy matching in search box", "", "Alex", "2d ago"],
+      [0, "chore: bump dependencies", "", "Chen Yu", "3d ago"],
+    ] as const)
+  : ([
+      [2, "feat: 订单导出 CSV", "HEAD → feature/686-search", "Alex", "2 分钟前"],
+      [2, "fix: 搜索结果分页", "", "Alex", "18 分钟前"],
+      [1, "feat: 增加操作日志", "develop", "Li Na", "1 小时前"],
+      [0, "perf: 列表虚拟滚动，1 万行不再卡顿", "main", "王磊", "3 小时前"],
+      [1, "Merge branch 'main' into develop", "", "Li Na", "昨天"],
+      [0, "fix: 修复时区导致的日期偏差", "v1.3.0", "王磊", "昨天"],
+      [2, "feat: 搜索框支持拼音", "", "Alex", "2 天前"],
+      [0, "chore: 升级依赖", "", "Chen Yu", "3 天前"],
+    ] as const);
+const cy = (i: number) => i * H + H / 2;
+const colors = ["#2f6bff", "#ff7a1a", "#12b886"];
+const paths: [string, string][] = [
+  [`M${X[2]} ${cy(0)} V${cy(6)} C${X[2]} ${cy(6) + 24}, ${X[0]} ${cy(6) + 16}, ${X[0]} ${cy(7)}`, colors[2]],
+  [`M${X[1]} ${cy(2)} V${cy(4)} C${X[1]} ${cy(4) + 22}, ${X[0]} ${cy(4) + 16}, ${X[0]} ${cy(5)}`, colors[1]],
+  [`M${X[1]} ${cy(4)} C${X[1]} ${cy(4) - 22}, ${X[0]} ${cy(3) + 18}, ${X[0]} ${cy(3)}`, colors[1]],
+  [`M${X[0]} ${cy(3)} V${cy(7) + H}`, colors[0]],
+];
+const caps = isEn
+  ? ["Partial Commit", "Branch Graph & Log", "3-Way Merge", "Interactive Rebase", "Stash & Shelve", "Branch Compare", "Patches", "Tags & Remotes"]
+  : ["部分提交", "分支图与日志", "三方合并", "交互式变基", "储藏与搁置", "分支对比", "补丁", "标签与远程"];
+---
+
+<section class="git" id="git" data-git>
+  <div class="pin">
+    <div class="stage">
+      <div class="copy" data-git-copy>
+        <span class="kicker">Git</span>
+        <h2 class="title" set:html={isEn ? "No need to open an IDE<br />just for Git." : "不用为了 Git，<br />再打开一个 IDE。"} />
+        <p>
+          {
+            isEn
+              ? "Familiar IntelliJ IDEA workflows and terminology. When you switch branches, services in that environment stop cleanly and restart on the new branch."
+              : "用语和操作对齐 IntelliJ IDEA。切分支时，这个环境的服务会先停下，再按新分支启动。"
+          }
+        </p>
+        <ul class="caps">{caps.map((c) => <li>{c}</li>)}</ul>
+      </div>
+      <div class="panel" data-git-panel>
+        <div class="p-head">
+          <span class="on">{isEn ? "Log" : "日志"}</span><span>{isEn ? "Commit" : "提交"}</span><span>{isEn ? "Stash & Shelve" : "储藏与搁置"}</span>
+          <span class="mono branch">feature/686-search</span>
+        </div>
+        <div class="p-body">
+          <svg viewBox={`0 0 100 ${rows.length * H}`} width="100" height={rows.length * H} aria-hidden="true" class="graph">
+            {paths.map(([d, c]) => <path d={d} stroke={c} pathLength="1" data-git-line />)}
+            {rows.map(([l], i) => <circle cx={X[l]} cy={cy(i)} r={i === 0 ? 7 : 5.5} fill={i === 0 ? "#141518" : colors[l]} stroke={colors[l]} stroke-width="2.5" />)}
+          </svg>
+          <div class="rows">
+            {
+              rows.map(([, m, r, who, when], i) => (
+                <div class:list={["row", { sel: i === 3 }]}>
+                  <span class="msg">
+                    {r && <span class:list={["ref", { head: r.startsWith("HEAD"), tag: r.startsWith("v") }]}>{r}</span>}
+                    <span class="m">{m}</span>
+                  </span>
+                  <span class="who">{who}</span>
+                  <span class="when">{when}</span>
+                </div>
+              ))
+            }
+          </div>
+          <div class="menu">
+            <div>{isEn ? "Checkout Revision" : "签出修订版"}</div>
+            <div>{isEn ? "New Branch from Here…" : "从这里新建分支…"}</div>
+            <div class="sep" />
+            <div class="hi">{isEn ? "Interactively Rebase from Here…" : "从这里开始交互式变基…"}</div>
+            <div>{isEn ? "Cherry-Pick" : "优选 (Cherry-pick)"}</div>
+            <div>{isEn ? "Revert Commit" : "还原提交"}</div>
+            <div class="sep" />
+            <div>{isEn ? "Reset Current Branch to Here…" : "将当前分支重置到这里…"}</div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<style>
+  .git {
+    position: relative;
+    height: 300vh;
+  }
+  .pin {
+    position: sticky;
+    top: 0;
+    height: 100vh;
+    padding: 72px 14px 14px;
+  }
+  .stage {
+    position: relative;
+    height: 100%;
+    border-radius: 34px;
+    background: radial-gradient(80% 60% at 70% 30%, #1b1d24, #0c0d10 70%);
+    color: #f4f4f5;
+    overflow: hidden;
+    display: grid;
+    grid-template-columns: minmax(0, 0.8fr) minmax(0, 1.2fr);
+    align-items: center;
+    gap: 48px;
+    padding: 0 max(40px, calc((100vw - var(--max)) / 2));
+  }
+  .copy {
+    position: relative;
+    z-index: 2;
+  }
+  .copy .kicker {
+    color: #8b8b93;
+  }
+  .copy p {
+    margin: 18px 0 0;
+    font-size: 17px;
+    color: #a1a1aa;
+    max-width: 420px;
+  }
+  .caps {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    list-style: none;
+    margin: 28px 0 0;
+    padding: 0;
+  }
+  .caps li {
+    padding: 7px 13px;
+    border-radius: 99px;
+    font-size: 13.5px;
+    color: #d4d4d8;
+    background: rgba(255, 255, 255, 0.06);
+    box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.08) inset;
+  }
+  .panel {
+    position: relative;
+    border-radius: 20px;
+    background: #141518;
+    box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.09), 0 60px 120px -40px rgba(0, 0, 0, 0.9);
+    font-size: 13.5px;
+    will-change: transform;
+    transform-origin: 62% 52%;
+  }
+  .p-head {
+    display: flex;
+    align-items: center;
+    gap: 20px;
+    height: 48px;
+    padding: 0 20px;
+    color: #8d8e8f;
+    border-bottom: 1px solid rgba(255, 255, 255, 0.07);
+  }
+  .p-head .on {
+    color: #fff;
+  }
+  .branch {
+    margin-left: auto;
+    font-size: 12px;
+  }
+  .p-body {
+    position: relative;
+    display: grid;
+    grid-template-columns: 100px 1fr;
+    padding: 10px 12px 12px 4px;
+  }
+  .graph path {
+    fill: none;
+    stroke-width: 2.5;
+    stroke-dasharray: 1;
+    stroke-dashoffset: 1;
+  }
+  .row {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) 64px 76px;
+    gap: 12px;
+    align-items: center;
+    height: 40px;
+    padding: 0 12px;
+    border-radius: 9px;
+    color: #e4e4e7;
+  }
+  .row.sel {
+    background: rgba(47, 107, 255, 0.2);
+  }
+  .msg {
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    min-width: 0;
+  }
+  .m {
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .ref {
+    flex: none;
+    padding: 1px 7px;
+    border-radius: 6px;
+    font: 11px/18px var(--mono);
+    color: #ffb27a;
+    background: rgba(255, 122, 26, 0.14);
+  }
+  .ref.head {
+    color: #fff;
+    background: #2f6bff;
+  }
+  .ref.tag {
+    color: #c4b5fd;
+    background: rgba(139, 92, 246, 0.18);
+  }
+  .who,
+  .when {
+    color: #8d8e8f;
+    font-size: 12.5px;
+    white-space: nowrap;
+  }
+  .menu {
+    position: absolute;
+    left: 50%;
+    top: 176px;
+    width: 230px;
+    padding: 6px;
+    border-radius: 12px;
+    background: #23242a;
+    box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.1), 0 24px 60px rgba(0, 0, 0, 0.6);
+    font-size: 13px;
+  }
+  .menu div:not(.sep) {
+    padding: 6px 10px;
+    border-radius: 7px;
+    color: #d6d6db;
+  }
+  .menu .hi {
+    color: #fff;
+    background: #2f6bff;
+  }
+  .menu .sep {
+    height: 1px;
+    margin: 4px 6px;
+    background: rgba(255, 255, 255, 0.08);
+  }
+  @media (max-width: 960px) {
+    .stage {
+      grid-template-columns: minmax(0, 1fr);
+      align-content: center;
+      gap: 28px;
+      padding: 0 22px;
+    }
+  }
+</style>
