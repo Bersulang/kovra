@@ -1,0 +1,35 @@
+# Checks a branch on both systems before it is merged into main: the typecheck, the frontend logic tests and the Rust tests,
+# on Windows and on macOS (a Mac cannot build the Windows code, and the other way round).
+name: ci
+
+on:
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  check:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: lts/*
+          cache: npm
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: swatinem/rust-cache@v2
+        with:
+          workspaces: "src-tauri -> target"
+      - run: npm ci
+      - run: npx tsc --noEmit
+      - run: npm run test:logic
+      # the port check binds and frees real loopback ports: run on its own, so that no other test can take the freed port
+      - name: cargo test
+        working-directory: src-tauri
+        run: |
+          cargo test --lib -- --skip process::ready::tests::detects_listening_port
+          cargo test --lib process::ready::tests::detects_listening_port
+        shell: bash

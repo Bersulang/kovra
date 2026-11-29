@@ -5,6 +5,12 @@ export const enChangelog = {
   "改进": "Improved",
   "修复": "Fixed",
 
+  // 1.1.0
+  "macOS 版": "macOS",
+  "macOS 版：原生毛玻璃窗口、菜单栏和红绿灯，同时支持 Apple 芯片和 Intel": "Kovra for macOS: a native glass window, the menu bar and traffic lights, for Apple silicon and Intel",
+  "macOS 上同样有外部进程、端口、CPU / 内存和开机自启，Kovra 退出或崩溃时也不留下进程": "External processes, ports, CPU / memory and start at login on macOS too, and no processes left behind when Kovra exits or crashes",
+  "zsh 终端集成：识别每条命令的开始、结束和退出码": "zsh shell integration: where each command starts and ends, and its exit code",
+
   // 1.0.0
   "为每份 git 工作树开一套环境：端口自动错开，服务自动连通": "An environment for every git worktree: ports kept apart, services wired to each other",
   "进程总览、集中日志、外部进程管理和接近 IDEA 的 Git 工具": "A process overview, logs in one place, external process handling and an IDEA-like Git tool",
