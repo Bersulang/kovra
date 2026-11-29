@@ -7,6 +7,8 @@ order: 7
 
 Inside the terminal, `Ctrl+K` is owned by the shell, so use `Ctrl+Shift+P` to open the command palette instead.
 
+On macOS, `Ctrl` in these tables is `⌘` and `Alt` is `⌥`: `Ctrl+Shift+S` is `⇧⌘S`. The common ones are in the menu bar too.
+
 ## Global
 
 | Shortcut | Action |

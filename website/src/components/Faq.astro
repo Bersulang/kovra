@@ -6,7 +6,7 @@ const isEn = getLocale(Astro.url) === "en";
 const faqs = isEn
   ? [
       ["Is Kovra free?", "Completely free. Kovra is open source under the MIT License — all source code is on GitHub to use, modify, and share."],
-      ["Which operating systems are supported?", "Windows 10 and Windows 11 (x64) are supported today. macOS support is currently in development."],
+      ["Which operating systems are supported?", "Windows 10 / 11 (x64) and macOS 12 or later, with one macOS build for both Apple silicon and Intel. The Mac version is a native-feeling app: glass window, menu bar and ⌘ shortcuts."],
       ["Does Kovra modify my repository?", "Stack detection is strictly read-only. Creating an environment uses git worktree and optionally copies git-ignored local files like .env; ports and service URLs are injected purely via environment variables at launch."],
       ["How is this different from Docker Compose?", "Kovra runs your native dev commands (npm run dev, uvicorn, mvn spring-boot:run…) directly on your machine with full HMR and debugging — no Dockerfiles required. It solves running multiple branches side by side."],
       ["What if my stack isn't auto-detected?", "Choose 'Custom command' in service settings and place {{port}} where the port goes. Kovra substitutes each environment's allocated port at launch."],
@@ -14,7 +14,7 @@ const faqs = isEn
     ]
   : [
       ["Kovra 免费吗？", "完全免费。Kovra 以 MIT 许可证开源，代码都在 GitHub 上，可以自由使用、修改和分发。"],
-      ["支持哪些系统？", "目前支持 Windows 10 和 Windows 11（x64）。macOS 版正在开发中。"],
+      ["支持哪些系统？", "支持 Windows 10 / 11（x64）和 macOS 12 及以上，Mac 版同时支持 Apple 芯片和 Intel，并按 Mac 的习惯做了毛玻璃窗口、菜单栏和 ⌘ 快捷键。"],
       ["会修改我的仓库吗？", "识别服务时只读取文件，不会写入。新建环境时用 git worktree 新建工作树和分支，并按你的勾选复制 .env 这类被 git 忽略的本地配置；端口和服务地址都在启动时通过环境变量传入。"],
       ["和 Docker Compose 有什么不同？", "Kovra 直接在本机运行你平时用的开发命令（npm run dev、uvicorn、mvn spring-boot:run……），热更新和调试照常工作，也不需要写 Dockerfile。它解决的是开发阶段多个分支同时运行的问题。"],
       ["识别不了我的技术栈怎么办？", "在服务设置里选「自定义命令」，在命令里端口号的位置写 {{port}}，Kovra 启动时会换成每个环境自己的端口。"],

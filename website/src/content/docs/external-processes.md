@@ -37,7 +37,7 @@ Kovra 只看进程表、命令行、工作目录和监听的端口，据此推�
 
 </div>
 
-这个功能只在 Windows 上有效。
+这个功能在 Windows 和 macOS 上都有效。在 macOS 上，Kovra 只看当前用户的进程。
 
 ## 接管
 

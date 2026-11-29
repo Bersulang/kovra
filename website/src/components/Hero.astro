@@ -127,7 +127,7 @@ const lvText: Record<string, string> = { info: "信息", warn: "警告", error: 
         }
       </p>
       <div class="hx-ctas">
-        <a class="btn btn-ink" href={localePath("/download/", locale)}><Fragment set:html={icons.windows} />{isEn ? "Download Free" : "免费下载"}</a>
+        <a class="btn btn-ink" href={localePath("/download/", locale)}><Fragment set:html={icons.download} />{isEn ? "Download Free" : "免费下载"}</a>
         <a class="btn btn-line" href={REPO_URL} target="_blank" rel="noopener"><Fragment set:html={icons.github} />GitHub</a>
       </div>
     </div>

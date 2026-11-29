@@ -2,70 +2,88 @@
 import Base from "../layouts/Base.astro";
 import Stage from "../components/download/Stage.astro";
 import { icons } from "../components/Icons";
-import { RELEASES_URL, REPO_URL, VERSION } from "../site";
+import { MAC_URL, RELEASE_DATE, REPO_URL, VERSION, WINDOWS_URL } from "../site";
 import { getLocale, localePath } from "../i18n";
 
 const locale = getLocale(Astro.url);
 const isEn = locale === "en";
-const DATE = "2026-11-28";
 ---
 
 <Base
   title={isEn ? "Download Kovra" : "下载 Kovra"}
   description={
     isEn
-      ? `Download Kovra ${VERSION} for Windows 10 / 11 (x64). Free and open source.`
-      : `下载 Kovra ${VERSION}，支持 Windows 10 / 11（x64）。免费开源。`
+      ? `Download Kovra ${VERSION} for macOS 12+ (Apple silicon and Intel) and Windows 10 / 11 (x64). Free and open source.`
+      : `下载 Kovra ${VERSION}，支持 macOS 12 及以上（Apple 芯片与 Intel）和 Windows 10 / 11（x64）。免费开源。`
   }
 >
   <script is:inline>
     document.documentElement.classList.add("dl-js");
   </script>
 
-  <section class="dl" data-dl>
+  <section class="dl" data-dl data-os="win">
     <div class="wrap grid">
       <div class="copy">
         <h1 class="h" data-h>{isEn ? "Download Kovra" : "下载 Kovra"}</h1>
         <p class="lead" data-in>{isEn ? "The control center for local development. Free and open source." : "本地开发的控制中枢。免费开源。"}</p>
 
+        <!-- the visitor's system picks the installer (data-os on the section, set by the script below); Windows until then -->
         <div class="cta" data-in data-cta>
-          <a class="get btn btn-ink" href={RELEASES_URL} target="_blank" rel="noopener" data-get>
+          <a class="get btn btn-ink" href={WINDOWS_URL} data-get data-win={WINDOWS_URL} data-mac={MAC_URL}>
             <span class="sheen" aria-hidden="true"></span>
             <span class="in" data-get-in>
-              <Fragment set:html={icons.windows} />
-              <span>{isEn ? "Download for Windows" : "下载 Windows 版"}</span>
+              <span class="os-win"><Fragment set:html={icons.windows} /></span>
+              <span class="os-mac"><Fragment set:html={icons.apple} /></span>
+              <span class="os-win">{isEn ? "Download for Windows" : "下载 Windows 版"}</span>
+              <span class="os-mac">{isEn ? "Download for macOS" : "下载 macOS 版"}</span>
             </span>
           </a>
-          <p class="meta mono" data-meta>
-            <span>v{VERSION}</span><i></i><span>{DATE}</span><i></i><span>Windows 10 / 11</span><i></i><span>x64</span>
-          </p>
-          <p class="mac" data-mac hidden>
-            {isEn ? "You're on macOS. The macOS build is coming soon; the Windows build is below." : "检测到 macOS。macOS 版即将推出，目前可下载 Windows 版。"}
+          <p class="meta mono">
+            <span>v{VERSION}</span><i></i><span>{RELEASE_DATE}</span><i></i>
+            <span class="os-win">Windows 10 / 11 · x64</span>
+            <span class="os-mac">macOS 12+ · Apple silicon &amp; Intel</span>
           </p>
         </div>
 
         <ul class="plats" data-in aria-label={isEn ? "Platforms" : "平台"}>
-          <li class="p on" data-plat="win">
-            <Fragment set:html={icons.windows} />
-            <b>Windows</b>
-            <em><i class="dot"></i>{isEn ? "Available" : "可下载"}</em>
+          <li>
+            <a class="p on" data-plat="mac" href={MAC_URL}>
+              <Fragment set:html={icons.apple} />
+              <b>macOS</b>
+              <em><i class="dot"></i>.dmg</em>
+            </a>
           </li>
-          <li class="p soon" data-plat="mac">
-            <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12.152 6.896c-.948 0-2.415-1.078-3.96-1.04-2.04.027-3.91 1.183-4.961 3.014-2.117 3.675-.546 9.103 1.519 12.09 1.013 1.454 2.208 3.09 3.792 3.039 1.52-.065 2.09-.987 3.935-.987 1.831 0 2.35.987 3.96.948 1.637-.026 2.676-1.48 3.676-2.948 1.156-1.688 1.636-3.325 1.662-3.415-.039-.013-3.182-1.221-3.22-4.857-.026-3.04 2.48-4.494 2.597-4.559-1.429-2.09-3.623-2.324-4.39-2.376-2-.156-3.675 1.09-4.61 1.09zM15.53 3.83c.843-1.012 1.4-2.427 1.245-3.83-1.207.052-2.662.805-3.532 1.818-.78.896-1.454 2.338-1.273 3.714 1.338.104 2.715-.688 3.559-1.701"/></svg>
-            <b>macOS</b>
-            <em>{isEn ? "Coming soon" : "即将推出"}</em>
+          <li>
+            <a class="p on" data-plat="win" href={WINDOWS_URL}>
+              <Fragment set:html={icons.windows} />
+              <b>Windows</b>
+              <em><i class="dot"></i>.exe</em>
+            </a>
           </li>
         </ul>
 
-        <p class="note" data-in>
+        <p class="note os-win" data-in>
           {
             isEn ? (
               <>
-                Installer is not code-signed. If SmartScreen appears, choose <b>More info → Run anyway</b>.
+                The installer is not code-signed. If SmartScreen appears, choose <b>More info → Run anyway</b>.
               </>
             ) : (
               <>
                 安装包暂未代码签名，若出现 SmartScreen 提示，点「<b>更多信息 → 仍要运行</b>」。
+              </>
+            )
+          }
+        </p>
+        <p class="note os-mac" data-in>
+          {
+            isEn ? (
+              <>
+                Open the .dmg and drag Kovra into Applications. The app is not notarized yet: if macOS blocks the first launch, open <b>System Settings → Privacy &amp; Security</b> and click <b>Open Anyway</b>.
+              </>
+            ) : (
+              <>
+                打开 .dmg，把 Kovra 拖进「应用程序」。应用暂未经过 Apple 公证，第一次打开被拦下时，到「<b>系统设置 → 隐私与安全性</b>」点「<b>仍要打开</b>」。
               </>
             )
           }
@@ -93,14 +111,14 @@ const DATE = "2026-11-28";
   const $ = <T extends Element = HTMLElement>(s: string) => document.querySelector<T>(s)!;
   const $$ = <T extends Element = HTMLElement>(s: string) => [...document.querySelectorAll<T>(s)];
 
-  // ---- OS detection: honest about macOS ----
+  // ---- OS detection: the button, the line under it and the note are the visitor's system's; the other system stays one click away ----
   const plat = (navigator as Navigator & { userAgentData?: { platform?: string } }).userAgentData?.platform || navigator.platform || "";
-  const isMac = /mac/i.test(plat) || /Macintosh/.test(navigator.userAgent);
-  if (isMac && !/iPhone|iPad/.test(navigator.userAgent)) {
-    $("[data-meta]").hidden = true;
-    $("[data-mac]").hidden = false;
-    $("[data-plat='mac']").classList.add("here");
-  }
+  const isMac = (/mac/i.test(plat) || /Macintosh/.test(navigator.userAgent)) && !/iPhone|iPad/.test(navigator.userAgent);
+  const os = isMac ? "mac" : "win";
+  $("[data-dl]").dataset.os = os;
+  const get = $<HTMLAnchorElement>("[data-get]");
+  get.href = get.dataset[os] ?? get.href;
+  $(`[data-plat='${os}']`).classList.add("here");
 
   const root = $("[data-dl]");
   const h = $("[data-h]");
@@ -283,6 +301,10 @@ const DATE = "2026-11-28";
     align-items: center;
     gap: 12px;
   }
+  .get .in > span {
+    display: inline-flex;
+    align-items: center;
+  }
   .get :global(svg) {
     width: 20px;
     height: 20px;
@@ -315,16 +337,10 @@ const DATE = "2026-11-28";
     border-radius: 50%;
     background: var(--rule-2);
   }
-  .mac {
-    margin: 0;
-    max-width: 380px;
-    font-size: 13.5px;
-    line-height: 1.55;
-    color: var(--ink-2);
-  }
-  .mac[hidden],
-  .meta[hidden] {
-    display: none;
+  /* what belongs to the other system is not shown (the platform pills below still offer it) */
+  .dl[data-os="win"] .os-mac,
+  .dl[data-os="mac"] .os-win {
+    display: none !important;
   }
 
   .plats {
@@ -376,13 +392,21 @@ const DATE = "2026-11-28";
     background: var(--ok);
     box-shadow: 0 0 0 3px color-mix(in srgb, var(--ok) 20%, transparent);
   }
-  .p.soon {
-    box-shadow: 0 0 0 1px var(--rule-2) inset;
-    background: transparent;
+  .plats li {
+    display: contents;
   }
-  .p.soon.here {
-    color: var(--ink-2);
-    box-shadow: 0 0 0 1px var(--e2) inset;
+  a.p {
+    text-decoration: none;
+    transition: transform 0.2s var(--ease);
+  }
+  a.p:hover {
+    transform: translateY(-1px);
+  }
+  /* the visitor's own system */
+  .p.here {
+    box-shadow:
+      0 0 0 1.5px var(--e2) inset,
+      0 6px 16px -10px rgba(13, 13, 15, 0.2);
   }
 
   .note {
@@ -457,9 +481,6 @@ const DATE = "2026-11-28";
     }
     .meta {
       justify-content: center;
-    }
-    .mac {
-      text-align: center;
     }
     .note {
       text-align: center;
