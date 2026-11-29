@@ -7,13 +7,14 @@ order: 1
 
 ## 1. 安装
 
-从 [发布页](https://github.com/Bersulang/kovra/releases/latest) 下载 Windows 安装包并运行。
+从 [下载页](/download/) 或 [发布页](https://github.com/Bersulang/kovra/releases/latest) 下载对应系统的安装包。
 
-安装程序只为当前用户安装，不需要管理员权限。安装包没有做代码签名，首次运行时 Windows SmartScreen 可能提示“未知发布者”，点“更多信息”，再点“仍要运行”即可。
+- **Windows 10 / 11**：运行 `Kovra_<版本>_x64-setup.exe`。只为当前用户安装，不需要管理员权限。安装包没有做代码签名，首次运行时 Windows SmartScreen 可能提示“未知发布者”，点“更多信息”，再点“仍要运行”即可。
+- **macOS 12 及以上**（Apple 芯片和 Intel 通用）：打开 `Kovra_<版本>_universal.dmg`，把 Kovra 拖进「应用程序」。应用还没有经过 Apple 公证，第一次打开时会提示无法验证开发者：到「系统设置 → 隐私与安全性」，在页面下方点「仍要打开」。
 
 <div class="callout">
 
-目前发布的只有 Windows 版本。
+文档里的快捷键按 Windows 写。在 macOS 上，`Ctrl` 换成 `⌘`，`Alt` 换成 `⌥`，例如 `Ctrl+K` 就是 `⌘K`。终端里的 `Ctrl+C` 仍然是 `Ctrl+C`。
 
 </div>
 

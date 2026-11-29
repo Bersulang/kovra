@@ -37,7 +37,7 @@ Detection is **best-effort, not guaranteed**. Kovra cannot read output from exte
 
 </div>
 
-This feature is only available on Windows.
+This feature works on Windows and macOS. On macOS, Kovra only looks at the current user's processes.
 
 ## Take over
 

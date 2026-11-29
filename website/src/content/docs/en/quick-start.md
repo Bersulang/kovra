@@ -7,13 +7,14 @@ order: 1
 
 ## 1. Install
 
-Download and run the Windows installer from the [Releases page](https://github.com/Bersulang/kovra/releases/latest).
+Get the installer for your system from the [download page](/en/download/) or the [Releases page](https://github.com/Bersulang/kovra/releases/latest).
 
-The installer installs for the current user only and does not require administrator privileges. Because the installer is not code-signed, Windows SmartScreen may show an "Unknown publisher" warning on first run—click **More info**, then **Run anyway**.
+- **Windows 10 / 11**: run `Kovra_<version>_x64-setup.exe`. It installs for the current user only and needs no administrator rights. Because the installer is not code-signed, Windows SmartScreen may show an "Unknown publisher" warning on first run—click **More info**, then **Run anyway**.
+- **macOS 12 or later** (one build for Apple silicon and Intel): open `Kovra_<version>_universal.dmg` and drag Kovra into Applications. The app is not notarized by Apple yet, so the first launch says the developer cannot be verified: open **System Settings → Privacy & Security** and click **Open Anyway** near the bottom.
 
 <div class="callout">
 
-Currently, only Windows builds are available.
+Shortcuts in these docs are written for Windows. On macOS, `Ctrl` is `⌘` and `Alt` is `⌥`: `Ctrl+K` is `⌘K`. `Ctrl+C` in a terminal stays `Ctrl+C`.
 
 </div>
 

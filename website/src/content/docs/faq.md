@@ -9,6 +9,14 @@ order: 4
 
 安装包没有做代码签名，SmartScreen 会提示。点“更多信息”，再点“仍要运行”即可。
 
+## macOS 提示“无法验证开发者”或“无法打开”
+
+Mac 版还没有经过 Apple 公证。第一次打开被拦下后，到「系统设置 → 隐私与安全性」，在页面下方点「仍要打开」。也可以在终端执行一次：
+
+```bash
+xattr -dr com.apple.quarantine /Applications/Kovra.app
+```
+
 ## 端口被占用，服务起不来
 
 启动前 Kovra 会检查端口是否真的空闲，被占用时会给出提示。处理办法：
@@ -47,7 +55,12 @@ PowerShell 5 会吞掉脚本（如 `npm.ps1`）前面的裸 `--`。Kovra 启动�
 
 ## 能在 macOS 上用吗
 
-macOS 分支已经按 Unix 写好，但没有在 Mac 上编译或运行过。目前所有测试和截图都来自 Windows 10。
+能。从 1.1.0 起有正式的 macOS 版，支持 macOS 12 及以上，Apple 芯片和 Intel 通用。功能与 Windows 版相同，界面按 Mac 的习惯做：毛玻璃窗口、红绿灯、系统菜单栏和 `⌘` 快捷键。
+
+## 怎么卸载
+
+- **Windows**：在「设置 → 应用」里卸载。勾选「删除应用程序数据」会一并删除 `~/.kovra`。
+- **macOS**：退出 Kovra，把「应用程序」里的 Kovra 移到废纸篓。开过开机自启的话，先在 设置 → 通用 里关掉。数据目录 `~/.kovra` 需要手动删除。
 
 ## 数据存在哪里
 
@@ -55,13 +68,13 @@ macOS 分支已经按 Unix 写好，但没有在 Mac 上编译或运行过。目
 
 ## 关闭窗口会怎样
 
-关闭窗口时，可以在设置里选择最小化到托盘。托盘菜单只有“显示 Kovra”和“退出”。
+关闭窗口时，可以在设置里选择最小化到托盘（macOS 上是菜单栏）。托盘菜单只有“显示 Kovra”和“退出”。在 macOS 上，点 Dock 图标会重新打开窗口。
 
-Kovra 退出、崩溃，甚至被强杀时，Windows 会结束它启动的所有进程，不会留下残留。
+Kovra 退出、崩溃，甚至被强杀时，它启动的所有进程都会一并结束，不会留下残留：Windows 靠作业对象，macOS 靠一个守护进程按进程组收尾。
 
 ## 从源码怎么运行
 
-前置条件：Node.js、Rust（rustup）、git。Windows 还需要 Visual Studio C++ Build Tools。
+前置条件：Node.js、Rust（rustup）、git。Windows 还需要 Visual Studio C++ Build Tools；macOS 还需要 Xcode 命令行工具（`xcode-select --install`）。
 
 ```bash
 npm install

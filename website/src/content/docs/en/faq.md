@@ -9,6 +9,14 @@ order: 4
 
 The installer is not code-signed, so Windows SmartScreen displays a warning. Click **More info**, then **Run anyway**.
 
+## macOS says the developer cannot be verified, or that Kovra cannot be opened
+
+The macOS build is not notarized by Apple yet. After the first launch is blocked, open **System Settings → Privacy & Security** and click **Open Anyway** near the bottom. Or run this once in Terminal:
+
+```bash
+xattr -dr com.apple.quarantine /Applications/Kovra.app
+```
+
 ## Port is already in use and the service won't start
 
 Before starting a service, Kovra checks whether the port is actually free and notifies you if it's occupied. To resolve it:
@@ -47,7 +55,12 @@ External process detection is heuristic. Processes running as Administrator or o
 
 ## Does Kovra work on macOS?
 
-The macOS/Unix code paths are implemented, but Kovra has not been compiled or tested on a Mac yet. All testing and screenshots so far are from Windows 10.
+Yes. Since 1.1.0 there is a macOS build for macOS 12 or later, one build for Apple silicon and Intel. It does everything the Windows build does, in Mac clothes: a glass window, traffic lights, the system menu bar and `⌘` shortcuts.
+
+## How do I uninstall Kovra?
+
+- **Windows**: remove it in Settings → Apps. Ticking "Delete the application data" also removes `~/.kovra`.
+- **macOS**: quit Kovra and move it from Applications to the Trash. If you turned on start at login, turn it off first in Settings → General. Delete the data folder `~/.kovra` yourself.
 
 ## Where is data stored?
 
@@ -55,13 +68,13 @@ By default in `~/.kovra`, or wherever `KOVRA_HOME` points. See [Data Directory](
 
 ## What happens when I close the window?
 
-You can configure Kovra in Settings to minimize to the system tray on close. The tray menu contains only **Show Kovra** and **Quit**.
+You can configure Kovra in Settings to minimize to the system tray on close (the menu bar on macOS). The tray menu contains only **Show Kovra** and **Quit**. On macOS, clicking the Dock icon brings the window back.
 
-When Kovra exits, crashes, or is force-killed, Windows terminates all child processes it launched—nothing is left running in the background.
+When Kovra exits, crashes, or is force-killed, every process it launched ends with it—nothing is left running in the background (a job object on Windows, a watchdog that ends the process groups on macOS).
 
 ## How do I run from source?
 
-Prerequisites: Node.js, Rust (`rustup`), and Git. On Windows, you also need Visual Studio C++ Build Tools.
+Prerequisites: Node.js, Rust (`rustup`), and Git. On Windows, you also need Visual Studio C++ Build Tools; on macOS, the Xcode command line tools (`xcode-select --install`).
 
 ```bash
 npm install

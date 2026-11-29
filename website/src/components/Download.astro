@@ -15,19 +15,19 @@ const isEn = locale === "en";
         <img src="/logo.svg" alt="" width="84" height="84" />
         <h2 set:html={isEn ? "Run all your branches<br />side by side today." : "今天就让你的分支<br />同时跑起来。"} />
         <div class="ctas">
-          <a class="btn white" href={localePath("/download/", locale)}><Fragment set:html={icons.windows} />{isEn ? "Download for Windows" : "下载 Windows 版"}</a>
+          <a class="btn white" href={localePath("/download/", locale)}><Fragment set:html={icons.download} />{isEn ? "Download Free" : "免费下载"}</a>
           <a class="btn glass" href={REPO_URL} target="_blank" rel="noopener"><Fragment set:html={icons.github} />{isEn ? "Star on GitHub" : "在 GitHub 上 Star"}</a>
         </div>
         <p class="meta">
           {
             isEn ? (
               <>
-                <span class="mono">v{VERSION}</span> · Windows 10 / 11 (x64) · macOS coming soon ·{" "}
+                <span class="mono">v{VERSION}</span> · Windows 10 / 11 · macOS 12+ (Apple silicon & Intel) ·{" "}
                 <a href={LICENSE_URL} target="_blank" rel="noopener">MIT License</a>
               </>
             ) : (
               <>
-                <span class="mono">v{VERSION}</span> · Windows 10 / 11（x64）· macOS 版在路上 ·{" "}
+                <span class="mono">v{VERSION}</span> · Windows 10 / 11 · macOS 12 及以上（Apple 芯片与 Intel）·{" "}
                 <a href={LICENSE_URL} target="_blank" rel="noopener">MIT 许可证</a>
               </>
             )

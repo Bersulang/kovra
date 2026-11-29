@@ -88,7 +88,7 @@ const tabs: Tab[] = isEn
         color: "var(--e0)",
         headline: "Terminal long closed,|port still held hostage.",
         desc: "Background child processes left behind by editors or AI tools keep clinging to ports, forcing you to hunt PIDs and force-kill them manually.",
-        fix: "Every managed process runs inside a Windows Job Object so closing cleans up everything; external ghost processes are detected and killed or taken over in one click.",
+        fix: "Everything Kovra starts ends with it, even after a crash (a Job Object on Windows, process groups on macOS); external ghost processes are detected and killed or taken over in one click.",
         winTitle: "PowerShell · Port Hunt",
         lines: [
           { k: "p", x: "PS C:\\code> netstat -ano | findstr :5180" },
@@ -168,7 +168,7 @@ const tabs: Tab[] = isEn
         color: "var(--e0)",
         headline: "终端早就关了，|进程还占着端口不放。",
         desc: "编辑器或 AI 工具在后台留下的子进程没跟着退出，端口莫名被占，每次都要查 PID 手动强杀。",
-        fix: "所有进程交给 Windows Job Object 托管，退出即清零；外部幽灵进程一键识别，结束或接管。",
+        fix: "Kovra 启动的进程都随它一起结束，崩溃也不例外（Windows 用作业对象，macOS 用进程组）；外部幽灵进程一键识别，结束或接管。",
         winTitle: "PowerShell · 端口排查",
         lines: [
           { k: "p", x: "PS C:\\code> netstat -ano | findstr :5180" },

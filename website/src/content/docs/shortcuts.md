@@ -7,6 +7,8 @@ order: 7
 
 在终端里，`Ctrl+K` 属于 shell，所以命令面板改用 `Ctrl+Shift+P`。
 
+在 macOS 上，表里的 `Ctrl` 是 `⌘`，`Alt` 是 `⌥`，例如 `Ctrl+Shift+S` 是 `⇧⌘S`。常用的几项也在菜单栏里。
+
 ## 全局
 
 | 快捷键 | 作用 |
