@@ -84,18 +84,18 @@ pub fn norm_path_with(p: &str, case_insensitive: bool) -> String {
 }
 
 pub fn norm_path(p: &str) -> String {
-    let s = norm_path_with(p, cfg!(windows));
-    // macOS: /var, /tmp and /etc are links into /private, and git reports the resolved form (`git worktree list` gives
-    // /private/var/... for a worktree made at /var/...): the same folder must compare equal either way
-    #[cfg(target_os = "macos")]
-    for top in ["/private/var", "/private/tmp", "/private/etc"] {
-        if let Some(rest) = s.strip_prefix(top)
-            && (rest.is_empty() || rest.starts_with('/'))
-        {
-            return format!("{}{rest}", &top["/private".len()..]);
-        }
+    norm_path_with(p, cfg!(windows))
+}
+
+/// The key that tells whether two paths name the same folder: where the folder really is (the file system resolves
+/// symbolic links, macOS's /var → /private/var, and Windows's 8.3 short names such as `C:\Users\RUNNER~1`, which git
+/// always reports in their long form), normalised like [`norm_path`]. A path that does not exist keeps its written form.
+/// Use it where a path from git (`git worktree list`) is compared with one Kovra was given.
+pub fn dir_key(p: &str) -> String {
+    match std::fs::canonicalize(p) {
+        Ok(real) => norm_path(&real.to_string_lossy()),
+        Err(_) => norm_path(p),
     }
-    s
 }
 
 /// Convert to the platform's native separator (backslashes on Windows).
@@ -119,6 +119,25 @@ pub fn native_path(p: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn dir_key_names_the_real_folder_and_keeps_paths_that_do_not_exist() {
+        let d = tempfile::tempdir().unwrap();
+        let real = d.path().join("repo");
+        std::fs::create_dir(&real).unwrap();
+        let real_s = real.to_string_lossy().into_owned();
+        assert_eq!(dir_key(&real_s), dir_key(&format!("{real_s}/")), "a trailing separator does not matter");
+        // another spelling of the same folder (a link here; Windows' 8.3 names and macOS' /private/var are the same case)
+        #[cfg(unix)]
+        {
+            let link = d.path().join("link");
+            std::os::unix::fs::symlink(&real, &link).unwrap();
+            assert_eq!(dir_key(&link.to_string_lossy()), dir_key(&real_s));
+            assert_ne!(norm_path(&link.to_string_lossy()), norm_path(&real_s), "the text alone cannot tell");
+        }
+        let gone = d.path().join("gone").to_string_lossy().into_owned();
+        assert_eq!(dir_key(&gone), norm_path(&gone));
+    }
 
     #[test]
     fn home_prefers_env() {

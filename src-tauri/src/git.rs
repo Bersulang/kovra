@@ -85,7 +85,15 @@ pub fn list_worktrees(repo_path: &str) -> Result<Vec<Worktree>, String> {
     }
     let out = run_git(dir, &["worktree", "list", "--porcelain"])
         .map_err(|e| trf!("读取 {repo_path} 的 worktree 列表失败：{e}", "Couldn't read the worktrees of {repo_path}: {e}"))?;
-    Ok(parse_porcelain(&out))
+    let mut list = parse_porcelain(&out);
+    // git writes every path in its resolved form (Windows 8.3 short names spelled out, macOS /var as /private/var, links
+    // followed). The entry that is `repo_path` itself keeps the caller's spelling, so that it matches the path Kovra stores
+    // for the repository wherever paths are compared as text.
+    let me = crate::paths::dir_key(repo_path);
+    if let Some(w) = list.iter_mut().find(|w| crate::paths::norm_path(&w.path) != crate::paths::norm_path(repo_path) && crate::paths::dir_key(&w.path) == me) {
+        w.path = repo_path.trim_end_matches(['/', '\\']).to_string();
+    }
+    Ok(list)
 }
 
 /// Top level directory of the repository containing `dir`, if any.

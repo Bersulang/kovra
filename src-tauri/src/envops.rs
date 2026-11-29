@@ -7,7 +7,7 @@ use crate::git;
 use crate::hints;
 use crate::launchers::{self, Category, Ctx};
 use crate::model::*;
-use crate::paths::{native_path, norm_path};
+use crate::paths::{dir_key, native_path, norm_path};
 use crate::store::Store;
 use crate::supervisor::{plan_sync, Supervisor};
 use crate::wtops;
@@ -59,11 +59,12 @@ pub fn rescan_links(store: &Store, project_id: &str) -> Result<usize, String> {
 
 /// Is `path` the same git repository as `existing` (the same directory, or one of its worktrees)?
 fn same_repository(existing: &str, path: &str) -> bool {
-    if norm_path(existing) == norm_path(path) {
+    let existing = dir_key(existing);
+    if existing == dir_key(path) {
         return true;
     }
     // a worktree of the repository lists the main directory too
-    git::list_worktrees(path).map(|l| l.iter().any(|w| norm_path(&w.path) == norm_path(existing))).unwrap_or(false)
+    git::list_worktrees(path).map(|l| l.iter().any(|w| dir_key(&w.path) == existing)).unwrap_or(false)
 }
 
 /// Strip what is rebuilt for every worktree (a preset's generated command) and fix the launcher of custom commands.
@@ -871,11 +872,11 @@ impl Supervisor {
             let r = project.repos.iter().find(|r| r.name == repo).ok_or_else(|| trf!("仓库 {repo} 不存在", "Repository {repo} does not exist"))?;
             let target = match worktree.as_deref().map(str::trim).filter(|w| !w.is_empty()) {
                 Some(p) => {
-                    let n = norm_path(p);
+                    let n = dir_key(p);
                     let live = git::list_worktrees(&r.path)?;
                     let w = live
                         .iter()
-                        .find(|w| !w.bare && !w.prunable && norm_path(&w.path) == n)
+                        .find(|w| !w.bare && !w.prunable && dir_key(&w.path) == n)
                         .ok_or_else(|| trf!("{p} 不是 {repo} 的工作树", "{p} is not a worktree of {repo}"))?;
                     Some(native_path(&w.path))
                 }
