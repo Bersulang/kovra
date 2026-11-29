@@ -63,8 +63,11 @@ export function TitleBar() {
   return isMac ? <MacTitleBar /> : <WinTitleBar />;
 }
 
-/** The project switcher: a menu of the projects, project settings and 添加项目. */
-function ProjectMenu({ mac }: { mac?: boolean }) {
+/**
+ * The project switcher: a menu of the projects, project settings and 添加项目. On macOS it heads the open sidebar (`place:
+ * "sidebar"`, like ChatGPT / Codex) and moves to the toolbar only while the sidebar is folded away.
+ */
+export function ProjectMenu({ mac, place = "toolbar" }: { mac?: boolean; place?: "toolbar" | "sidebar" }) {
   const { projects, projectId, selectProject, setAddProject, setProjectSettings } = useStore();
   const project = projects.find((p) => p.id === projectId);
   return (
@@ -86,12 +89,14 @@ function ProjectMenu({ mac }: { mac?: boolean }) {
         { id: "add-project", label: t("添加项目"), icon: <FolderPlus size={14} />, onSelect: () => setAddProject(true) },
       ]}
       className={
-        mac
-          ? "mac-title flex h-8 max-w-[260px] shrink-0 items-center gap-2 rounded-lg px-2 text-left outline-none hover:bg-hover focus-visible:shadow-[0_0_0_3px_var(--focus)]"
-          : "flex h-7 max-w-[220px] shrink-0 items-center gap-2 rounded-md px-1.5 text-left hover:bg-hover"
+        !mac
+          ? "flex h-7 max-w-[220px] shrink-0 items-center gap-2 rounded-md px-1.5 text-left hover:bg-hover"
+          : place === "sidebar"
+            ? "mac-title flex h-9 w-full min-w-0 items-center gap-2.5 rounded-lg px-2 text-left outline-none hover:bg-hover focus-visible:shadow-[0_0_0_3px_var(--focus)]"
+            : "mac-title flex h-8 max-w-[260px] shrink-0 items-center gap-2 rounded-lg px-2 text-left outline-none hover:bg-hover focus-visible:shadow-[0_0_0_3px_var(--focus)]"
       }
     >
-      <LogoTile size={mac ? 20 : 18} />
+      <LogoTile size={mac ? (place === "sidebar" ? 22 : 20) : 18} />
       <span className={`min-w-0 truncate font-semibold ${mac ? "text-[15px] tracking-[-0.01em]" : "text-[13px]"}`} data-testid="project-name">
         {project?.name ?? t("项目")}
       </span>
@@ -141,7 +146,8 @@ function MacTitleBar() {
       style={{ height: "var(--mac-toolbar)", paddingLeft: left }}
       {...dragProps()}
     >
-      {has && <ProjectMenu mac />}
+      {/* the project heads the sidebar while it is open; folded away, it reads as the window's title here */}
+      {has && sidebarHidden && <ProjectMenu mac />}
       <span className="min-w-0 flex-1" />
       {has && (
         <button type="button" className="mac-capsule shrink-0 text-[13px]" title={t("新建环境 ({keys})", { keys: keys("Ctrl", "N") })} aria-label={t("新建环境")} data-testid="new-env-btn" onClick={() => setNewEnv(true)}>

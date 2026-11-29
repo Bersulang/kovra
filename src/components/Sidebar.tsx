@@ -16,7 +16,7 @@ import { envMenu, promptRenameEnv } from "./menus";
 import { Skeleton } from "./ui";
 import { t } from "../lib/i18n";
 import { isMac } from "../lib/platform";
-import { dragProps } from "./TitleBar";
+import { ProjectMenu, dragProps } from "./TitleBar";
 
 const KBD = "ml-auto shrink-0 rounded-[4px] border border-line2 px-[5px] text-[11px] leading-[16px] text-faint";
 const NAV = "flex h-7 w-full items-center gap-2 rounded-md px-2.5 text-left outline-none focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-[var(--focus)]";
@@ -76,7 +76,13 @@ export function Sidebar() {
     <aside ref={side} onKeyDown={onKey} className="flex h-full w-full flex-col overflow-hidden rounded-[10px] bg-side px-1.5 py-2" data-testid="sidebar">
       {isMac && (
         // the traffic lights and the sidebar toggle (MacChrome, fixed) sit over this row; it drags the window like a title bar
-        <div className="-mx-2 h-[var(--mac-toolbar)] shrink-0" data-testid="sidebar-titlebar" {...dragProps()} />
+        <>
+          <div className="-mx-2 h-[var(--mac-toolbar)] shrink-0" data-testid="sidebar-titlebar" {...dragProps()} />
+          {/* the project heads the sidebar (ChatGPT / Codex): its name and the switcher, the pages below it */}
+          <div className="mb-2 shrink-0" data-testid="sidebar-project">
+            <ProjectMenu mac place="sidebar" />
+          </div>
+        </>
       )}
       <nav aria-label={t("页面")} className="flex flex-col gap-px">
         <button type="button" data-nav data-testid="nav-processes" aria-current={home ? "page" : undefined} onClick={() => openProcesses()} className={`${NAV} ${home ? "bg-sel" : "hover:bg-hover"}`}>
