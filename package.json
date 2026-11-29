@@ -15,6 +15,7 @@
     "check:ui": "node scripts/ui-check.mjs",
     "release": "node scripts/release.mjs",
     "installer:art": "node scripts/render-installer-art.mjs",
+    "icon:mac": "node scripts/render-icon.mjs --mac",
     "test:logic": "node --test scripts/logic.test.mjs scripts/logic.ux.test.mjs scripts/logic.gitgraph.test.mjs scripts/logic.gitdiff.test.mjs scripts/logic.gitchanges.test.mjs scripts/logic.gitbranches.test.mjs scripts/logic.gitlog.test.mjs scripts/logic.merge3.test.mjs scripts/logic.gitstash.test.mjs scripts/logic.gitfiles.test.mjs scripts/logic.highlight.test.mjs scripts/logic.gittools.test.mjs scripts/logic.procs.test.mjs scripts/logic.i18n.test.mjs scripts/logic.updates.test.mjs",
     "e2e": "node scripts/e2e.mjs"
   },
