@@ -59,7 +59,15 @@ fn os_line() -> String {
     }
 }
 
-#[cfg(not(windows))]
+#[cfg(target_os = "macos")]
+fn os_line() -> String {
+    let v = objc2_foundation::NSProcessInfo::processInfo().operatingSystemVersion();
+    let ver = if v.patchVersion > 0 { format!("{}.{}.{}", v.majorVersion, v.minorVersion, v.patchVersion) } else { format!("{}.{}", v.majorVersion, v.minorVersion) };
+    let arch = if std::env::consts::ARCH == "aarch64" { "Apple silicon" } else { "Intel" };
+    trf!("macOS {ver}（{arch}）", "macOS {ver} ({arch})")
+}
+
+#[cfg(not(any(windows, target_os = "macos")))]
 fn os_line() -> String {
     trf!("{}（{}）", "{} ({})", std::env::consts::OS, std::env::consts::ARCH)
 }
@@ -101,6 +109,7 @@ pub fn parse_command_line(v: &str) -> (String, bool) {
     (exe, rest.split_whitespace().any(|a| a == HIDDEN_ARG))
 }
 
+#[cfg_attr(not(windows), allow(dead_code))]
 fn same_path(a: &str, b: &str) -> bool {
     a.replace('/', "\\").eq_ignore_ascii_case(&b.replace('/', "\\"))
 }
@@ -129,14 +138,108 @@ pub fn set_autostart_at(key: &str, exe: &str, enabled: bool, hidden: bool) -> Re
     autostart_at(key, exe)
 }
 
-#[cfg(not(windows))]
+/// macOS: a LaunchAgent of the user (`~/Library/LaunchAgents/dev.kovra.app.plist`, `RunAtLoad`), read by launchd at the
+/// next login. `key` is [`RUN_KEY`] for the real one, or the path of a scratch plist in tests. Never loaded here: loading it
+/// would start a second Kovra right away.
+#[cfg(target_os = "macos")]
+mod launch_agent {
+    use std::path::PathBuf;
+
+    pub const LABEL: &str = "dev.kovra.app";
+
+    pub fn path(key: &str) -> PathBuf {
+        if key == super::RUN_KEY {
+            let home = std::env::var_os("HOME").map(PathBuf::from).unwrap_or_default();
+            home.join("Library").join("LaunchAgents").join(format!("{LABEL}.plist"))
+        } else {
+            PathBuf::from(key)
+        }
+    }
+
+    fn esc(s: &str) -> String {
+        s.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;")
+    }
+
+    pub fn plist(exe: &str, hidden: bool) -> String {
+        let mut args = format!("    <string>{}</string>\n", esc(exe));
+        if hidden {
+            args.push_str(&format!("    <string>{}</string>\n", super::HIDDEN_ARG));
+        }
+        format!(
+            "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n<plist version=\"1.0\">\n<dict>\n  <key>Label</key>\n  <string>{LABEL}</string>\n  <key>ProgramArguments</key>\n  <array>\n{args}  </array>\n  <key>RunAtLoad</key>\n  <true/>\n  <key>ProcessType</key>\n  <string>Interactive</string>\n</dict>\n</plist>\n"
+        )
+    }
+
+    /// (program, hidden) of a plist written by [`plist`].
+    pub fn parse(text: &str) -> Option<(String, bool)> {
+        let arr = text.split("<key>ProgramArguments</key>").nth(1)?.split("</array>").next()?;
+        let args: Vec<String> = arr
+            .split("<string>")
+            .skip(1)
+            .filter_map(|p| p.split("</string>").next())
+            .map(|a| a.replace("&lt;", "<").replace("&gt;", ">").replace("&amp;", "&"))
+            .collect();
+        let exe = args.first()?.clone();
+        Some((exe, args.iter().skip(1).any(|a| a == super::HIDDEN_ARG)))
+    }
+}
+
+#[cfg(target_os = "macos")]
+pub fn autostart_at(key: &str, exe: &str) -> Result<Autostart, String> {
+    let p = launch_agent::path(key);
+    let Ok(text) = std::fs::read_to_string(&p) else {
+        return Ok(Autostart { supported: true, enabled: false, hidden: false, other_exe: None });
+    };
+    let Some((prog, hidden)) = launch_agent::parse(&text) else {
+        return Ok(Autostart { supported: true, enabled: false, hidden: false, other_exe: None });
+    };
+    let other = (prog != exe).then_some(prog);
+    Ok(Autostart { supported: true, enabled: true, hidden, other_exe: other })
+}
+
+#[cfg(target_os = "macos")]
+pub fn set_autostart_at(key: &str, exe: &str, enabled: bool, hidden: bool) -> Result<Autostart, String> {
+    let p = launch_agent::path(key);
+    if enabled {
+        if let Some(dir) = p.parent() {
+            std::fs::create_dir_all(dir).map_err(|e| trf!("无法创建 {}：{e}", "Couldn't create {}: {e}", dir.display()))?;
+        }
+        std::fs::write(&p, launch_agent::plist(exe, hidden)).map_err(|e| trf!("无法写入 {}：{e}", "Couldn't write {}: {e}", p.display()))?;
+    } else if p.exists() {
+        std::fs::remove_file(&p).map_err(|e| trf!("无法删除 {}：{e}", "Couldn't remove {}: {e}", p.display()))?;
+    }
+    autostart_at(key, exe)
+}
+
+#[cfg(not(any(windows, target_os = "macos")))]
 pub fn autostart_at(_key: &str, _exe: &str) -> Result<Autostart, String> {
     Ok(Autostart { supported: false, enabled: false, hidden: false, other_exe: None })
 }
 
-#[cfg(not(windows))]
+#[cfg(not(any(windows, target_os = "macos")))]
 pub fn set_autostart_at(_key: &str, _exe: &str, _enabled: bool, _hidden: bool) -> Result<Autostart, String> {
     Err(tr!("这个系统上暂不支持开机自启", "Starting at login isn't supported on this system yet").into())
+}
+
+#[cfg(all(test, target_os = "macos"))]
+mod mac_tests {
+    use super::*;
+
+    #[test]
+    fn the_launch_agent_is_written_read_back_and_removed() {
+        let dir = tempfile::tempdir().unwrap();
+        let key = dir.path().join("LaunchAgents").join("x.plist");
+        let key = key.to_str().unwrap();
+        let exe = "/Applications/Kovra & Co.app/Contents/MacOS/kovra";
+        assert!(!autostart_at(key, exe).unwrap().enabled);
+        let a = set_autostart_at(key, exe, true, true).unwrap();
+        assert_eq!(a, Autostart { supported: true, enabled: true, hidden: true, other_exe: None });
+        let b = autostart_at(key, "/Applications/Other.app/Contents/MacOS/kovra").unwrap();
+        assert_eq!(b.other_exe.as_deref(), Some(exe));
+        assert!(!set_autostart_at(key, exe, true, false).unwrap().hidden);
+        assert!(!set_autostart_at(key, exe, false, false).unwrap().enabled);
+        assert!(!std::path::Path::new(key).exists());
+    }
 }
 
 /// Started by the login entry with the hidden flag.

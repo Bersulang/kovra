@@ -41,9 +41,62 @@ pub fn join_kill_on_close_job() -> bool {
     })
 }
 
+/// Unix has no kill-on-close job. Its stand-in is a **reaper**: a small `sh` started once, in a process group of its own, that
+/// reads the process groups of the terminals from a pipe whose writing end only Kovra holds. However Kovra ends (exit, crash,
+/// `kill -9`, force quit), the system closes that end; the reaper reads end-of-file and ends every group still on its list
+/// (SIGTERM, then SIGKILL two seconds later). Every shell is started by portable-pty with `setsid`, so its process group
+/// is its own pid and holds the dev server and whatever else it started (also what lost its parent on the way).
 #[cfg(unix)]
 pub fn join_kill_on_close_job() -> bool {
-    *JOINED.get_or_init(|| false)
+    *JOINED.get_or_init(|| reaper::start().is_some())
+}
+
+#[cfg(unix)]
+mod reaper {
+    use std::io::Write;
+    use std::process::{ChildStdin, Command, Stdio};
+    use std::sync::Mutex;
+
+    static PIPE: Mutex<Option<ChildStdin>> = Mutex::new(None);
+
+    const SCRIPT: &str = r#"trap '' INT TERM HUP
+g=" "
+while IFS= read -r l; do
+  case "$l" in
+    +*) g="$g${l#+} " ;;
+    -*) g=$(printf '%s' "$g" | sed "s/ ${l#-} / /") ;;
+  esac
+done
+[ "$g" = " " ] && exit 0
+for p in $g; do kill -TERM -- "-$p" 2>/dev/null; done
+sleep 2
+for p in $g; do kill -KILL -- "-$p" 2>/dev/null; done
+"#;
+
+    pub fn start() -> Option<()> {
+        use std::os::unix::process::CommandExt;
+        let mut child = Command::new("/bin/sh")
+            .args(["-c", SCRIPT])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            // not in Kovra's group: a Ctrl+C or a signal to Kovra's group must not take the reaper with it
+            .process_group(0)
+            .spawn()
+            .ok()?;
+        let stdin = child.stdin.take()?;
+        // the reaper outlives a Kovra that crashed: never waited for (it exits on its own after the pipe closes)
+        std::mem::forget(child);
+        *PIPE.lock().unwrap() = Some(stdin);
+        Some(())
+    }
+
+    pub fn send(line: &str) {
+        if let Some(p) = PIPE.lock().unwrap().as_mut() {
+            let _ = writeln!(p, "{line}");
+            let _ = p.flush();
+        }
+    }
 }
 
 /// A job of its own for one terminal: the shell and everything it starts, also what has lost its parent on the way.
@@ -55,6 +108,8 @@ pub fn join_kill_on_close_job() -> bool {
 pub struct TermJob {
     #[cfg(windows)]
     handle: usize,
+    #[cfg(unix)]
+    pgid: u32,
 }
 
 #[cfg(windows)]
@@ -132,14 +187,47 @@ impl Drop for TermJob {
     }
 }
 
+/// Unix: the terminal's process group (portable-pty starts the shell with `setsid`, so the group id is the shell's pid).
+/// It is handed to the reaper while the terminal lives, and its members are what runs below the shell, whatever their
+/// parent ids say (a daemonising dev server keeps its group).
 #[cfg(unix)]
 impl TermJob {
-    pub fn for_tree(_root: u32) -> Option<TermJob> {
-        None
+    pub fn for_tree(root: u32) -> Option<TermJob> {
+        if root <= 1 {
+            return None;
+        }
+        reaper::send(&format!("+{root}"));
+        Some(TermJob { pgid: root })
     }
     pub fn pids(&self) -> Vec<u32> {
-        vec![]
+        group_members(self.pgid)
     }
+}
+
+#[cfg(unix)]
+impl Drop for TermJob {
+    fn drop(&mut self) {
+        reaper::send(&format!("-{}", self.pgid));
+    }
+}
+
+#[cfg(target_os = "macos")]
+fn group_members(pgid: u32) -> Vec<u32> {
+    crate::process::scan::pids_in_group(pgid)
+}
+
+#[cfg(all(unix, not(target_os = "macos")))]
+fn group_members(pgid: u32) -> Vec<u32> {
+    let Ok(out) = std::process::Command::new("ps").args(["-eo", "pid=,pgid="]).output() else { return vec![] };
+    String::from_utf8_lossy(&out.stdout)
+        .lines()
+        .filter_map(|l| {
+            let mut it = l.split_whitespace();
+            let pid: u32 = it.next()?.parse().ok()?;
+            let g: u32 = it.next()?.parse().ok()?;
+            (g == pgid).then_some(pid)
+        })
+        .collect()
 }
 
 #[cfg(all(test, windows))]

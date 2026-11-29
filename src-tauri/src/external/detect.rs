@@ -68,7 +68,8 @@ pub struct Detection {
 // ---- names ----
 
 const SHELLS: &[&str] = &["pwsh", "powershell", "cmd", "bash", "sh", "zsh", "fish", "nu"];
-const HOSTS: &[&str] = &["conhost", "openconsole", "git", "windowsterminal", "wt"];
+/// macOS adds `login` (Terminal.app starts every shell through it) and the multiplexers.
+const HOSTS: &[&str] = &["conhost", "openconsole", "git", "windowsterminal", "wt", "login", "tmux", "screen"];
 const JETBRAINS: &[&str] = &[
     "idea64", "idea", "pycharm64", "pycharm", "webstorm64", "webstorm", "goland64", "goland", "clion64", "clion",
     "rider64", "rider", "rubymine64", "rubymine", "phpstorm64", "phpstorm", "datagrip64", "datagrip",
@@ -107,6 +108,11 @@ fn cmdline_has(p: &ProcRec, needle: &str) -> bool {
 /// What a process is, when it is one of the tools whose children get a source.
 fn kind_of(p: &ProcRec) -> Option<SourceKind> {
     let n = base_name(&p.name);
+    // macOS: the editors run their terminals under a helper app ("Code Helper (Plugin)", "Cursor Helper (Renderer)", ...)
+    let n = match n.split_once(" helper") {
+        Some((app, _)) if !app.is_empty() => app.to_string(),
+        _ => n,
+    };
     Some(match n.as_str() {
         "code" | "code - insiders" => SourceKind::Vscode,
         "cursor" => SourceKind::Cursor,

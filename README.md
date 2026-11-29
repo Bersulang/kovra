@@ -9,7 +9,7 @@
 一份 git 工作树，一套环境：端口自动错开，服务自动连通，进程与日志都在一个窗口里。
 
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
-[![Platform: Windows](https://img.shields.io/badge/platform-Windows%2010%2F11-0078D4.svg)](https://github.com/Bersulang/kovra/releases)
+[![Platform: Windows | macOS](https://img.shields.io/badge/platform-Windows%20%7C%20macOS-0078D4.svg)](https://github.com/Bersulang/kovra/releases)
 [![Version](https://img.shields.io/badge/version-1.0.0-green.svg)](CHANGELOG.md)
 [![Built with Tauri](https://img.shields.io/badge/built%20with-Tauri%202-FFC131.svg)](https://tauri.app)
 
@@ -36,8 +36,9 @@ Kovra 把「一个分支 = 一份 git 工作树 = 一套环境」做成了一等
 - **接近 IDEA 的 Git 工具**：部分提交、分支图和日志、对比与三方合并、交互式变基、储藏与搁置、远程管理。
 - **新建环境一步到位**：创建工作树和分支，复制 `.env` 等被 git 忽略的本地配置，任何一步失败都会回滚。
 - **27 种启动方式、8 个语言生态**：Java、Python、JS / TS、Go、.NET、Ruby、PHP、Rust，只读扫描仓库自动匹配命令和端口；没预置的用自定义命令，在命令里写 `{{port}}`。完整列表见 [文档](https://kovra.link/docs/)。
-- **进程不残留**：Kovra 退出、崩溃甚至被强杀，Windows 都会一并结束它启动的所有进程。
-- **其它**：中文 / 英文界面、浅色 / 深色主题、开机自启、可最小化到托盘。
+- **进程不残留**：Kovra 退出、崩溃甚至被强杀，它启动的所有进程都会一并结束（Windows 靠作业对象，macOS 靠一个守护进程按进程组收尾）。
+- **原生的 Mac 版**：毛玻璃窗口、红绿灯、系统菜单栏和 ⌘ 快捷键，同时支持 Apple 芯片和 Intel。
+- **其它**：中文 / 英文界面、浅色 / 深色主题、开机自启、可最小化到托盘（macOS 上是菜单栏）。
 
 <table>
   <tr>
@@ -56,17 +57,26 @@ Kovra 把「一个分支 = 一份 git 工作树 = 一套环境」做成了一等
 
 ## 下载与安装
 
-目前支持 **Windows 10 / 11（x64）**，macOS 版在计划中。
+支持 **Windows 10 / 11（x64）** 和 **macOS 12 及以上**（Apple 芯片和 Intel 通用）。安装包在 [Releases](https://github.com/Bersulang/kovra/releases) 或官网[下载页](https://kovra.link/download/)。
 
-1. 到 [Releases](https://github.com/Bersulang/kovra/releases) 或官网[下载页](https://kovra.link/download/)下载安装包，双击运行。
+**Windows**
+
+1. 下载 `Kovra_<版本>_x64-setup.exe`，双击运行。
 2. 安装包没有做代码签名，首次运行时 Windows SmartScreen 可能提示“未知发布者”：点「更多信息」，再点「仍要运行」。
 3. 只为当前用户安装，不需要管理员权限。系统里没有 WebView2 时，安装程序会自动下载。
+4. 卸载：在「设置 → 应用」里卸载 Kovra。勾选「删除应用程序数据」会一并删除 `~/.kovra`。
+
+**macOS**
+
+1. 下载 `Kovra_<版本>_universal.dmg`，打开后把 Kovra 拖进「应用程序」。
+2. 安装包还没有经过 Apple 公证，第一次打开时系统会提示“无法验证开发者”：到「系统设置 → 隐私与安全性」，在页面下方点「仍要打开」。也可以在终端执行一次 `xattr -dr com.apple.quarantine /Applications/Kovra.app`。
+3. 卸载：退出 Kovra，把「应用程序」里的 Kovra 移到废纸篓。开过开机自启的话，先在 设置 → 通用 里关掉它（或删除 `~/Library/LaunchAgents/dev.kovra.app.plist`）。数据目录 `~/.kovra` 不会自动删除，不再需要时手动删掉。
 
 Kovra 会检查 GitHub Releases 上的新版本（可在 设置 → 通用 里关闭），并原地更新，数据和设置都会保留。
 
 ## 快速开始
 
-1. **添加项目**：`Ctrl+K` 打开命令面板，选「添加项目」，选一个或多个仓库文件夹（或一个上级文件夹，勾选其中的仓库）。全部识别成功时这一步就结束了。
+1. **添加项目**：`Ctrl+K`（macOS 上是 `⌘K`，下同）打开命令面板，选「添加项目」，选一个或多个仓库文件夹（或一个上级文件夹，勾选其中的仓库）。全部识别成功时这一步就结束了。
 2. **认识主环境**：各仓库主目录组成的就是主环境，平时直接用，不用设置。
 3. **新建环境**：`Ctrl+N`，填环境名，勾选要改的仓库，选基于哪个分支。
 4. **启动**：在服务页点「启动」；或选中环境后按 `Ctrl+Shift+S` 启动整个环境。
@@ -86,7 +96,7 @@ Kovra 会检查 GitHub Releases 上的新版本（可在 设置 → 通用 里�
 
 **数据存在哪里？** 默认在 `~/.kovra`（可用环境变量 `KOVRA_HOME` 改变）：设置、项目文件（可直接编辑的 YAML）和服务日志。备份或迁移复制整个目录即可。
 
-**能在 macOS / Linux 上用吗？** 目前只发布 Windows 版。macOS 支持在计划中。
+**能在 macOS / Linux 上用吗？** Windows 和 macOS 都有正式版本。Linux 版暂未发布。
 
 **端口被占用怎么办？** 启动前会检查端口是否空闲。可以在总览里结束占用它的进程，或者在服务页改用另一个端口。更多问题见 [常见问题与故障排查](https://kovra.link/docs/faq/)。
 
@@ -99,6 +109,8 @@ npm install
 npm run dev:app            # 开发模式：数据放在 ~/.kovra-dev，不碰安装版的 ~/.kovra
 npm run tauri build        # 发布版：Windows NSIS 安装包，产物在 src-tauri/target/release/bundle/
 ```
+
+macOS 上只需要 Xcode 命令行工具（`xcode-select --install`）、Node.js（≥ 22.18，`npm run test:logic` 直接运行 .ts）和 Rust（`brew install rustup && rustup default stable`）。`npm run tauri build` 产出 `Kovra.app` 和 `.dmg`；通用版（Apple 芯片 + Intel）加 `-- --target universal-apple-darwin`。Mac 版的窗口外观（玻璃、红绿灯、菜单栏）在 `src/mac.css`、`src/lib/platform.ts` 和 `src-tauri/src/macos.rs`。
 
 提 PR 前要跑的检查见 [CONTRIBUTING.md](CONTRIBUTING.md)。
 

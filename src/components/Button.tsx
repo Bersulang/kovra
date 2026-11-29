@@ -45,6 +45,7 @@ export function Button({
       disabled={off}
       aria-busy={busy || undefined}
       data-primary={variant === "primary" ? "" : undefined}
+      data-btn={variant}
       title={disabled && why ? undefined : title}
       className={`${base} ${variants[variant]} ${pad} ${busy ? "!cursor-progress !opacity-100 [&>svg:not(.spin)]:hidden" : ""} ${disabled && why ? "pointer-events-none" : ""} ${className}`}
     >

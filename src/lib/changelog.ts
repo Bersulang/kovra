@@ -29,6 +29,16 @@ export const SHOWN_RELEASES = 3;
 
 export const RELEASES: Release[] = [
   {
+    version: "1.1.0",
+    date: "2026-11-30",
+    title: "macOS 版",
+    changes: [
+      { kind: "new", text: "macOS 版：原生毛玻璃窗口、菜单栏和红绿灯，同时支持 Apple 芯片和 Intel" },
+      { kind: "new", text: "macOS 上同样有外部进程、端口、CPU / 内存和开机自启，Kovra 退出或崩溃时也不留下进程" },
+      { kind: "improved", text: "zsh 终端集成：识别每条命令的开始、结束和退出码" },
+    ],
+  },
+  {
     version: "1.0.0",
     date: "2026-11-28",
     changes: [

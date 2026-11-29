@@ -66,7 +66,27 @@ pub fn show(identifier: &str, title: &str, body: &str, on_click: impl Fn() + Sen
         .map_err(|e| e.to_string())
 }
 
-#[cfg(not(windows))]
+/// macOS: Notification Center, under Kovra's own name (a development build that is no bundle borrows nothing: the system
+/// shows it under the terminal it was started from). The click is waited for on a thread of its own.
+#[cfg(target_os = "macos")]
+pub fn show(identifier: &str, title: &str, body: &str, on_click: impl Fn() + Send + 'static) -> Result<(), String> {
+    use mac_notification_sys::{Notification, NotificationResponse};
+    static APP: std::sync::Once = std::sync::Once::new();
+    let id = identifier.to_string();
+    APP.call_once(|| {
+        let _ = mac_notification_sys::set_application(&id);
+    });
+    let (title, body) = (title.to_string(), body.to_string());
+    std::thread::spawn(move || {
+        let r = Notification::new().title(&title).message(&body).wait_for_click(true).send();
+        if matches!(r, Ok(NotificationResponse::Click) | Ok(NotificationResponse::ActionButton(_))) {
+            on_click();
+        }
+    });
+    Ok(())
+}
+
+#[cfg(not(any(windows, target_os = "macos")))]
 pub fn show(_identifier: &str, _title: &str, _body: &str, _on_click: impl Fn() + Send + 'static) -> Result<(), String> {
     Ok(())
 }

@@ -136,6 +136,19 @@ pub fn show_system_menu(window: tauri::WebviewWindow) {
     let _ = window;
 }
 
+// ---- macOS: the glass behind the page ----
+
+/// What native glass the window has (all `false` outside macOS): the page draws the matching chrome.
+#[tauri::command]
+pub fn mac_glass_info() -> serde_json::Value {
+    #[cfg(target_os = "macos")]
+    {
+        serde_json::to_value(crate::macos::glass_info()).unwrap_or_default()
+    }
+    #[cfg(not(target_os = "macos"))]
+    serde_json::json!({ "vibrancy": false, "osMajor": 0 })
+}
+
 // ---- settings: 关于 / 数据 / 开机自启 ----
 
 /// What this build is and where its data lives (the 「关于」 and 「数据」 sections of the settings).

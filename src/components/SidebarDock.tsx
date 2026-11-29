@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { isMac } from "../lib/platform";
 import { useStore } from "../lib/store";
 import { Sidebar } from "./Sidebar";
 import { t } from "../lib/i18n";
@@ -56,6 +57,10 @@ export function SidebarDock() {
   const width = sidebarWidth != null ? { width: sidebarWidth } : undefined;
   const widthClass = sidebarWidth != null ? "" : "w-[240px] max-[1000px]:w-[188px]";
 
+  // macOS (like Codex): no floating peek and no edge strip. The one toggle stays beside the traffic lights (MacChrome), and the
+  // sidebar slides its width to 0 and back; its content keeps its width meanwhile, so nothing reflows during the slide.
+  if (isMac) return <MacDock box={box} hidden={sidebarHidden} width={width} widthClass={widthClass} dragging={dragging} arming={arming} onPointerDown={(e) => onPointerDown(e)} onKeyDown={(e) => onKeyDown(e)} onReset={() => setSidebarWidth(null)} />;
+
   if (sidebarHidden)
     return (
       <>
@@ -74,7 +79,7 @@ export function SidebarDock() {
       </>
     );
 
-  const onPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
+  function onPointerDown(e: React.PointerEvent<HTMLDivElement>) {
     if (e.button !== 0 || !box.current) return;
     e.preventDefault();
     const handle = e.currentTarget;
@@ -137,8 +142,8 @@ export function SidebarDock() {
     handle.addEventListener("pointermove", move);
     handle.addEventListener("pointerup", up);
     handle.addEventListener("lostpointercapture", up);
-  };
-  const onKeyDown = (e: React.KeyboardEvent) => {
+  }
+  function onKeyDown(e: React.KeyboardEvent) {
     const now = box.current?.getBoundingClientRect().width ?? 240;
     if (e.key === "ArrowLeft" || e.key === "ArrowRight") {
       e.preventDefault();
@@ -151,7 +156,7 @@ export function SidebarDock() {
       e.preventDefault();
       setSidebarWidth(null);
     }
-  };
+  }
 
   return (
     <div
@@ -182,6 +187,67 @@ export function SidebarDock() {
       >
         <span className="h-full w-[2px] rounded-full bg-transparent transition-colors delay-150 duration-[var(--dur-2)] group-hover/rs:bg-[var(--focus)] group-focus-visible/rs:bg-[var(--focus)] group-data-[dragging]/rs:bg-[var(--focus)] group-data-[dragging]/rs:delay-0" />
       </div>
+    </div>
+  );
+}
+
+/** The macOS sidebar column: flush with the window's edges, on the window's own glass. */
+function MacDock({
+  box,
+  hidden,
+  width,
+  widthClass,
+  dragging,
+  arming,
+  onPointerDown,
+  onKeyDown,
+  onReset,
+}: {
+  box: React.RefObject<HTMLDivElement | null>;
+  hidden: boolean;
+  width: { width: number } | undefined;
+  widthClass: string;
+  dragging: boolean;
+  arming: boolean;
+  onPointerDown: (e: React.PointerEvent<HTMLDivElement>) => void;
+  onKeyDown: (e: React.KeyboardEvent) => void;
+  onReset: () => void;
+}) {
+  const sidebarWidth = useStore((s) => s.sidebarWidth);
+  return (
+    <div
+      ref={box}
+      data-testid="sidebar-dock"
+      data-hidden={hidden || undefined}
+      data-dragging={dragging || undefined}
+      aria-hidden={hidden || undefined}
+      inert={hidden || undefined}
+      className={`mac-dock relative h-full shrink-0 ${hidden ? "" : widthClass} ${dragging ? "select-none" : ""} ${arming ? "opacity-60" : ""}`}
+      style={hidden ? { width: 0 } : width}
+    >
+      {/* the content keeps the open width while the column slides */}
+      <div className={`h-full ${widthClass}`} style={width}>
+        <Sidebar />
+      </div>
+      {!hidden && (
+        <div
+          role="separator"
+          aria-orientation="vertical"
+          aria-label={t("调整侧栏宽度")}
+          aria-valuemin={SIDEBAR_MIN}
+          aria-valuemax={SIDEBAR_MAX}
+          aria-valuenow={Math.round(sidebarWidth ?? box.current?.getBoundingClientRect().width ?? 240)}
+          tabIndex={0}
+          data-testid="sidebar-resizer"
+          data-dragging={dragging || undefined}
+          onPointerDown={onPointerDown}
+          onDoubleClick={onReset}
+          onKeyDown={onKeyDown}
+          className="group/rs absolute -right-[3px] bottom-0 top-0 z-20 flex w-[6px] cursor-col-resize justify-center outline-none"
+        >
+          <span className="h-full w-[2px] bg-transparent transition-colors delay-150 duration-[var(--dur-2)] group-hover/rs:bg-[var(--focus)] group-focus-visible/rs:bg-[var(--focus)] group-data-[dragging]/rs:bg-[var(--focus)] group-data-[dragging]/rs:delay-0" />
+        </div>
+      )}
     </div>
   );
 }

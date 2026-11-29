@@ -133,7 +133,41 @@ mod imp {
     }
 }
 
-#[cfg(not(windows))]
+/// macOS: `proc_pidinfo(PROC_PIDTASKINFO)`. Its CPU times are in Mach ticks (nanoseconds on Intel, 125/3 ns on Apple silicon):
+/// turned into the 100 ns units the sampler counts in.
+#[cfg(target_os = "macos")]
+mod imp {
+    use super::Reading;
+    use std::sync::OnceLock;
+
+    fn timebase() -> (u64, u64) {
+        static TB: OnceLock<(u64, u64)> = OnceLock::new();
+        *TB.get_or_init(|| {
+            #[repr(C)]
+            struct Timebase {
+                numer: u32,
+                denom: u32,
+            }
+            unsafe extern "C" {
+                fn mach_timebase_info(info: *mut Timebase) -> i32;
+            }
+            let mut tb = Timebase { numer: 0, denom: 0 };
+            // SAFETY: plain output value.
+            unsafe { mach_timebase_info(&mut tb) };
+            if tb.denom == 0 { (1, 1) } else { (tb.numer as u64, tb.denom as u64) }
+        })
+    }
+
+    pub fn read(pid: u32) -> Option<Reading> {
+        let t = crate::process::scan::task_info(pid)?;
+        let (n, d) = timebase();
+        let ticks = t.pti_total_user + t.pti_total_system;
+        let ns = (ticks as u128 * n as u128 / d as u128) as u64;
+        Some(Reading { cpu_time: ns / 100, mem: t.pti_resident_size })
+    }
+}
+
+#[cfg(not(any(windows, target_os = "macos")))]
 mod imp {
     use super::Reading;
     pub fn read(_pid: u32) -> Option<Reading> {

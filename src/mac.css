@@ -1,0 +1,297 @@
+/* =====================================================================================================
+   macOS: the same app in Mac clothes. Everything here is scoped to <html data-platform="mac">; Windows never sees it.
+
+   Layout (like Codex): a full-height sidebar flush with the window's edges, then the page column (toolbar on top, page below)
+   filling the rest. The traffic lights and the ONE sidebar toggle stay fixed in the window's corner (MacChrome); folding the
+   sidebar slides its width to 0, nothing floats in on hover.
+
+   Materials, from the back:
+     window   native vibrancy (NSVisualEffectView, behind-window): the desktop shows through, blurred. The page is transparent.
+     sidebar  transparent: it IS the window's glass.
+     content  opaque (terminals, tables and diffs need a calm, solid ground), its toolbar's controls are capsules.
+     popups   menus, popovers, dialogs, the palette, toasts: frosted CSS glass (backdrop-filter over the page).
+   ===================================================================================================== */
+
+:root[data-platform="mac"] {
+  --mac-inset: 8px;          /* the gaps around the Git page's islands */
+  --mac-radius: 12px;        /* islands on the Git page */
+  --mac-toolbar: 52px;       /* the title row (traffic lights centred in it) */
+  --mac-lights-end: 84px;    /* right of the traffic lights (they start at x 22: tauri.macos.conf.json) */
+  --mac-chrome-end: 124px;   /* right of the lights and the sidebar toggle */
+  --mac-slide: 240ms;        /* folding / unfolding the sidebar */
+  --island-radius: 12px;
+  --header-h: 52px;
+  --r-pop: 12px;
+  --r-lg: 14px;
+  --sel-radius: 7px;
+  --font-sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", "Hiragino Sans GB", "Helvetica Neue", sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, "SF Mono", Menlo, "PingFang SC", monospace;
+  --glass-blur: blur(40px) saturate(190%);
+  --dur-4: 220ms;
+}
+
+/* ---- light ---- */
+:root[data-platform="mac"]:not([data-theme="dark"]) {
+  --app: transparent;
+  --side: transparent;
+  --panel: #ffffff;
+  --raised: rgba(251, 251, 253, 0.8);
+  --subtle: #f6f6f8;
+  --hover: rgba(0, 0, 0, 0.05);
+  --sel: rgba(0, 0, 0, 0.075);
+  --sel-active: rgba(0, 122, 255, 0.14);
+  --line: rgba(0, 0, 0, 0.075);
+  --line2: rgba(0, 0, 0, 0.13);
+  --line-strong: rgba(0, 0, 0, 0.36);
+  --text: #1d1d1f;
+  --text2: #55555a;
+  --muted: #727277;
+  --accent: #007aff;
+  --accent-hover: #0067d6;
+  --accent-bg: rgba(0, 122, 255, 0.1);
+  --accent-bg2: rgba(0, 122, 255, 0.17);
+  --accent-fg: #006ae6;
+  --on-accent: #ffffff;
+  --focus: rgba(0, 122, 255, 0.55);
+  --accent-grad: linear-gradient(180deg, #2a8cff, #007aff);
+  --on-accent-grad: #ffffff;
+  --scrim: rgba(0, 0, 0, 0.18);
+  --tip-bg: rgba(250, 250, 252, 0.86);
+  --tip-fg: #1d1d1f;
+  /* what sits on the glass */
+  --chrome-text: #2c2c2e;
+  --chrome-muted: rgba(60, 60, 67, 0.72);
+  --capsule: rgba(255, 255, 255, 0.62);
+  --capsule-hover: rgba(255, 255, 255, 0.85);
+  --capsule-edge: rgba(0, 0, 0, 0.08);
+  --capsule-hi: inset 0 0.5px 0 rgba(255, 255, 255, 0.9);
+  --card-shadow: 0 0 0 0.5px rgba(0, 0, 0, 0.09), 0 1px 2px rgba(0, 0, 0, 0.05), 0 6px 20px -8px rgba(0, 0, 0, 0.12);
+  --pane-css: rgba(255, 255, 255, 0.42);  /* the sidebar where there is no native glass behind it */
+  --canvas: #f2f2f5;    /* behind the Git page's islands */
+  --sep: rgba(0, 0, 0, 0.1);  /* the hairline between sidebar and page */
+  --pane-edge: rgba(255, 255, 255, 0.65);
+  --pop-bg: rgba(248, 248, 250, 0.88);
+  --pop-edge: rgba(0, 0, 0, 0.1);
+  --shadow-2: 0 0 0 0.5px rgba(0, 0, 0, 0.12), 0 8px 28px -6px rgba(0, 0, 0, 0.22), inset 0 0.5px 0 rgba(255, 255, 255, 0.7);
+  --shadow-3: 0 0 0 0.5px rgba(0, 0, 0, 0.12), 0 22px 60px -12px rgba(0, 0, 0, 0.35), inset 0 0.5px 0 rgba(255, 255, 255, 0.7);
+  --pop-shadow: var(--shadow-3);
+}
+
+/* ---- dark ---- */
+:root[data-platform="mac"][data-theme="dark"] {
+  --app: transparent;
+  --side: transparent;
+  --panel: #1d1d20;
+  --raised: rgba(40, 40, 44, 0.76);
+  --subtle: rgba(255, 255, 255, 0.035);
+  --hover: rgba(255, 255, 255, 0.065);
+  --sel: rgba(255, 255, 255, 0.1);
+  --sel-active: rgba(10, 132, 255, 0.26);
+  --line: rgba(255, 255, 255, 0.075);
+  --line2: rgba(255, 255, 255, 0.14);
+  --line-strong: rgba(255, 255, 255, 0.36);
+  --text: #ececef;
+  --text2: #b2b2b8;
+  --muted: #8e8e94;
+  --accent: #0a84ff;
+  --accent-hover: #3d9bff;
+  --accent-bg: rgba(10, 132, 255, 0.18);
+  --accent-bg2: rgba(10, 132, 255, 0.28);
+  --accent-fg: #4aa3ff;
+  --on-accent: #ffffff;
+  --focus: rgba(10, 132, 255, 0.65);
+  --accent-grad: linear-gradient(180deg, #2e95ff, #0a84ff);
+  --on-accent-grad: #ffffff;
+  --scrim: rgba(0, 0, 0, 0.38);
+  --tip-bg: rgba(48, 48, 52, 0.88);
+  --tip-fg: #f2f2f5;
+  --chrome-text: #ececef;
+  --chrome-muted: rgba(235, 235, 245, 0.6);
+  --capsule: rgba(255, 255, 255, 0.08);
+  --capsule-hover: rgba(255, 255, 255, 0.14);
+  --capsule-edge: rgba(255, 255, 255, 0.1);
+  --capsule-hi: inset 0 0.5px 0 rgba(255, 255, 255, 0.12);
+  --card-shadow: 0 0 0 0.5px rgba(255, 255, 255, 0.08), 0 1px 2px rgba(0, 0, 0, 0.3), 0 8px 26px -8px rgba(0, 0, 0, 0.55);
+  --pane-css: rgba(40, 40, 44, 0.38);
+  --canvas: #151517;
+  --sep: rgba(0, 0, 0, 0.5);
+  --pane-edge: rgba(255, 255, 255, 0.1);
+  --pop-bg: rgba(36, 36, 40, 0.86);
+  --pop-edge: rgba(255, 255, 255, 0.12);
+  --shadow-2: 0 0 0 0.5px rgba(255, 255, 255, 0.12), 0 10px 30px -6px rgba(0, 0, 0, 0.6), inset 0 0.5px 0 rgba(255, 255, 255, 0.08);
+  --shadow-3: 0 0 0 0.5px rgba(255, 255, 255, 0.13), 0 24px 64px -12px rgba(0, 0, 0, 0.75), inset 0 0.5px 0 rgba(255, 255, 255, 0.08);
+  --pop-shadow: var(--shadow-3);
+}
+
+/* ---- the window ---- */
+[data-platform="mac"] body {
+  font-family: var(--font-sans);
+  background: transparent;
+  -webkit-font-smoothing: antialiased;
+  -webkit-user-select: none;
+  user-select: none;
+  cursor: default;
+}
+[data-platform="mac"] :is(input, textarea, [contenteditable], .xterm, .dscroll, pre, code, [data-selectable]) {
+  -webkit-user-select: text;
+  user-select: text;
+}
+[data-platform="mac"] .font-sans { font-family: var(--font-sans); }
+[data-platform="mac"] .font-mono { font-family: var(--font-mono); }
+/* no native window (the mock UI in a browser): an opaque stand-in for the window material */
+[data-platform="mac"][data-glass="none"] body { background: #ececef; }
+[data-platform="mac"][data-glass="none"][data-theme="dark"] body { background: #2a2a2d; }
+/* a browser preview of the glass: a wallpaper stands in for the desktop, the window material is a frosted layer over it */
+[data-platform="mac"][data-glass="sim"] body {
+  background:
+    radial-gradient(60% 80% at 15% 10%, #6ea8ff 0%, transparent 60%),
+    radial-gradient(50% 70% at 90% 20%, #ff9bc4 0%, transparent 55%),
+    radial-gradient(70% 70% at 60% 100%, #8ee6c4 0%, transparent 60%),
+    #c9d3ea;
+}
+[data-platform="mac"][data-glass="sim"] #root {
+  background: rgba(236, 236, 241, 0.62);
+  -webkit-backdrop-filter: blur(50px) saturate(160%);
+  backdrop-filter: blur(50px) saturate(160%);
+}
+[data-platform="mac"][data-glass="sim"][data-theme="dark"] body { background: radial-gradient(60% 80% at 15% 10%, #2a4c8a, transparent 60%), radial-gradient(50% 70% at 90% 20%, #6a2d55, transparent 55%), #1b2233; }
+[data-platform="mac"][data-glass="sim"][data-theme="dark"] #root { background: rgba(30, 30, 34, 0.62); }
+
+/* the system's scrollbars (overlay, they come and go with scrolling): index.css styles them for Windows only */
+
+/* ---- sidebar: flush, full height, on the window's glass ---- */
+[data-platform="mac"] .mac-dock { overflow: hidden; transition: width var(--mac-slide) var(--ease-std); }
+[data-platform="mac"] .mac-dock[data-dragging] { transition: none; }
+[data-platform="mac"] .mac-dock[data-hidden] > div { opacity: 0; transition: opacity var(--dur-2) linear; }
+[data-platform="mac"] .mac-dock > div { transition: opacity var(--dur-3) linear 60ms; }
+[data-platform="mac"] .mac-dock [role="separator"] { right: 0; }
+[data-platform="mac"] [data-testid="sidebar"] {
+  border-radius: 0;
+  background: var(--side);
+  padding: 0 10px 10px;
+  color: var(--chrome-text);
+}
+/* no native window behind the page (the browser preview): the page draws the glass itself */
+[data-platform="mac"][data-glass="none"] [data-testid="sidebar"] { background: rgba(255, 255, 255, 0.35); }
+[data-platform="mac"][data-glass="none"][data-theme="dark"] [data-testid="sidebar"] { background: rgba(255, 255, 255, 0.03); }
+[data-platform="mac"] .mac-toolbar { transition: padding-left var(--mac-slide) var(--ease-std); }
+@media (prefers-reduced-motion: reduce) {
+  [data-platform="mac"] .mac-dock, [data-platform="mac"] .mac-dock > div, [data-platform="mac"] .mac-toolbar { transition: none; }
+}
+/* rows: a little taller, rounder; the selection is the system's neutral pill */
+[data-platform="mac"] [data-testid="sidebar"] [data-nav] { height: 28px; border-radius: var(--sel-radius); padding-inline: 8px; }
+[data-platform="mac"] [data-testid="sidebar"] [data-nav] svg { color: var(--accent-fg); opacity: 0.95; }
+[data-platform="mac"] [data-testid="sidebar"] [data-testid="settings-btn"] svg { color: var(--chrome-muted); }
+[data-platform="mac"] [data-testid="sidebar"] .border-line { border-color: color-mix(in srgb, var(--chrome-text) 9%, transparent); }
+
+/* ---- the toolbar (title row) ---- */
+[data-platform="mac"] .mac-capsule {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 30px;
+  padding: 0 12px;
+  border-radius: 999px;
+  background: var(--capsule);
+  color: var(--chrome-text);
+  box-shadow: 0 0 0 0.5px var(--capsule-edge), var(--capsule-hi), 0 1px 2px rgba(0, 0, 0, 0.05);
+  transition: background-color var(--dur-1) linear, box-shadow var(--dur-2) linear;
+  outline: none;
+}
+[data-platform="mac"] .mac-capsule:hover { background: var(--capsule-hover); }
+[data-platform="mac"] .mac-capsule:active { background: color-mix(in srgb, var(--capsule-hover) 80%, var(--chrome-text)); }
+[data-platform="mac"] .mac-capsule:focus-visible { box-shadow: 0 0 0 3.5px var(--focus); }
+[data-platform="mac"][data-glass="sim"] .mac-capsule {
+  -webkit-backdrop-filter: blur(12px) saturate(160%);
+  backdrop-filter: blur(12px) saturate(160%);
+}
+[data-platform="mac"] .mac-icon-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 30px;
+  height: 28px;
+  border-radius: 8px;
+  color: var(--chrome-muted);
+  outline: none;
+}
+[data-platform="mac"] .mac-icon-btn:hover { background: var(--hover); color: var(--chrome-text); }
+[data-platform="mac"] .mac-icon-btn:focus-visible { box-shadow: 0 0 0 3px var(--focus); }
+
+/* ---- the page column: opaque, flush with the window's top, right and bottom edges ---- */
+[data-platform="mac"] .mac-content {
+  background: var(--panel);
+  box-shadow: -0.5px 0 0 var(--sep);
+  transition: box-shadow var(--mac-slide) linear;
+}
+[data-platform="mac"] .mac-content[data-flush] { box-shadow: none; }
+[data-platform="mac"] .mac-content > .mac-page > .island { border-radius: 0 !important; }
+/* the pages were laid out for a card with a gap around it: keep that breathing room from the window's right edge */
+[data-platform="mac"] .mac-content:not([data-canvas]) > .mac-page { padding-right: 8px; background: var(--panel); }
+/* the Git page: its islands on a quiet canvas, with gaps */
+[data-platform="mac"] .mac-content[data-canvas] { background: var(--canvas); }
+[data-platform="mac"] .mac-content[data-canvas] > .mac-page { padding: 0 var(--mac-inset) var(--mac-inset); }
+[data-platform="mac"] .mac-content[data-canvas] .island > .rounded-\[10px\].bg-panel,
+[data-platform="mac"] .mac-content[data-canvas] [data-testid="git-head"],
+[data-platform="mac"] .mac-content[data-canvas] [data-testid="changes-left"],
+[data-platform="mac"] .mac-content[data-canvas] #git-tabpanel > .rounded-\[10px\].bg-panel,
+[data-platform="mac"] .mac-content[data-canvas] #git-tabpanel.bg-panel {
+  box-shadow: var(--card-shadow);
+}
+[data-platform="mac"] .rounded-\[10px\] { border-radius: var(--mac-radius); }
+
+/* ---- controls ---- */
+[data-platform="mac"] button[data-btn="primary"] {
+  background: var(--accent-grad);
+  border-color: transparent;
+  box-shadow: 0 0.5px 1px rgba(0, 0, 0, 0.18), inset 0 0.5px 0 rgba(255, 255, 255, 0.25);
+}
+[data-platform="mac"] button[data-btn="primary"]:hover:not(:disabled) { background: var(--accent-hover); }
+[data-platform="mac"] button[data-btn="outline"],
+[data-platform="mac"] button[data-btn="soft"] {
+  border-color: transparent;
+  box-shadow: 0 0 0 0.5px var(--line2), 0 0.5px 1.5px rgba(0, 0, 0, 0.08);
+}
+[data-platform="mac"][data-theme="dark"] button[data-btn="outline"],
+[data-platform="mac"][data-theme="dark"] button[data-btn="soft"] {
+  background: rgba(255, 255, 255, 0.07);
+  box-shadow: 0 0 0 0.5px rgba(255, 255, 255, 0.1), inset 0 0.5px 0 rgba(255, 255, 255, 0.06);
+}
+[data-platform="mac"][data-theme="dark"] button[data-btn="outline"]:hover:not(:disabled),
+[data-platform="mac"][data-theme="dark"] button[data-btn="soft"]:hover:not(:disabled) { background: rgba(255, 255, 255, 0.12); }
+/* the system's focus ring: a soft accent halo instead of an offset outline */
+[data-platform="mac"] :focus-visible:not(input):not(textarea) { outline: none; box-shadow: 0 0 0 3px var(--focus) !important; }
+[data-platform="mac"] :is([role="option"], [role="menuitem"], .tree-row, [data-nav], [role="tab"]):focus-visible { box-shadow: inset 0 0 0 2px var(--focus) !important; }
+[data-platform="mac"] :is(input[type="checkbox"], input[type="radio"]):focus-visible { outline: none; box-shadow: 0 0 0 3px var(--focus) !important; }
+[data-platform="mac"][data-theme="dark"] input[type="checkbox"]:checked { background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12' fill='none' stroke='%23fff' stroke-width='2.25' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M2.5 6.4l2.4 2.4 4.6-5.2'/%3E%3C/svg%3E"); }
+[data-platform="mac"][data-theme="dark"] input[type="checkbox"]:indeterminate { background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12' fill='none' stroke='%23fff' stroke-width='2.25' stroke-linecap='round'%3E%3Cpath d='M3 6h6'/%3E%3C/svg%3E"); }
+
+/* ---- popups: frosted glass over the page ---- */
+[data-platform="mac"] .pop.bg-raised,
+[data-platform="mac"] .modal.bg-raised,
+[data-platform="mac"] [data-testid="palette"],
+[data-platform="mac"] .toast,
+[data-platform="mac"] .tip,
+[data-platform="mac"] [role="menu"],
+[data-platform="mac"] [role="listbox"].pop {
+  background: var(--pop-bg) !important;
+  -webkit-backdrop-filter: var(--glass-blur);
+  backdrop-filter: var(--glass-blur);
+  border-color: var(--pop-edge) !important;
+}
+[data-platform="mac"] .modal { border-radius: var(--r-lg) !important; }
+[data-platform="mac"] [data-testid="palette"] { border-radius: 16px !important; box-shadow: var(--shadow-3) !important; }
+[data-platform="mac"] .tip { box-shadow: var(--shadow-2); color: var(--tip-fg); }
+[data-platform="mac"] .toast { box-shadow: var(--shadow-2) !important; border-radius: 14px; }
+/* NB: no backdrop-filter on the scrims (.backdrop): an element with one is a backdrop root, and the glass of the dialog or
+   palette inside it would then blur nothing */
+[data-platform="mac"] [role="menuitem"] { border-radius: 6px; }
+[data-platform="mac"] [role="menuitem"]:hover:not([aria-disabled="true"]),
+[data-platform="mac"] [role="menuitem"][data-active="true"] { background: var(--accent); color: #fff; }
+[data-platform="mac"] [role="menuitem"]:hover:not([aria-disabled="true"]) :is(svg, span, kbd),
+[data-platform="mac"] [role="menuitem"][data-active="true"] :is(svg, span, kbd) { color: inherit !important; }
+
+@media (prefers-reduced-transparency: reduce) {
+  :root[data-platform="mac"]:not([data-theme="dark"]) { --pop-bg: #fafafc; --raised: #fafafc; --pane-css: #f0f0f3; --capsule: #ffffff; }
+  :root[data-platform="mac"][data-theme="dark"] { --pop-bg: #2a2a2e; --raised: #2a2a2e; --pane-css: #26262a; --capsule: #333337; }
+}

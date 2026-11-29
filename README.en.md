@@ -9,7 +9,7 @@
 One git worktree, one environment: ports kept apart, services wired to each other, every process and log in a single window.
 
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
-[![Platform: Windows](https://img.shields.io/badge/platform-Windows%2010%2F11-0078D4.svg)](https://github.com/Bersulang/kovra/releases)
+[![Platform: Windows | macOS](https://img.shields.io/badge/platform-Windows%20%7C%20macOS-0078D4.svg)](https://github.com/Bersulang/kovra/releases)
 [![Version](https://img.shields.io/badge/version-1.0.0-green.svg)](CHANGELOG.md)
 [![Built with Tauri](https://img.shields.io/badge/built%20with-Tauri%202-FFC131.svg)](https://tauri.app)
 
@@ -36,8 +36,9 @@ Kovra makes "one branch = one git worktree = one environment" a first-class idea
 - **An IDEA-like Git tool**: partial commits, branch graph and log, diff and three-way merge, interactive rebase, stash and shelve, remote management.
 - **New environment in one step**: creates the worktree and branch, copies git-ignored local config such as `.env`, and rolls everything back if any step fails.
 - **27 launchers across 8 language ecosystems**: Java, Python, JS / TS, Go, .NET, Ruby, PHP and Rust. Read-only repo scanning picks the command and port; anything else uses a custom command with `{{port}}`. Full list in the [docs](https://kovra.link/en/docs/).
-- **No leftovers**: if Kovra exits, crashes or is force-killed, Windows ends every process it started.
-- **Also**: Chinese and English UI, light and dark themes, start at login, minimise to tray.
+- **No leftovers**: if Kovra exits, crashes or is force-killed, every process it started ends with it (a job object on Windows, a watchdog that ends the process groups on macOS).
+- **A native Mac app**: a glass window, traffic lights, the system menu bar and ⌘ shortcuts, for Apple silicon and Intel.
+- **Also**: Chinese and English UI, light and dark themes, start at login, minimise to tray (the menu bar on macOS).
 
 <table>
   <tr>
@@ -56,17 +57,26 @@ Kovra makes "one branch = one git worktree = one environment" a first-class idea
 
 ## Download and install
 
-Kovra currently supports **Windows 10 / 11 (x64)**. macOS is planned.
+Kovra runs on **Windows 10 / 11 (x64)** and **macOS 12 or later** (one universal build for Apple silicon and Intel). Get it from [Releases](https://github.com/Bersulang/kovra/releases) or the website [download page](https://kovra.link/en/download/).
 
-1. Get the installer from [Releases](https://github.com/Bersulang/kovra/releases) or the website [download page](https://kovra.link/en/download/) and run it.
+**Windows**
+
+1. Download `Kovra_<version>_x64-setup.exe` and run it.
 2. The installer is not code-signed, so Windows SmartScreen may warn about an unknown publisher on first run: click "More info", then "Run anyway".
 3. It installs for the current user only and needs no administrator rights. If WebView2 is missing, the installer downloads it.
+4. To uninstall, remove Kovra in Settings → Apps. Ticking "Delete the application data" also removes `~/.kovra`.
+
+**macOS**
+
+1. Download `Kovra_<version>_universal.dmg`, open it and drag Kovra into Applications.
+2. The app is not notarized by Apple yet, so the first launch says the developer cannot be verified: open System Settings → Privacy & Security and click "Open Anyway" near the bottom. Or run `xattr -dr com.apple.quarantine /Applications/Kovra.app` once in Terminal.
+3. To uninstall, quit Kovra and move it from Applications to the Trash. If you turned on start at login, turn it off first in Settings → General (or delete `~/Library/LaunchAgents/dev.kovra.app.plist`). The data folder `~/.kovra` stays; delete it yourself when you no longer need it.
 
 Kovra checks GitHub Releases for new versions (turn it off in Settings → General) and updates in place, keeping your data and settings.
 
 ## Quick start
 
-1. **Add a project**: press `Ctrl+K` for the command palette, choose "Add project", and pick one or more repository folders (or a parent folder and tick the repos inside). If everything is recognised, you are done.
+1. **Add a project**: press `Ctrl+K` (`⌘K` on macOS; the same for the other shortcuts) for the command palette, choose "Add project", and pick one or more repository folders (or a parent folder and tick the repos inside). If everything is recognised, you are done.
 2. **Meet the main environment**: the main directories of your repos form it. Use it as usual; nothing to configure.
 3. **Create an environment**: `Ctrl+N`, name it, tick the repos to change, and pick the base branch.
 4. **Start**: click Start on a service page, or select an environment and press `Ctrl+Shift+S` to start all of it.
@@ -86,7 +96,7 @@ More in the [user docs](https://kovra.link/en/docs/).
 
 **Where is my data?** In `~/.kovra` by default (override with the `KOVRA_HOME` environment variable): settings, project files (plain, editable YAML) and service logs. Copy the folder to back up or move it.
 
-**Does it run on macOS or Linux?** Only a Windows build is released today. macOS support is planned.
+**Does it run on macOS or Linux?** Windows and macOS are both released. There is no Linux build yet.
 
 **A port is already in use.** Kovra checks that a port is free before starting. Kill the process holding it from the overview, or switch the service to another port. More in [FAQ and troubleshooting](https://kovra.link/en/docs/faq/).
 
@@ -99,6 +109,8 @@ npm install
 npm run dev:app            # dev mode: data in ~/.kovra-dev, never touching an installed Kovra's ~/.kovra
 npm run tauri build        # release: Windows NSIS installer under src-tauri/target/release/bundle/
 ```
+
+On macOS you only need the Xcode command line tools (`xcode-select --install`), Node.js (≥ 22.18: `npm run test:logic` runs .ts files directly) and Rust (`brew install rustup && rustup default stable`). `npm run tauri build` makes `Kovra.app` and a `.dmg`; add `-- --target universal-apple-darwin` for a universal (Apple silicon + Intel) build. The Mac look (glass, traffic lights, menu bar) lives in `src/mac.css`, `src/lib/platform.ts` and `src-tauri/src/macos.rs`.
 
 The checks to run before opening a PR are in [CONTRIBUTING.md](CONTRIBUTING.md).
 

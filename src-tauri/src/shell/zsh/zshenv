@@ -1,0 +1,9 @@
+# Kovra shell integration for zsh: ZDOTDIR points here, every file sources the user's own one first (from their real ZDOTDIR).
+__kovra_user="${KOVRA_USER_ZDOTDIR:-$HOME}"
+if [[ -f "$__kovra_user/.zshenv" ]]; then
+  __kovra_here="$ZDOTDIR"; ZDOTDIR="$__kovra_user"
+  . "$__kovra_user/.zshenv"
+  # a .zshenv that sets ZDOTDIR itself names where the user's other files are
+  [[ "$ZDOTDIR" != "$__kovra_user" ]] && KOVRA_USER_ZDOTDIR="$ZDOTDIR" && __kovra_user="$ZDOTDIR"
+  ZDOTDIR="$__kovra_here"; unset __kovra_here
+fi

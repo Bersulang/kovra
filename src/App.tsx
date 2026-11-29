@@ -15,7 +15,7 @@ import { NewEnvDialog } from "./components/NewEnvDialog";
 import { ProjectSettingsDialog } from "./components/ProjectSettings";
 import { SettingsDialog } from "./components/SettingsDialog";
 import { SidebarDock } from "./components/SidebarDock";
-import { TitleBar } from "./components/TitleBar";
+import { MacChrome, TitleBar } from "./components/TitleBar";
 import { LogsPage } from "./components/LogsPage";
 import { PortConflictDialog } from "./components/PortConflictDialog";
 import { EffectiveVarsModal } from "./components/VarsTab";
@@ -30,6 +30,8 @@ import { sourceRows } from "./lib/project";
 import { useShortcuts } from "./lib/shortcuts";
 import { useStore, type SettingsTab } from "./lib/store";
 import { resolveLang, setLang, t } from "./lib/i18n";
+import { initMacMenu, isMac } from "./lib/platform";
+import { useUpdate } from "./lib/updates";
 
 const params = new URLSearchParams(window.location.search);
 const themeParam = params.get("theme");
@@ -175,6 +177,7 @@ function useDemoOpen(ready: boolean, hasView: boolean) {
 export default function App() {
   const { ready, fatal, projects, projectId, view, selectedEnv, init, addProject, newEnv, addService, adjustRepos, paletteOpen, projectSettings, deleteEnv, settingsOpen, closeConfirm, conflict, extConflict, extBatch, externalPage, confirm, prompt, switchAsk, switchFail, newBranch, missingAsk, gitPage, logsPage, portFix, varsModalKey } = useStore();
   const setAddProject = useStore((s) => s.setAddProject);
+  const sidebarHidden = useStore((s) => s.sidebarHidden);
   useTheme();
   useLanguage();
   useEffect(() => {
@@ -199,6 +202,22 @@ export default function App() {
   }, []);
 
   useShortcuts();
+  // macOS: the menu bar's items without a key of their own
+  useEffect(
+    () =>
+      initMacMenu((id) => {
+        const st = useStore.getState();
+        if (id === "about") st.setSettingsOpen(true, "about");
+        else if (id === "updates") (st.setSettingsOpen(true, "about"), void useUpdate.getState().check());
+        else if (id === "add-project") st.setAddProject(true);
+        else if (!st.projectId || !st.projects.length) return;
+        else if (id === "nav-processes") st.openProcesses();
+        else if (id === "nav-logs") st.openLogs();
+        else if (id === "nav-external") st.openExternal();
+        else if (id === "nav-git") st.openGit("commit");
+      }),
+    [],
+  );
 
   if (!ready) return <div className="flex h-full items-center justify-center text-muted">{t("正在加载…")}</div>;
   if (fatal)
@@ -211,35 +230,56 @@ export default function App() {
 
   const env = view?.environments.find((e) => e.id === selectedEnv);
   const adjustEnv = adjustRepos ? view?.environments.find((e) => e.id === adjustRepos) : undefined;
+  const page = (
+    <div className={`island flex min-w-0 flex-1 ${gitPage ? "" : "overflow-hidden rounded-[10px] bg-panel"}`}>
+      {gitPage ? (
+        <GitPage key={projectId ?? ""} />
+      ) : externalPage ? (
+        <ExternalPage />
+      ) : logsPage ? (
+        <LogsPage key={projectId ?? ""} />
+      ) : env ? (
+        <Main key={env.id} env={env} />
+      ) : view ? (
+        <main className="flex flex-1 items-center justify-center text-muted">{t("这个项目里还没有可用的环境（仓库路径可能失效了）。")}</main>
+      ) : (
+        <EnvSkeleton />
+      )}
+    </div>
+  );
+  const empty = (
+    <div className="island flex min-w-0 flex-1 overflow-hidden rounded-[10px] bg-panel">
+      <EmptyState onCreate={() => setAddProject(true)} />
+    </div>
+  );
   return (
-    <div className="flex h-full flex-col bg-app">
-      <TitleBar />
-      <div className="flex min-h-0 flex-1 gap-1 px-1 pb-1">
-        {projects.length === 0 ? (
-          <div className="flex min-w-0 flex-1 overflow-hidden rounded-[10px] bg-panel">
-            <EmptyState onCreate={() => setAddProject(true)} />
+    <div className={`flex h-full bg-app ${isMac ? "flex-row" : "flex-col"}`} data-testid="app-shell">
+      {isMac ? (
+        // macOS (like Codex): the sidebar runs the full height on the window's glass, flush with its edges; the page column
+        // (toolbar on top) fills the rest. The traffic lights and the one sidebar toggle stay put in the corner (MacChrome).
+        <>
+          {projects.length > 0 && <SidebarDock />}
+          <div className="mac-content flex min-w-0 flex-1 flex-col" data-canvas={gitPage ? "" : undefined} data-flush={projects.length === 0 || sidebarHidden ? "" : undefined}>
+            <TitleBar />
+            <div className="mac-page flex min-h-0 flex-1">{projects.length === 0 ? empty : page}</div>
           </div>
-        ) : (
-          <>
-            <SidebarDock />
-            <div className={`island flex min-w-0 flex-1 ${gitPage ? "" : "overflow-hidden rounded-[10px] bg-panel"}`}>
-              {gitPage ? (
-                <GitPage key={projectId ?? ""} />
-              ) : externalPage ? (
-                <ExternalPage />
-              ) : logsPage ? (
-                <LogsPage key={projectId ?? ""} />
-              ) : env ? (
-                <Main key={env.id} env={env} />
-              ) : view ? (
-                <main className="flex flex-1 items-center justify-center text-muted">{t("这个项目里还没有可用的环境（仓库路径可能失效了）。")}</main>
-              ) : (
-                <EnvSkeleton />
-              )}
-            </div>
-          </>
-        )}
-      </div>
+          <MacChrome />
+        </>
+      ) : (
+        <>
+          <TitleBar />
+          <div className="flex min-h-0 flex-1 gap-1 px-1 pb-1">
+            {projects.length === 0 ? (
+              empty
+            ) : (
+              <>
+                <SidebarDock />
+                {page}
+              </>
+            )}
+          </div>
+        </>
+      )}
 
       {addProject && <AddProject onClose={() => setAddProject(false)} />}
       {newEnv && projectId && <NewEnvDialog />}

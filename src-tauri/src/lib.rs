@@ -30,6 +30,8 @@ pub mod gitshelf;
 pub mod gitstash;
 pub mod hints;
 pub mod launchers;
+#[cfg(target_os = "macos")]
+pub mod macos;
 pub mod model;
 pub mod notify;
 pub mod paths;
@@ -112,6 +114,9 @@ pub fn refresh_tray_texts(app: &tauri::AppHandle) {
         let _ = items.show.set_text(show);
         let _ = items.quit.set_text(quit);
     }
+    // the menu bar is in the interface language too
+    #[cfg(target_os = "macos")]
+    macos::install_menu(app);
 }
 
 fn setup_tray(app: &tauri::App) -> tauri::Result<()> {
@@ -152,6 +157,8 @@ fn setup_tray(app: &tauri::App) -> tauri::Result<()> {
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    #[cfg(target_os = "macos")]
+    macos::import_login_path();
     let mut builder = tauri::Builder::default();
     // One window per data directory. A run with its own KOVRA_HOME (tests, a second profile) is a different
     // data directory and must not hand over to, or be turned away by, the instance that uses the default one
@@ -200,11 +207,23 @@ pub fn run() {
             app.manage(commands::AppState { store, supervisor, terminals });
             app.manage(updates::UpdateState::default());
             setup_tray(app)?;
+            #[cfg(target_os = "macos")]
+            {
+                macos::install_menu(app.handle());
+                if let Some(w) = app.get_webview_window("main") {
+                    macos::install(&w);
+                }
+            }
             // started at login with 「启动后留在托盘」: no window until the tray icon is clicked
             if let Some(w) = app.get_webview_window("main").filter(|_| appinfo::started_hidden()) {
                 let _ = w.hide();
             }
             Ok(())
+        })
+        .on_menu_event(|_app, _event| {
+            // the menu bar (the tray menu has its own handler)
+            #[cfg(target_os = "macos")]
+            macos::on_menu(_app, _event.id().as_ref());
         })
         .on_window_event(|window, event| {
             if let WindowEvent::CloseRequested { api, .. } = event {
@@ -213,6 +232,7 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             commands_ext::show_system_menu,
+            commands_ext::mac_glass_info,
             commands::system_language,
             commands::list_projects,
             commands::get_project,
@@ -396,6 +416,20 @@ pub fn run() {
         .expect("error while building tauri application");
 
     app.run(|handle, event| {
+        // macOS: a click on the Dock icon brings the window back (closed to the menu bar, or minimised)
+        #[cfg(target_os = "macos")]
+        if let RunEvent::Reopen { .. } = event {
+            commands_ext::show_main_window(handle);
+        }
+        // macOS: ⌘Q in another place than the menu (the Dock's 「退出」, logging out) asks to exit without a code: stop the
+        // services first, like the menu's 「退出 Kovra」 (which ends with exit(0), a code, and passes)
+        #[cfg(target_os = "macos")]
+        if let RunEvent::ExitRequested { code: None, api, .. } = &event
+            && handle.try_state::<commands::AppState>().is_some_and(|s| s.supervisor.running_summary().count > 0)
+        {
+            api.prevent_exit();
+            commands_ext::quit_gracefully(handle);
+        }
         // Services never outlive Kovra (on Windows the job objects guarantee it even on a crash).
         if let RunEvent::Exit = event
             && let Some(state) = handle.try_state::<commands::AppState>()
