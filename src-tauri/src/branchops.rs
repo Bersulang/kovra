@@ -94,10 +94,10 @@ struct Target {
 fn locate(project: &Project, repo: &str, worktree: &str) -> Result<Target, String> {
     let r = project.repos.iter().find(|r| r.name == repo).ok_or_else(|| trf!("仓库 {repo} 不存在", "Repository {repo} does not exist"))?.clone();
     let list = git::list_worktrees(&r.path)?;
-    let n = norm_path(worktree);
+    let n = crate::paths::dir_key(worktree);
     let w = list
         .iter()
-        .find(|w| !w.bare && !w.prunable && norm_path(&w.path) == n)
+        .find(|w| !w.bare && !w.prunable && crate::paths::dir_key(&w.path) == n)
         .ok_or_else(|| trf!("{worktree} 不是 {repo} 的工作树", "{worktree} is not a worktree of {repo}"))?;
     let dir = PathBuf::from(native_path(&w.path));
     Ok(Target { repo_path: r.path, dir, worktrees: list })

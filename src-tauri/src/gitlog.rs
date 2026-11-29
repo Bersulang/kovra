@@ -4,7 +4,6 @@
 
 use crate::git;
 use crate::model::Project;
-use crate::paths::norm_path;
 use serde::{Deserialize, Serialize};
 use std::path::Path;
 
@@ -85,13 +84,14 @@ pub struct GitCommitDetail {
 /// `path` must be the directory of a repository of the project, or a worktree of one of them
 /// (checked against `git worktree list`). Returns the native path to run git in.
 pub fn authorize(project: &Project, path: &str) -> Result<String, String> {
-    let n = norm_path(path);
-    if let Some(r) = project.repos.iter().find(|r| norm_path(&r.path) == n) {
+    // the real folder, whatever the spelling (8.3 names, links): the path may come from git or from the project file
+    let n = crate::paths::dir_key(path);
+    if let Some(r) = project.repos.iter().find(|r| crate::paths::dir_key(&r.path) == n) {
         return Ok(crate::paths::native_path(&r.path));
     }
     for r in &project.repos {
         let Ok(list) = git::list_worktrees(&r.path) else { continue };
-        if let Some(w) = list.iter().find(|w| !w.bare && !w.prunable && norm_path(&w.path) == n) {
+        if let Some(w) = list.iter().find(|w| !w.bare && !w.prunable && crate::paths::dir_key(&w.path) == n) {
             return Ok(crate::paths::native_path(&w.path));
         }
     }
