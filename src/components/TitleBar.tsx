@@ -63,8 +63,11 @@ export function TitleBar() {
   return isMac ? <MacTitleBar /> : <WinTitleBar />;
 }
 
-/** The project switcher: a menu of the projects, project settings and 添加项目. */
-function ProjectMenu({ mac }: { mac?: boolean }) {
+/**
+ * The project switcher: a menu of the projects, project settings and 添加项目. On macOS it heads the open sidebar (`place:
+ * "sidebar"`, like ChatGPT / Codex) and moves to the toolbar only while the sidebar is folded away.
+ */
+export function ProjectMenu({ mac, place = "toolbar" }: { mac?: boolean; place?: "toolbar" | "sidebar" }) {
   const { projects, projectId, selectProject, setAddProject, setProjectSettings } = useStore();
   const project = projects.find((p) => p.id === projectId);
   return (
@@ -86,12 +89,14 @@ function ProjectMenu({ mac }: { mac?: boolean }) {
         { id: "add-project", label: t("添加项目"), icon: <FolderPlus size={14} />, onSelect: () => setAddProject(true) },
       ]}
       className={
-        mac
-          ? "mac-title flex h-8 max-w-[260px] shrink-0 items-center gap-2 rounded-lg px-2 text-left outline-none hover:bg-hover focus-visible:shadow-[0_0_0_3px_var(--focus)]"
-          : "flex h-7 max-w-[220px] shrink-0 items-center gap-2 rounded-md px-1.5 text-left hover:bg-hover"
+        !mac
+          ? "flex h-7 max-w-[220px] shrink-0 items-center gap-2 rounded-md px-1.5 text-left hover:bg-hover"
+          : place === "sidebar"
+            ? "mac-title flex h-9 w-full min-w-0 items-center gap-2.5 rounded-lg px-2 text-left outline-none hover:bg-hover focus-visible:shadow-[0_0_0_3px_var(--focus)]"
+            : "mac-title flex h-8 max-w-[260px] shrink-0 items-center gap-2 rounded-lg px-2 text-left outline-none hover:bg-hover focus-visible:shadow-[0_0_0_3px_var(--focus)]"
       }
     >
-      <LogoTile size={mac ? 20 : 18} />
+      <LogoTile size={mac ? (place === "sidebar" ? 22 : 20) : 18} />
       <span className={`min-w-0 truncate font-semibold ${mac ? "text-[15px] tracking-[-0.01em]" : "text-[13px]"}`} data-testid="project-name">
         {project?.name ?? t("项目")}
       </span>
@@ -113,8 +118,8 @@ export function SidebarToggle({ className }: { className: string }) {
       data-tip={sidebarHidden ? t("显示侧栏") : t("隐藏侧栏")}
       data-kbd={keys("Ctrl", "B")}
       onClick={() => setSidebarHidden(!sidebarHidden)}
-      onMouseEnter={() => sidebarHidden && peekEnter()}
-      onMouseLeave={() => sidebarHidden && peekLeave()}
+      onMouseEnter={() => !isMac && sidebarHidden && peekEnter()}
+      onMouseLeave={() => !isMac && sidebarHidden && peekLeave()}
       className={className}
     >
       <PanelLeft size={isMac ? 17 : 16} strokeWidth={isMac ? 1.75 : 2} />
@@ -131,17 +136,18 @@ function MacTitleBar() {
   const { projects, setPaletteOpen, setNewEnv, sidebarHidden } = useStore();
   const inTerm = useTermFocus();
   const has = projects.length > 0;
-  const lights = !has || sidebarHidden;
+  // with the sidebar folded away the row starts under the traffic lights and the toggle (MacChrome): it leaves room for both
+  const left = !has ? "var(--mac-lights-end)" : sidebarHidden ? "var(--mac-chrome-end)" : "14px";
   return (
     <div
       role="banner"
       data-testid="titlebar"
-      className="flex shrink-0 select-none items-center gap-2 pr-[var(--mac-inset)]"
-      style={{ height: "var(--mac-toolbar)", paddingLeft: lights ? 84 : 10 }}
+      className="mac-toolbar flex shrink-0 select-none items-center gap-2 pr-[var(--mac-inset)]"
+      style={{ height: "var(--mac-toolbar)", paddingLeft: left }}
       {...dragProps()}
     >
-      {has && sidebarHidden && <SidebarToggle className="mac-icon-btn shrink-0" />}
-      {has && <ProjectMenu mac />}
+      {/* the project heads the sidebar while it is open; folded away, it reads as the window's title here */}
+      {has && sidebarHidden && <ProjectMenu mac />}
       <span className="min-w-0 flex-1" />
       {has && (
         <button type="button" className="mac-capsule shrink-0 text-[13px]" title={t("新建环境 ({keys})", { keys: keys("Ctrl", "N") })} aria-label={t("新建环境")} data-testid="new-env-btn" onClick={() => setNewEnv(true)}>
@@ -164,6 +170,20 @@ function MacTitleBar() {
           </span>
         </button>
       )}
+    </div>
+  );
+}
+
+/**
+ * macOS: the window's own corner, like Codex: the traffic lights (drawn by the system) and, right after them, the one sidebar
+ * toggle. It is fixed: it never moves whether the sidebar is open, folded away or sliding, so there is never a second toggle
+ * to hit. The strip drags the window like a title bar.
+ */
+export function MacChrome() {
+  const has = useStore((s) => s.projects.length > 0);
+  return (
+    <div data-testid="mac-chrome" className="fixed left-0 top-0 z-[35] flex select-none items-center" style={{ height: "var(--mac-toolbar)", paddingLeft: "var(--mac-lights-end)" }} {...dragProps()}>
+      {has && <SidebarToggle className="mac-icon-btn" />}
     </div>
   );
 }

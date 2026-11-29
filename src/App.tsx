@@ -15,7 +15,7 @@ import { NewEnvDialog } from "./components/NewEnvDialog";
 import { ProjectSettingsDialog } from "./components/ProjectSettings";
 import { SettingsDialog } from "./components/SettingsDialog";
 import { SidebarDock } from "./components/SidebarDock";
-import { TitleBar } from "./components/TitleBar";
+import { MacChrome, TitleBar } from "./components/TitleBar";
 import { LogsPage } from "./components/LogsPage";
 import { PortConflictDialog } from "./components/PortConflictDialog";
 import { EffectiveVarsModal } from "./components/VarsTab";
@@ -255,15 +255,15 @@ export default function App() {
   return (
     <div className={`flex h-full bg-app ${isMac ? "flex-row" : "flex-col"}`} data-testid="app-shell">
       {isMac ? (
-        // macOS: the sidebar pane runs the full height (the traffic lights live in it), the toolbar and the page sit to its right
+        // macOS (like Codex): the sidebar runs the full height on the window's glass, flush with its edges; the page column
+        // (toolbar on top) fills the rest. The traffic lights and the one sidebar toggle stay put in the corner (MacChrome).
         <>
           {projects.length > 0 && <SidebarDock />}
-          <div className="flex min-w-0 flex-1 flex-col">
+          <div className="mac-content flex min-w-0 flex-1 flex-col" data-canvas={gitPage ? "" : undefined} data-flush={projects.length === 0 || sidebarHidden ? "" : undefined}>
             <TitleBar />
-            <div className="flex min-h-0 flex-1 gap-[var(--mac-inset)] pb-[var(--mac-inset)] pr-[var(--mac-inset)]" style={{ paddingLeft: projects.length === 0 || sidebarHidden ? "var(--mac-inset)" : 0 }}>
-              {projects.length === 0 ? empty : page}
-            </div>
+            <div className="mac-page flex min-h-0 flex-1">{projects.length === 0 ? empty : page}</div>
           </div>
+          <MacChrome />
         </>
       ) : (
         <>

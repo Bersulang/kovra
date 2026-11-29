@@ -7,14 +7,13 @@ import { platformInfo } from "./format";
  * (layout in the components, colours / materials in mac.css), so the Windows build never changes.
  *
  * `data-glass` says what the window has behind the page:
- *  - `liquid`   macOS 26+: native Liquid Glass under the sidebar, vibrancy everywhere else (the page leaves both transparent)
- *  - `vibrancy` older macOS: vibrancy behind the page, the page draws the sidebar pane itself
+ *  - `vibrancy` the native window: vibrancy behind the page (the sidebar is transparent: it is the window's glass)
  *  - `sim`      a browser preview (`?glass=sim`): a wallpaper stands in for the desktop, CSS draws all the glass
  *  - `none`     no native window (the mock UI in a browser): opaque surfaces
  */
 export const isMac = platformInfo().isMac;
 
-export type Glass = "liquid" | "vibrancy" | "sim" | "none";
+export type Glass = "vibrancy" | "sim" | "none";
 
 let glass: Glass = "none";
 export const glassKind = () => glass;
@@ -25,32 +24,20 @@ export function initPlatform() {
   if (!isMac) return;
   root.dataset.platform = "mac";
   const q = new URLSearchParams(window.location.search).get("glass");
-  glass = isTauri ? "vibrancy" : q === "sim" || q === "liquid" || q === "vibrancy" ? "sim" : "none";
+  glass = isTauri ? "vibrancy" : q === "sim" ? "sim" : "none";
   root.dataset.glass = glass;
   if (!isTauri) return;
   void (async () => {
     try {
       const { invoke } = await import("@tauri-apps/api/core");
-      const info = await invoke<{ vibrancy: boolean; liquid: boolean; osMajor: number }>("mac_glass_info");
-      glass = info.liquid ? "liquid" : info.vibrancy ? "vibrancy" : "none";
+      const info = await invoke<{ vibrancy: boolean; osMajor: number }>("mac_glass_info");
+      glass = info.vibrancy ? "vibrancy" : "none";
       root.dataset.glass = glass;
       root.dataset.os = String(info.osMajor);
-      window.dispatchEvent(new Event("kovra-glass"));
     } catch {
       /* an older backend: keep the CSS-drawn glass */
     }
   })();
-}
-
-/** The sidebar pane's box (page px) for the native Liquid Glass under it, or null while it is folded away. */
-export async function syncSidebarGlass(rect: { x: number; y: number; w: number; h: number; radius: number } | null) {
-  if (!isTauri || glass !== "liquid") return;
-  try {
-    const { invoke } = await import("@tauri-apps/api/core");
-    await invoke("mac_set_glass", { rect });
-  } catch {
-    /* the glass stays where it was */
-  }
 }
 
 /** Menu bar items arrive as the key press they stand for, so that a menu item and its shortcut share one code path. */
