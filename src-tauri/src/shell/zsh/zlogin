@@ -1,0 +1,5 @@
+if [[ -f "$__kovra_user/.zlogin" ]]; then
+  __kovra_here="$ZDOTDIR"; ZDOTDIR="$__kovra_user"; . "$__kovra_user/.zlogin"; ZDOTDIR="$__kovra_here"; unset __kovra_here
+fi
+# from here on the shell is the user's: what it starts reads their files, not these
+ZDOTDIR="$__kovra_user"; unset __kovra_user KOVRA_USER_ZDOTDIR

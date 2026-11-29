@@ -100,6 +100,8 @@ npm run dev:app            # dev mode: data in ~/.kovra-dev, never touching an i
 npm run tauri build        # release: Windows NSIS installer under src-tauri/target/release/bundle/
 ```
 
+On macOS you only need the Xcode command line tools (`xcode-select --install`), Node.js (≥ 22.18: `npm run test:logic` runs .ts files directly) and Rust (`brew install rustup && rustup default stable`). `npm run tauri build` makes `Kovra.app` and a `.dmg`; add `-- --target universal-apple-darwin` for a universal (Apple silicon + Intel) build. The Mac look (glass, traffic lights, menu bar) lives in `src/mac.css`, `src/lib/platform.ts` and `src-tauri/src/macos.rs`.
+
 The checks to run before opening a PR are in [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## Contributing

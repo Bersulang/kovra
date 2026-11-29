@@ -1,0 +1,20 @@
+if [[ -f "$__kovra_user/.zshrc" ]]; then
+  __kovra_here="$ZDOTDIR"; ZDOTDIR="$__kovra_user"; . "$__kovra_user/.zshrc"; ZDOTDIR="$__kovra_here"; unset __kovra_here
+fi
+# VS Code style OSC 633: A prompt start, B prompt end, E;<base64 command>, C output start, D;<exit code> command end
+__kovra_osc() { printf '\033]633;%s\007' "$1"; }
+typeset -g __kovra_ran=0
+__kovra_precmd() {
+  local c=$?
+  if (( __kovra_ran )); then __kovra_ran=0; __kovra_osc "D;$c"; fi
+  __kovra_osc A
+}
+# last of the prompt hooks: a theme that rebuilds PS1 every prompt still ends with the marker
+__kovra_mark() { [[ "$PS1" == *$'\e]633;B'* ]] || PS1="${PS1}%{"$'\e]633;B\a'"%}"; }
+__kovra_preexec() {
+  __kovra_ran=1
+  __kovra_osc "E;$(printf '%s' "$1" | base64 | tr -d '\r\n')"
+  __kovra_osc C
+}
+precmd_functions=(__kovra_precmd ${precmd_functions[@]} __kovra_mark)
+preexec_functions+=(__kovra_preexec)

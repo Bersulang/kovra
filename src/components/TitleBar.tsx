@@ -4,6 +4,7 @@ import { useTermFocus } from "../lib/hooks";
 import { keys } from "../lib/format";
 import { useStore } from "../lib/store";
 import { closeWindow, hasWindowControls, minimize, showSystemMenu, startDragging, toggleMaximize, watchMaximized } from "../lib/window";
+import { isMac } from "../lib/platform";
 import { Button } from "./Button";
 import { LogoTile } from "./Logo";
 import { MenuButton } from "./Menu";
@@ -11,7 +12,7 @@ import { peekEnter, peekLeave } from "./SidebarDock";
 import { t } from "../lib/i18n";
 
 /** Mouse down on empty bar space drags the window, a double click maximises / restores it (buttons and fields are left alone). */
-function dragProps() {
+export function dragProps() {
   if (!hasWindowControls) return {};
   return {
     onMouseDown: (e: React.MouseEvent) => {
@@ -59,6 +60,115 @@ function WindowControls() {
  * Tauri, the window buttons. It is a div with role=banner (the pages keep the first header element).
  */
 export function TitleBar() {
+  return isMac ? <MacTitleBar /> : <WinTitleBar />;
+}
+
+/** The project switcher: a menu of the projects, project settings and 添加项目. */
+function ProjectMenu({ mac }: { mac?: boolean }) {
+  const { projects, projectId, selectProject, setAddProject, setProjectSettings } = useStore();
+  const project = projects.find((p) => p.id === projectId);
+  return (
+    <MenuButton
+      label={t("切换项目")}
+      align="start"
+      items={[
+        ...projects.map((p) => ({
+          id: `p-${p.id}`,
+          label: p.name,
+          icon: p.id === projectId ? <Check size={14} /> : undefined,
+          onSelect: () => {
+            if (p.id === projectId) return;
+            useStore.getState().guard(() => void selectProject(p.id));
+          },
+        })),
+        { separator: true },
+        { id: "project-settings", label: t("项目设置"), icon: <SquarePen size={14} />, onSelect: () => setProjectSettings(true) },
+        { id: "add-project", label: t("添加项目"), icon: <FolderPlus size={14} />, onSelect: () => setAddProject(true) },
+      ]}
+      className={
+        mac
+          ? "mac-title flex h-8 max-w-[260px] shrink-0 items-center gap-2 rounded-lg px-2 text-left outline-none hover:bg-hover focus-visible:shadow-[0_0_0_3px_var(--focus)]"
+          : "flex h-7 max-w-[220px] shrink-0 items-center gap-2 rounded-md px-1.5 text-left hover:bg-hover"
+      }
+    >
+      <LogoTile size={mac ? 20 : 18} />
+      <span className={`min-w-0 truncate font-semibold ${mac ? "text-[15px] tracking-[-0.01em]" : "text-[13px]"}`} data-testid="project-name">
+        {project?.name ?? t("项目")}
+      </span>
+      <span className="sr-only">{project ? t("{reposCount} 个仓库", { reposCount: project.repos.length }) : ""}</span>
+      <ChevronDown size={13} className="shrink-0 text-faint" />
+    </MenuButton>
+  );
+}
+
+/** Show / hide the sidebar (⌘B); while it is hidden, resting on it lets the sidebar float in. */
+export function SidebarToggle({ className }: { className: string }) {
+  const { sidebarHidden, setSidebarHidden } = useStore();
+  return (
+    <button
+      type="button"
+      data-testid="sidebar-toggle"
+      aria-label={sidebarHidden ? t("显示侧栏") : t("隐藏侧栏")}
+      aria-pressed={!sidebarHidden}
+      data-tip={sidebarHidden ? t("显示侧栏") : t("隐藏侧栏")}
+      data-kbd={keys("Ctrl", "B")}
+      onClick={() => setSidebarHidden(!sidebarHidden)}
+      onMouseEnter={() => sidebarHidden && peekEnter()}
+      onMouseLeave={() => sidebarHidden && peekLeave()}
+      className={className}
+    >
+      <PanelLeft size={isMac ? 17 : 16} strokeWidth={isMac ? 1.75 : 2} />
+    </button>
+  );
+}
+
+/**
+ * macOS: a unified toolbar right of the sidebar. The traffic lights belong to the sidebar pane; while the sidebar is folded away
+ * they sit at the start of this row, so the row leaves room for them. The project reads as the window's title, the actions
+ * are glass capsules on the right (where a Mac toolbar puts search).
+ */
+function MacTitleBar() {
+  const { projects, setPaletteOpen, setNewEnv, sidebarHidden } = useStore();
+  const inTerm = useTermFocus();
+  const has = projects.length > 0;
+  const lights = !has || sidebarHidden;
+  return (
+    <div
+      role="banner"
+      data-testid="titlebar"
+      className="flex shrink-0 select-none items-center gap-2 pr-[var(--mac-inset)]"
+      style={{ height: "var(--mac-toolbar)", paddingLeft: lights ? 84 : 10 }}
+      {...dragProps()}
+    >
+      {has && sidebarHidden && <SidebarToggle className="mac-icon-btn shrink-0" />}
+      {has && <ProjectMenu mac />}
+      <span className="min-w-0 flex-1" />
+      {has && (
+        <button type="button" className="mac-capsule shrink-0 text-[13px]" title={t("新建环境 ({keys})", { keys: keys("Ctrl", "N") })} aria-label={t("新建环境")} data-testid="new-env-btn" onClick={() => setNewEnv(true)}>
+          <Plus size={14} strokeWidth={2.2} /> <span className="lbl">{t("新建环境")}</span>
+        </button>
+      )}
+      {has && (
+        <button
+          type="button"
+          data-testid="palette-trigger"
+          aria-label={t("搜索或执行命令")}
+          onClick={() => setPaletteOpen(true)}
+          className="mac-capsule w-[280px] min-w-0 shrink text-left max-[1000px]:w-[200px]"
+          style={{ color: "var(--chrome-muted)" }}
+        >
+          <Search size={14} className="shrink-0" />
+          <span className="min-w-0 flex-1 truncate">{t("搜索或执行命令")}</span>
+          <span className="shrink-0 text-[12px] tracking-[0.04em]" data-testid="palette-keys">
+            {inTerm ? keys("Ctrl", "Shift", "P") : keys("Ctrl", "K")}
+          </span>
+        </button>
+      )}
+    </div>
+  );
+}
+
+function WinTitleBar() {
   const { projects, projectId, selectProject, setAddProject, setProjectSettings, setPaletteOpen, setNewEnv, sidebarHidden, setSidebarHidden } = useStore();
   const project = projects.find((p) => p.id === projectId);
   const inTerm = useTermFocus();

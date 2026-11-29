@@ -15,6 +15,8 @@ import { contextProps, useMenu } from "./Menu";
 import { envMenu, promptRenameEnv } from "./menus";
 import { Skeleton } from "./ui";
 import { t } from "../lib/i18n";
+import { isMac } from "../lib/platform";
+import { SidebarToggle, dragProps } from "./TitleBar";
 
 const KBD = "ml-auto shrink-0 rounded-[4px] border border-line2 px-[5px] text-[11px] leading-[16px] text-faint";
 const NAV = "flex h-7 w-full items-center gap-2 rounded-md px-2.5 text-left outline-none focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-[var(--focus)]";
@@ -72,6 +74,12 @@ export function Sidebar() {
 
   return (
     <aside ref={side} onKeyDown={onKey} className="flex h-full w-full flex-col overflow-hidden rounded-[10px] bg-side px-1.5 py-2" data-testid="sidebar">
+      {isMac && (
+        // the traffic lights sit on the left of this row (drawn by the system); the row drags the window like a title bar
+        <div className="-mx-1 flex h-[44px] shrink-0 items-center justify-end" data-testid="sidebar-titlebar" {...dragProps()}>
+          <SidebarToggle className="mac-icon-btn" />
+        </div>
+      )}
       <nav aria-label={t("页面")} className="flex flex-col gap-px">
         <button type="button" data-nav data-testid="nav-processes" aria-current={home ? "page" : undefined} onClick={() => openProcesses()} className={`${NAV} ${home ? "bg-sel" : "hover:bg-hover"}`}>
           <Workflow size={15} className="shrink-0 text-muted" />

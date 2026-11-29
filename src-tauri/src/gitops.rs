@@ -783,7 +783,21 @@ pub fn move_to_trash(paths: &[PathBuf]) -> Result<(), String> {
     Ok(())
 }
 
-#[cfg(not(windows))]
+/// macOS: `NSFileManager.trashItemAtURL`, the Finder's own 「移到废纸篓」 (「放回原处」 works afterwards).
+#[cfg(target_os = "macos")]
+pub fn move_to_trash(paths: &[PathBuf]) -> Result<(), String> {
+    use objc2_foundation::{NSFileManager, NSString, NSURL};
+    let fm = NSFileManager::defaultManager();
+    for p in paths {
+        let url = NSURL::fileURLWithPath(&NSString::from_str(&p.to_string_lossy()));
+        if let Err(e) = fm.trashItemAtURL_resultingItemURL_error(&url, None) {
+            return Err(trf!("无法移到废纸篓：{}（{}）", "Couldn't move to the Trash: {} ({})", p.display(), e.localizedDescription()));
+        }
+    }
+    Ok(())
+}
+
+#[cfg(not(any(windows, target_os = "macos")))]
 pub fn move_to_trash(paths: &[PathBuf]) -> Result<(), String> {
     if paths.is_empty() {
         return Ok(());
@@ -1595,6 +1609,11 @@ u UU N... 100644 100644 100644 100644 a b c both.txt\0\
         std::fs::write(p.join("hooks_pre-commit"), "#!/bin/sh\necho 'lint failed: no tabs please' >&2\nexit 1\n").unwrap();
         let hook = p.join(".git/hooks/pre-commit");
         std::fs::copy(p.join("hooks_pre-commit"), &hook).unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&hook, std::fs::Permissions::from_mode(0o755)).unwrap();
+        }
         std::fs::remove_file(p.join("hooks_pre-commit")).unwrap();
         std::fs::write(p.join("a.txt"), "a2\n").unwrap();
         let o = commit(&d(p), &req("try", files(&["a.txt"])), None, None).unwrap();

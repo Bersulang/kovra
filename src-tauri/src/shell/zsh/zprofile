@@ -1,0 +1,3 @@
+if [[ -f "$__kovra_user/.zprofile" ]]; then
+  __kovra_here="$ZDOTDIR"; ZDOTDIR="$__kovra_user"; . "$__kovra_user/.zprofile"; ZDOTDIR="$__kovra_here"; unset __kovra_here
+fi

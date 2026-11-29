@@ -359,12 +359,13 @@ input:not([type="checkbox"]):not([type="radio"]):focus-visible, textarea:focus-v
 [role="dialog"]:focus-visible, [role="menu"]:focus-visible, [role="listbox"]:focus-visible { outline: none; }   /* fields show focus with their own border */
 
 /* scrollbars (WebView2 / Chromium on Windows): 10px hit area, 4px visible thumb at rest, 6px on hover.
-   When ::-webkit-scrollbar is styled Chromium ignores scrollbar-width / scrollbar-color, so pick ONE: this draft uses ::-webkit-*. */
-*::-webkit-scrollbar { width: 10px; height: 10px; }
-*::-webkit-scrollbar-track { background: transparent; }
-*::-webkit-scrollbar-thumb { background: color-mix(in srgb, var(--text) 20%, transparent); border-radius: 10px; border: 3px solid transparent; background-clip: content-box; }
-*::-webkit-scrollbar-thumb:hover { background: color-mix(in srgb, var(--text) 38%, transparent); border-width: 2px; background-clip: content-box; }
-*::-webkit-scrollbar-corner { background: transparent; }
+   When ::-webkit-scrollbar is styled Chromium ignores scrollbar-width / scrollbar-color, so pick ONE: this draft uses ::-webkit-*.
+   macOS keeps the system's overlay scrollbars (mac.css), so these are scoped to the other systems. */
+:root:not([data-platform="mac"]) *::-webkit-scrollbar { width: 10px; height: 10px; }
+:root:not([data-platform="mac"]) *::-webkit-scrollbar-track { background: transparent; }
+:root:not([data-platform="mac"]) *::-webkit-scrollbar-thumb { background: color-mix(in srgb, var(--text) 20%, transparent); border-radius: 10px; border: 3px solid transparent; background-clip: content-box; }
+:root:not([data-platform="mac"]) *::-webkit-scrollbar-thumb:hover { background: color-mix(in srgb, var(--text) 38%, transparent); border-width: 2px; background-clip: content-box; }
+:root:not([data-platform="mac"]) *::-webkit-scrollbar-corner { background: transparent; }
 
 /* checkbox / radio: the NATIVE input, restyled (appearance: none). No markup change, so every existing and future checkbox gets it,
    and Playwright's check() / isChecked() / getByRole("checkbox") keep working (a hidden-input + span design would break them).
@@ -643,9 +644,9 @@ body:has([role="dialog"][aria-modal="true"]) [data-testid="toasts"] { z-index: 4
 .xterm-host { width: 100%; height: 100%; }
 .xterm-host .xterm { height: 100%; }
 .xterm .xterm-viewport { background-color: transparent !important; }
-.xterm-host .xterm-viewport::-webkit-scrollbar { width: 10px; }
-.xterm-host .xterm-viewport::-webkit-scrollbar-thumb { background: color-mix(in srgb, var(--term-text) 22%, transparent); border-radius: 5px; }
-.xterm-host .xterm-viewport::-webkit-scrollbar-thumb:hover { background: color-mix(in srgb, var(--term-text) 38%, transparent); }
+:root:not([data-platform="mac"]) .xterm-host .xterm-viewport::-webkit-scrollbar { width: 10px; }
+:root:not([data-platform="mac"]) .xterm-host .xterm-viewport::-webkit-scrollbar-thumb { background: color-mix(in srgb, var(--term-text) 22%, transparent); border-radius: 5px; }
+:root:not([data-platform="mac"]) .xterm-host .xterm-viewport::-webkit-scrollbar-thumb:hover { background: color-mix(in srgb, var(--term-text) 38%, transparent); }
 /* an error line: the whole row, tinted (the text stays readable beneath it) */
 .xterm-decoration.err-deco {
   width: 100% !important;

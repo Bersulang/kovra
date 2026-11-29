@@ -52,6 +52,17 @@ pub fn which(name: &str) -> Option<PathBuf> {
 }
 
 pub fn vscode() -> Option<PathBuf> {
+    // macOS: the `code` command is optional (「Shell Command: Install 'code' command in PATH」); the app always carries it
+    #[cfg(target_os = "macos")]
+    if which("code").is_none() {
+        let home = std::env::var("HOME").unwrap_or_default();
+        for app in ["/Applications/Visual Studio Code.app", &format!("{home}/Applications/Visual Studio Code.app")] {
+            let p = PathBuf::from(app).join("Contents/Resources/app/bin/code");
+            if p.is_file() {
+                return Some(p);
+            }
+        }
+    }
     which("code")
 }
 
