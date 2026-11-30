@@ -42,10 +42,17 @@ struct Progress {
 
 fn builder(app: &AppHandle) -> tauri_plugin_updater::UpdaterBuilder {
     let exit = app.clone();
+    // Windows only: the updater calls this, starts the installer with ShellExecute and calls exit(0)
     app.updater_builder().timeout(CHECK_TIMEOUT).on_before_exit(move || {
         // the installer replaces the program files and the process ends right after this: no service may outlive it
         if let Some(state) = exit.try_state::<AppState>() {
             state.supervisor.kill_all_now();
+        }
+        // the installer must not be in Kovra's kill-on-close job, or Windows ends it together with Kovra, halfway through
+        // (tests/update_handover.rs)
+        #[cfg(windows)]
+        if !crate::process::job::let_new_processes_out() {
+            eprintln!("update: could not let the installer out of Kovra's job");
         }
     })
 }
@@ -82,7 +89,9 @@ pub async fn check_update(app: AppHandle, state: State<'_, UpdateState>) -> CmdR
 }
 
 /// Download the update found by the last `check_update` (with `update-progress` events), verify its signature and
-/// start the installer; on Windows the installer runs passively, keeps the data, relaunches Kovra and this process ends.
+/// install it. On Windows the installer runs passively, keeps the data and relaunches Kovra, and this process ends inside
+/// `download_and_install`. On macOS the new .app has replaced the old one in place when it returns, but the old code is
+/// still running: Kovra restarts itself into the new version (`RunEvent::Exit` stops the services first).
 #[tauri::command]
 pub async fn install_update(app: AppHandle, state: State<'_, UpdateState>) -> CmdResult<()> {
     if state.installing.swap(true, Ordering::SeqCst) {
@@ -90,7 +99,11 @@ pub async fn install_update(app: AppHandle, state: State<'_, UpdateState>) -> Cm
     }
     let result = run_install(&app, &state).await;
     state.installing.store(false, Ordering::SeqCst);
-    result
+    result?;
+    #[cfg(not(windows))]
+    app.restart();
+    #[cfg(windows)]
+    Ok(())
 }
 
 async fn run_install(app: &AppHandle, state: &UpdateState) -> CmdResult<()> {

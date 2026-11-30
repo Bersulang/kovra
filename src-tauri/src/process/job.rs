@@ -10,35 +10,60 @@
 
 use std::sync::OnceLock;
 
+/// The handle of Kovra's own kill-on-close job (as an integer, so it can live in a static), `None` when joining failed.
+#[cfg(windows)]
+static JOINED: OnceLock<Option<usize>> = OnceLock::new();
+#[cfg(unix)]
 static JOINED: OnceLock<bool> = OnceLock::new();
+
+#[cfg(windows)]
+fn set_job_limits(job: usize, flags: u32) -> bool {
+    use std::ffi::c_void;
+    use windows_sys::Win32::System::JobObjects::{JOBOBJECT_EXTENDED_LIMIT_INFORMATION, JobObjectExtendedLimitInformation, SetInformationJobObject};
+    // SAFETY: plain Win32 call on a job handle this process owns and never closes.
+    unsafe {
+        let mut info: JOBOBJECT_EXTENDED_LIMIT_INFORMATION = std::mem::zeroed();
+        info.BasicLimitInformation.LimitFlags = flags;
+        SetInformationJobObject(
+            job as _,
+            JobObjectExtendedLimitInformation,
+            &info as *const _ as *const c_void,
+            std::mem::size_of::<JOBOBJECT_EXTENDED_LIMIT_INFORMATION>() as u32,
+        ) != 0
+    }
+}
 
 /// Join the kill-on-close job (once per process). `false`: not possible here (the process is in a job that does not allow it).
 #[cfg(windows)]
 pub fn join_kill_on_close_job() -> bool {
-    use std::ffi::c_void;
-    use windows_sys::Win32::System::JobObjects::{
-        AssignProcessToJobObject, CreateJobObjectW, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE, JOBOBJECT_EXTENDED_LIMIT_INFORMATION,
-        JobObjectExtendedLimitInformation, SetInformationJobObject,
-    };
+    use windows_sys::Win32::System::JobObjects::{AssignProcessToJobObject, CreateJobObjectW, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE};
     use windows_sys::Win32::System::Threading::GetCurrentProcess;
-    *JOINED.get_or_init(|| {
-        // SAFETY: plain Win32 calls; the job handle is deliberately kept for the life of the process.
-        unsafe {
-            let job = CreateJobObjectW(std::ptr::null(), std::ptr::null());
-            if job.is_null() {
-                return false;
+    JOINED
+        .get_or_init(|| {
+            // SAFETY: plain Win32 calls; the job handle is deliberately kept for the life of the process.
+            unsafe {
+                let job = CreateJobObjectW(std::ptr::null(), std::ptr::null());
+                if job.is_null() {
+                    return None;
+                }
+                let job = job as usize;
+                (set_job_limits(job, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE) && AssignProcessToJobObject(job as _, GetCurrentProcess()) != 0).then_some(job)
             }
-            let mut info: JOBOBJECT_EXTENDED_LIMIT_INFORMATION = std::mem::zeroed();
-            info.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
-            let set = SetInformationJobObject(
-                job,
-                JobObjectExtendedLimitInformation,
-                &info as *const _ as *const c_void,
-                std::mem::size_of::<JOBOBJECT_EXTENDED_LIMIT_INFORMATION>() as u32,
-            );
-            set != 0 && AssignProcessToJobObject(job, GetCurrentProcess()) != 0
-        }
-    })
+        })
+        .is_some()
+}
+
+/// Right before Kovra hands over to the update installer and exits: what Kovra starts **from now on** is not in the job.
+/// Without this the installer would be in the job too, and Windows would end it the moment Kovra exits — halfway through
+/// replacing Kovra's files, which leaves Kovra uninstalled. What is already in the job (services, terminals, WebView2)
+/// still ends with Kovra. `false`: Kovra is not in its job (nothing to do), or Windows refused.
+#[cfg(windows)]
+pub fn let_new_processes_out() -> bool {
+    use windows_sys::Win32::System::JobObjects::{JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE, JOB_OBJECT_LIMIT_SILENT_BREAKAWAY_OK};
+    match JOINED.get().copied().flatten() {
+        Some(job) => set_job_limits(job, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE | JOB_OBJECT_LIMIT_SILENT_BREAKAWAY_OK),
+        None => false,
+    }
 }
 
 /// Unix has no kill-on-close job. Its stand-in is a **reaper**: a small `sh` started once, in a process group of its own, that
