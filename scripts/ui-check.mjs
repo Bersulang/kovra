@@ -743,7 +743,7 @@ try {
     await btn.click();
     const d = dlg(pg, "设置");
     const tabs = (await d.getByRole("tab").allInnerTexts()).map((x) => x.trim());
-    ok(tabs.join(",") === "通用,终端,Git,数据,关于", `five sections: ${tabs.join(" / ")}`);
+    ok(tabs.join(",") === "通用,终端,Git,AI 工具,数据,关于", `six sections: ${tabs.join(" / ")}`);
     ok((await d.getByRole("button", { name: "完成" }).count()) === 0, "no 完成: every change is saved at once, ✕ closes");
     ok((await d.getByRole("tab", { name: "通用" }).getAttribute("aria-selected")) === "true", "it opens on 通用");
     // the arrow keys move between the sections
@@ -7464,6 +7464,58 @@ try {
     await dlg(offp, "设置").getByRole("switch", { name: "自动检查更新" }).click();
     await offp.waitForTimeout(3500);
     ok((await offp.getByTestId("settings-fresh").count()) === 0, "with 自动检查更新 off, nothing is checked in the background");
+  });
+
+  // ---- 设置 → AI 工具: the kovra command line, the local API, MCP for AI coding tools, a text for AGENTS.md ----------
+  await section(async () => {
+    const ctx = await mkctx({ viewport: { width: 1200, height: 760 }, locale: "zh-CN", permissions: ["clipboard-read", "clipboard-write"] });
+    const pg = await ctx.newPage();
+    pg.setDefaultTimeout(Number(process.env.UI_TIMEOUT ?? 15000));
+    await pg.goto(`${base}/?env=682-login&open=settings&platform=windows`);
+    await pg.waitForTimeout(900);
+    const d = dlg(pg, "设置");
+    const aiTab = d.getByRole("tab", { name: "AI 工具" });
+    ok((await aiTab.count()) === 1 && (await aiTab.getAttribute("data-settings-tab")) === "ai", "设置 has an AI 工具 section (ai)");
+    await aiTab.click();
+    const ai = d.getByTestId("settings-ai");
+    await ai.getByTestId("ai-cli-path").filter({ hasText: "已安装" }).waitFor({ timeout: 3000 });
+    ok((await ai.getByTestId("ai-cli").count()) === 1 && (await ai.getByTestId("ai-mcp").count()) === 1 && (await ai.getByTestId("ai-snippet").count()) === 1, "three cards: 命令行, 接入 AI 编程工具, 给 agent 的说明");
+    const cli = await text(ai.getByTestId("ai-cli"));
+    ok(/已安装/.test(cli) && /bin\\kovra\.exe/.test(cli) && /已加入 PATH/.test(cli), "命令行: installed, its path, and on PATH");
+    ok(/运行中 · 127\.0\.0\.1:51234/.test(await text(ai.getByTestId("ai-api"))), "本地接口: running, with its port");
+    ok((await ai.getByTestId("ai-docs").count()) === 1 && /完整用法/.test(await text(ai.getByTestId("ai-docs"))), "完整用法 links to the docs");
+    const mcp = await text(ai.getByTestId("ai-mcp"));
+    ok(mcp.includes("claude mcp add --scope user kovra -- kovra mcp") && mcp.includes("codex mcp add kovra -- kovra mcp") && /"mcpServers"/.test(mcp) && /~\/\.cursor\/mcp\.json/.test(mcp), "the Claude Code, Codex and Cursor setups are shown");
+    ok((await ai.getByTestId("ai-mcp-needs-cli").count()) === 0, "with the command line installed there is no 需要先安装");
+    ok((await text(ai.getByTestId("agent-snippet"))).startsWith("## 开发服务（Kovra）"), "the AGENTS.md text is in Chinese");
+    // 复制: 已复制 for a moment, and the clipboard has the command
+    const copy = ai.getByTestId("copy-claude");
+    ok((await text(copy)).trim() === "复制", "each setup has 复制");
+    await copy.click();
+    await pg.waitForTimeout(150);
+    ok((await text(copy)).trim() === "已复制" && (await pg.evaluate(() => navigator.clipboard.readText())) === "claude mcp add --scope user kovra -- kovra mcp", "复制 turns into 已复制 and the clipboard has the command");
+    await pg.waitForTimeout(1700);
+    ok((await text(copy)).trim() === "复制", "and turns back after a moment");
+    await ai.getByTestId("copy-snippet").click();
+    await pg.waitForTimeout(150);
+    ok((await pg.evaluate(() => navigator.clipboard.readText())).startsWith("## 开发服务（Kovra）") && /已复制/.test(await text(ai.getByTestId("copy-snippet"))), "the AGENTS.md text is copied whole");
+
+    // a build without the command line, the local API not started
+    const none = await open("env=682-login&open=settings&stab=ai&cli=none");
+    const nai = dlg(none, "设置").getByTestId("settings-ai");
+    await nai.getByTestId("ai-cli-path").filter({ hasText: "这个版本没有附带命令行" }).waitFor({ timeout: 3000 });
+    ok(/没有启动/.test(await text(nai.getByTestId("ai-api"))) && /需要先安装带命令行的 Kovra/.test(await text(nai.getByTestId("ai-mcp-needs-cli"))), "cli=none: 没有附带命令行（开发版）, 本地接口 没有启动, and MCP says it needs the command line");
+    const off = await open("env=682-login&open=settings&stab=ai&cli=offpath");
+    await dlg(off, "设置").getByTestId("ai-cli-onpath").filter({ hasText: "不在 PATH 中" }).waitFor({ timeout: 3000 });
+    ok(true, "cli=offpath: 不在 PATH 中, with how to run it");
+
+    // English: the section's name and the English text for AGENTS.md
+    const en = await open("env=682-login&open=settings&lang=en");
+    const ed = dlg(en, "Settings");
+    ok((await ed.getByRole("tab", { name: "AI tools" }).count()) === 1, "in English the section reads AI tools");
+    await ed.getByRole("tab", { name: "AI tools" }).click();
+    const enSnip = await text(ed.getByTestId("agent-snippet"));
+    ok(enSnip.startsWith("## Dev services (Kovra)") && !/[\u4e00-\u9fff]/.test(await text(ed.getByTestId("settings-ai"))), "and its AGENTS.md text starts with ## Dev services (Kovra), with no Chinese left");
   });
 
 } finally {

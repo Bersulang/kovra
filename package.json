@@ -10,6 +10,7 @@
     "build": "tsc && vite build",
     "preview": "vite preview",
     "tauri": "tauri",
+    "build:cli": "cargo build --release -p kovra-cli --manifest-path src-tauri/Cargo.toml && node scripts/copy-cli.mjs",
     "dev:app": "node scripts/dev-app.mjs",
     "screenshot": "node scripts/screenshot.mjs",
     "check:ui": "node scripts/ui-check.mjs",

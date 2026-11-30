@@ -86,7 +86,7 @@ export interface ToastItem {
 }
 
 /** The tabs of a service page. */
-export type SettingsTab = "general" | "terminal" | "git" | "data" | "about";
+export type SettingsTab = "general" | "terminal" | "git" | "ai" | "data" | "about";
 export type ServiceTab = "logs" | "terminal" | "settings";
 export type TermColor = "blue" | "green" | "amber" | "purple" | "red";
 

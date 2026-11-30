@@ -84,6 +84,14 @@ Kovra 会检查 GitHub Releases 上的新版本（可在 设置 → 通用 里�
 
 更详细的说明见 [用户文档](https://kovra.link/docs/)。
 
+## 让 AI 编程工具用上 Kovra
+
+`kovra` 命令行让 agent 查看和控制 Kovra 运行的服务：`kovra status` 看状态、端口和地址，`kovra restart <服务> --wait` 让改动生效并等到就绪，`kovra logs <服务> --errors` 看这次运行的错误。在工作树目录里运行，看到的就是这个环境。
+
+同样的能力也以 MCP 服务器提供，例如 `claude mcp add --scope user kovra -- kovra mcp`。Windows 安装时会把 `kovra` 加入 PATH；macOS 版暂时还没有附带命令行。
+
+接入 Codex、Cursor，以及给 `AGENTS.md` 的说明，见 [AI 编程工具](https://kovra.link/docs/ai-agents/)。
+
 ## 常见问题
 
 **Kovra 免费吗？** 免费，MIT 许可证开源。

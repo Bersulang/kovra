@@ -31,7 +31,8 @@ pub enum Command {
     Version,
     /// `kovra help [command]`, `kovra [command] --help`.
     Help(Option<String>),
-    Path(PathOp),
+    /// `__path add|remove [dir]`: the folder defaults to the exe's own.
+    Path(PathOp, Option<String>),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -90,7 +91,7 @@ impl ArgError {
             ArgError::ExtraArgument(a) => {
                 if zh { format!("多余的参数：{a}") } else { format!("Unexpected argument: {a}") }
             }
-            ArgError::BadPathOp => "usage: kovra __path add|remove".to_string(),
+            ArgError::BadPathOp => "usage: kovra __path add|remove [dir]".to_string(),
         }
     }
 }
@@ -246,10 +247,11 @@ pub fn parse(args: &[String]) -> Result<Cli, ArgError> {
             Some("remove") => PathOp::Remove,
             _ => return Err(ArgError::BadPathOp),
         };
+        let dir = pos.next();
         if pos.next().is_some() || !opts.is_empty() {
             return Err(ArgError::BadPathOp);
         }
-        return Ok(Cli { global, command: Command::Path(op) });
+        return Ok(Cli { global, command: Command::Path(op, dir) });
     }
 
     if !COMMANDS.contains(&cmd_name.as_str()) {
@@ -353,8 +355,9 @@ mod tests {
         assert_eq!(cmd("help logs"), Command::Help(Some("logs".into())));
         assert_eq!(cmd("logs --help"), Command::Help(Some("logs".into())));
         assert_eq!(cmd("ls -h"), Command::Help(Some("projects".into())));
-        assert_eq!(cmd("__path add"), Command::Path(PathOp::Add));
-        assert_eq!(cmd("__path remove"), Command::Path(PathOp::Remove));
+        assert_eq!(cmd("__path add"), Command::Path(PathOp::Add, None));
+        assert_eq!(cmd("__path remove"), Command::Path(PathOp::Remove, None));
+        assert_eq!(cmd(r"__path remove C:\kin"), Command::Path(PathOp::Remove, Some(r"C:\kin".into())));
     }
 
     #[test]
@@ -409,7 +412,7 @@ mod tests {
         assert_eq!(p("mcp x"), Err(ArgError::ExtraArgument("x".into())));
         assert_eq!(p("help nope"), Err(ArgError::UnknownHelpTopic("nope".into())));
         assert_eq!(p("__path"), Err(ArgError::BadPathOp));
-        assert_eq!(p("__path add x"), Err(ArgError::BadPathOp));
+        assert_eq!(p("__path add x y"), Err(ArgError::BadPathOp));
         assert_eq!(p("__path other"), Err(ArgError::BadPathOp));
         // every message reads in both languages
         for e in [ArgError::NoCommand, ArgError::UnknownOption("--x".into()), ArgError::BadNumber { option: "-n".into(), value: "x".into(), min: 1, max: 5 }] {

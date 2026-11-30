@@ -172,3 +172,68 @@ pub fn get_autostart() -> CmdResult<crate::appinfo::Autostart> {
 pub fn set_autostart(enabled: bool, hidden: bool) -> CmdResult<crate::appinfo::Autostart> {
     crate::appinfo::set_autostart_at(crate::appinfo::RUN_KEY, &this_exe()?, enabled, hidden)
 }
+
+// ---- settings: AI 工具 ----
+
+/// The `kovra` command line and the local API, as the 「AI 工具」 section of the settings shows them.
+#[derive(serde::Serialize)]
+pub struct CliInfo {
+    /// The installed `kovra` (non-empty file at `<resource_dir>/bin/kovra.exe`); `None` in a dev build and on macOS for now.
+    path: Option<String>,
+    /// Its folder is in the user's PATH (Windows: `HKCU\Environment` `Path`, compared case-insensitively, ignoring a trailing `\`).
+    on_path: bool,
+    /// The local API's port while it runs.
+    api_port: Option<u16>,
+}
+
+/// Where the `kovra` command line is, whether a new terminal finds it, and the local API's port.
+#[tauri::command]
+pub fn cli_info(app: AppHandle) -> CliInfo {
+    let api_port = app.try_state::<crate::agentapi::ApiServer>().map(|api| api.port());
+    #[cfg(windows)]
+    {
+        let exe = app.path().resource_dir().ok().map(|d| d.join("bin").join("kovra.exe"));
+        // the dev build carries an empty placeholder in its place
+        let exe = exe.filter(|p| std::fs::metadata(p).is_ok_and(|m| m.is_file() && m.len() > 0));
+        let on_path = exe.as_ref().and_then(|p| p.parent()).is_some_and(|dir| {
+            let user_path = crate::appinfo::reg::read_string(crate::appinfo::reg::HKCU, "Environment", "Path").ok().flatten().unwrap_or_default();
+            path_has_dir(&user_path, &dir.to_string_lossy())
+        });
+        CliInfo { path: exe.map(|p| p.to_string_lossy().into_owned()), on_path, api_port }
+    }
+    #[cfg(not(windows))]
+    CliInfo { path: None, on_path: false, api_port }
+}
+
+/// Whether the `;`-separated `path_var` lists `dir`: case-insensitive, a trailing `\` or `/` and surrounding quotes and
+/// spaces ignored.
+#[cfg_attr(not(windows), allow(dead_code))]
+fn path_has_dir(path_var: &str, dir: &str) -> bool {
+    let norm = |s: &str| s.trim().trim_matches('"').trim().trim_end_matches(['\\', '/']).to_lowercase();
+    let want = norm(dir);
+    !want.is_empty() && path_var.split(';').any(|e| norm(e) == want)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::path_has_dir;
+
+    #[test]
+    fn a_path_entry_matches_whatever_its_case_and_trailing_slash() {
+        let dir = r"C:\Users\me\AppData\Local\Kovra\bin";
+        assert!(path_has_dir(r"C:\Windows;C:\Users\me\AppData\Local\Kovra\bin", dir));
+        assert!(path_has_dir(r"c:\users\ME\appdata\local\kovra\BIN\;C:\Windows", dir));
+        assert!(path_has_dir(r#"C:\Windows; "C:\Users\me\AppData\Local\Kovra\bin" ;"#, dir));
+        assert!(path_has_dir(r"C:\Windows", &format!(r"{}\", r"C:\Windows")));
+    }
+
+    #[test]
+    fn other_folders_and_empty_entries_do_not_match() {
+        let dir = r"C:\Users\me\AppData\Local\Kovra\bin";
+        assert!(!path_has_dir("", dir));
+        assert!(!path_has_dir(r"C:\Users\me\AppData\Local\Kovra;C:\Windows", dir));
+        assert!(!path_has_dir(r"C:\Users\me\AppData\Local\Kovra\bin2", dir));
+        assert!(!path_has_dir(r"C:\Users\me\AppData\Local\Kovra\bin\sub", dir));
+        assert!(!path_has_dir(";;", ""));
+    }
+}

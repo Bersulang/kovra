@@ -46,7 +46,7 @@ mod reg {
     use std::io;
     use windows_sys::Win32::Foundation::{ERROR_FILE_NOT_FOUND, ERROR_MORE_DATA, ERROR_SUCCESS};
     use windows_sys::Win32::System::Registry::{HKEY, HKEY_CURRENT_USER, KEY_QUERY_VALUE, KEY_SET_VALUE, REG_EXPAND_SZ, REG_SZ, RegCloseKey, RegOpenKeyExW, RegQueryValueExW, RegSetValueExW};
-    use windows_sys::Win32::UI::WindowsAndMessaging::{HWND_BROADCAST, SMTO_ABORTIFHUNG, SendMessageTimeoutW, WM_SETTINGCHANGE};
+    use windows_sys::Win32::UI::WindowsAndMessaging::{FindWindowW, HWND_BROADCAST, SMTO_ABORTIFHUNG, SendMessageTimeoutW, WM_SETTINGCHANGE};
 
     /// The key the installer changes.
     pub const ENVIRONMENT: &str = "Environment";
@@ -159,22 +159,31 @@ mod reg {
     }
 
     /// Tell running programs (Explorer, so the next terminal it starts) that the environment changed.
+    /// Explorer gets the time it needs; every other window gets 200 ms, since the timeout counts per window and a
+    /// handful of slow ones made the installer stand still for half a minute at 5 s each.
     pub fn broadcast() {
         let what = wide("Environment");
         let mut result = 0usize;
-        unsafe { SendMessageTimeoutW(HWND_BROADCAST, WM_SETTINGCHANGE, 0, what.as_ptr() as isize, SMTO_ABORTIFHUNG, 5000, &mut result) };
+        for class in ["Progman", "Shell_TrayWnd"] {
+            let class = wide(class);
+            let hwnd = unsafe { FindWindowW(class.as_ptr(), std::ptr::null()) };
+            if !hwnd.is_null() {
+                unsafe { SendMessageTimeoutW(hwnd, WM_SETTINGCHANGE, 0, what.as_ptr() as isize, SMTO_ABORTIFHUNG, 5000, &mut result) };
+            }
+        }
+        unsafe { SendMessageTimeoutW(HWND_BROADCAST, WM_SETTINGCHANGE, 0, what.as_ptr() as isize, SMTO_ABORTIFHUNG, 200, &mut result) };
     }
 
-    /// `kovra __path add|remove`: silent on success; the exit code.
-    pub fn run(op: PathOp) -> i32 {
-        let dir = match std::env::current_exe() {
-            Ok(exe) => match exe.parent() {
-                Some(d) => d.to_string_lossy().to_string(),
-                None => {
-                    eprintln!("kovra __path: {} has no directory", exe.display());
-                    return 1;
-                }
-            },
+    /// `kovra __path add|remove [dir]`: silent on success; the exit code. Without `dir`, the folder of this exe (the
+    /// uninstaller passes it: it runs a copy from its temporary folder after bin\ is gone).
+    pub fn run(op: PathOp, dir: Option<&str>) -> i32 {
+        let own = || std::env::current_exe().map(|exe| exe.parent().map(|d| d.to_string_lossy().to_string()).unwrap_or_default());
+        let dir = match dir.map(|d| Ok(d.to_string())).unwrap_or_else(own) {
+            Ok(d) if !d.is_empty() => d,
+            Ok(_) => {
+                eprintln!("kovra __path: no directory");
+                return 1;
+            }
             Err(e) => {
                 eprintln!("kovra __path: {e}");
                 return 1;

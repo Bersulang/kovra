@@ -11,7 +11,7 @@ Each service runs inside a real terminal. Colors, progress bars, emoji, and inte
 
 You can also open additional terminals alongside a service—for example, to run tests or database migrations—without interrupting the service itself:
 
-- Press ``Ctrl+Shift+` `` on a service page to open an extra terminal.
+- Press `` Ctrl+Shift+` `` on a service page to open an extra terminal.
 - Press `Ctrl+Shift+W` to close the current extra terminal.
 
 Press `Ctrl+F` to search within the active terminal.

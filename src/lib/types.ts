@@ -609,6 +609,16 @@ export interface AppInfo {
   webview: string | null;
 }
 
+/** cli_info: the `kovra` command line and the local API (设置 → AI 工具). */
+export interface CliInfo {
+  /** the installed `kovra`; null in a dev build and on macOS for now */
+  path: string | null;
+  /** its folder is in the user's PATH, so a new terminal finds `kovra` */
+  on_path: boolean;
+  /** the local API's port while it runs */
+  api_port: number | null;
+}
+
 /** check_update: this version and, when there is one, the newer one. */
 export interface UpdateInfo {
   version: string;

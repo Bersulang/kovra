@@ -1,14 +1,16 @@
-import { Check, Copy, Database, Download, RefreshCw, ExternalLink, FolderOpen, GitBranch, Globe, Info, MessageCircle, SlidersHorizontal, SquareTerminal, Star, X } from "lucide-react";
+import { Bot, Check, Copy, Database, Download, RefreshCw, ExternalLink, FolderOpen, GitBranch, Globe, Info, MessageCircle, SlidersHorizontal, SquareTerminal, Star, X } from "lucide-react";
 import { useEffect, useState, type ReactNode } from "react";
 import { api } from "../lib/api";
 import { CHANGE_KIND_LABEL, RELEASES, SITE_URL, markChangelogSeen } from "../lib/changelog";
+import { AGENT_SNIPPET_EN, AGENT_SNIPPET_ZH, MCP_SETUP } from "../lib/agentsnippet";
 import { copyText } from "../lib/clipboard";
 import { ISSUES_URL, LICENSE_URL, REPO_URL, siteUrl } from "../lib/links";
 import { platformInfo } from "../lib/format";
 import { useGitUi } from "../lib/gitstore";
+import { isMac } from "../lib/platform";
 import { useStore, type SettingsTab } from "../lib/store";
 import { TERM_FONT } from "../lib/termhub";
-import type { AppInfo, Autostart, CloseBehavior } from "../lib/types";
+import type { AppInfo, Autostart, CliInfo, CloseBehavior } from "../lib/types";
 import { Button, Spinner } from "./Button";
 import { useUpdate } from "../lib/updates";
 import { notesFor } from "../lib/updatecheck";
@@ -20,6 +22,7 @@ const TABS: { id: SettingsTab; label: string; icon: ReactNode }[] = [
   { id: "general", get label() { return t("通用"); }, icon: <SlidersHorizontal size={15} /> },
   { id: "terminal", get label() { return t("终端"); }, icon: <SquareTerminal size={15} /> },
   { id: "git", label: "Git", icon: <GitBranch size={15} /> },
+  { id: "ai", get label() { return t("AI 工具"); }, icon: <Bot size={15} /> },
   { id: "data", get label() { return t("数据"); }, icon: <Database size={15} /> },
   { id: "about", get label() { return t("关于"); }, icon: <Info size={15} /> },
 ];
@@ -28,7 +31,8 @@ const TABS: { id: SettingsTab; label: string; icon: ReactNode }[] = [
  * Settings, drawn like the app itself: the sidebar (title, sections, the version at its foot) on the left; on the
  * right the section's title and, on a quiet canvas, its settings in grouped cards — every section the same way.
  * Every change is saved at once, so there is no 完成: Esc, ✕ or a click outside closes it.
- * 通用 (appearance, starting at login, closing the window), 终端, Git, 数据 (where Kovra keeps its files) and 关于.
+ * 通用 (appearance, starting at login, closing the window), 终端, Git, AI 工具 (the `kovra` command line, MCP, a text for
+ * AGENTS.md), 数据 (where Kovra keeps its files) and 关于.
  */
 export function SettingsDialog() {
   const { settings, setSettingsOpen, settingsTab } = useStore();
@@ -93,6 +97,7 @@ export function SettingsDialog() {
             {tab === "general" && <General />}
             {tab === "terminal" && <Terminal />}
             {tab === "git" && <GitSection />}
+            {tab === "ai" && <AiTools />}
             {tab === "data" && <Data info={info} />}
             {tab === "about" && <About info={info} />}
           </div>
@@ -297,6 +302,127 @@ function GitSection() {
         <Toggle checked={syntax} onChange={(v) => setPrefs({ syntax: v })} label={t("语法高亮")} />
       </Row>
     </Group>
+  );
+}
+
+/** 复制, which says 已复制 for 1.5 s once the text is on the clipboard. */
+function CopyButton({ text, label, testid }: { text: string; label: string; testid?: string }) {
+  const notify = useStore((s) => s.notify);
+  const [done, setDone] = useState(false);
+  useEffect(() => {
+    if (!done) return;
+    const id = setTimeout(() => setDone(false), 1500);
+    return () => clearTimeout(id);
+  }, [done]);
+  return (
+    <Button
+      aria-label={label}
+      data-testid={testid}
+      data-copied={done || undefined}
+      className="h-6 px-2 text-[12px]"
+      onClick={async () => {
+        if (await copyText(text)) setDone(true);
+        else notify(t("没能写入剪贴板"), "error");
+      }}
+    >
+      {done ? <Check size={13} className="text-ok" /> : <Copy size={13} />}
+      {done ? t("已复制") : t("复制")}
+    </Button>
+  );
+}
+
+/** Code to copy as it is: mono, selectable, wrapped. */
+function CodeBlock({ children, testid, tall }: { children: string; testid?: string; tall?: boolean }) {
+  return (
+    <pre data-testid={testid} className={`m-0 overflow-auto whitespace-pre-wrap rounded-md border border-line bg-subtle px-3 py-2 font-mono text-[12px] leading-[1.6] text-fg [overflow-wrap:anywhere] ${tall ? "max-h-[300px]" : ""}`}>
+      {children}
+    </pre>
+  );
+}
+
+/**
+ * AI 工具: the `kovra` command line (where it is, whether a new terminal finds it) and the local API it talks to, how AI
+ * coding tools start it as an MCP server, and a text for a repository's AGENTS.md / CLAUDE.md. Facts only: nothing here
+ * changes anything.
+ */
+function AiTools() {
+  const notify = useStore((s) => s.notify);
+  const [cli, setCli] = useState<CliInfo | null>(null);
+  useEffect(() => void api.cliInfo().then(setCli).catch(() => setCli({ path: null, on_path: false, api_port: null })), []);
+  const isEn = lang() === "en";
+  // a document for the user's repository, in the interface language: not run through t()
+  const snippet = isEn ? AGENT_SNIPPET_EN : AGENT_SNIPPET_ZH;
+  const open = (url: string) => void api.openUrl(url).catch((e) => notify(String(e), "error"));
+  const fact = "grid grid-cols-[112px_1fr] gap-3 px-4 py-2.5 text-[12.5px]";
+  return (
+    <>
+      <Group
+        testid="ai-cli"
+        title={t("命令行")}
+        action={
+          <button type="button" onClick={() => open(siteUrl("/docs/ai-agents/", isEn))} className="inline-flex items-center gap-1 rounded px-1 text-[12px] text-muted hover:text-fg" data-testid="ai-docs">
+            {t("完整用法")}
+            <ExternalLink size={11} />
+          </button>
+        }
+        note={t("kovra status、kovra restart <服务> --wait、kovra logs <服务> --errors：在工作树目录里运行，看到的就是这个环境")}
+      >
+        <div className={fact} data-testid="ai-cli-path" data-installed={cli ? String(!!cli.path) : undefined}>
+          <span className="font-mono text-muted">kovra</span>
+          <span className="min-w-0">
+            {!cli ? (
+              "…"
+            ) : cli.path ? (
+              <>
+                <span className="text-fg">{t("已安装")}</span>
+                <code className="mt-0.5 block truncate font-mono text-[12px] text-faint" title={cli.path}>
+                  {cli.path}
+                </code>
+                <span className="mt-0.5 block text-muted" data-testid="ai-cli-onpath" data-on-path={String(cli.on_path)}>
+                  {cli.on_path ? t("已加入 PATH，新打开的终端里可以直接运行 kovra") : t("不在 PATH 中，可以用上面的完整路径运行")}
+                </span>
+              </>
+            ) : (
+              <span className="text-muted">{isMac ? t("macOS 版暂时还没有附带命令行") : t("这个版本没有附带命令行（开发版）")}</span>
+            )}
+          </span>
+        </div>
+        <div className={fact} data-testid="ai-api">
+          <span className="text-muted">{t("本地接口")}</span>
+          <span className="min-w-0">{!cli ? "…" : cli.api_port != null ? t("运行中 · 127.0.0.1:{port}", { port: cli.api_port }) : <span className="text-muted">{t("没有启动")}</span>}</span>
+        </div>
+      </Group>
+
+      <Group testid="ai-mcp" title={t("接入 AI 编程工具")} note={cli && !cli.path ? <span data-testid="ai-mcp-needs-cli">{t("需要先安装带命令行的 Kovra")}</span> : undefined}>
+        <p className="m-0 px-4 py-3 text-[12.5px] leading-[1.55] text-muted">{t("Kovra 以 MCP 服务器的方式提供同样的能力；在你用的工具里运行下面的命令")}</p>
+        {MCP_SETUP.map((m) => (
+          <div key={m.id} className="px-4 py-3" data-testid={`mcp-${m.id}`}>
+            <div className="mb-2 flex min-h-6 items-center gap-2">
+              <span className="text-[13px] text-fg">{m.name}</span>
+              {m.file && <span className="truncate text-[12px] text-muted">{t("写入 {file}", { file: m.file })}</span>}
+              <span className="ml-auto shrink-0">
+                <CopyButton text={m.code} label={t("复制 {name}", { name: m.name })} testid={`copy-${m.id}`} />
+              </span>
+            </div>
+            <CodeBlock>{m.code}</CodeBlock>
+          </div>
+        ))}
+      </Group>
+
+      <Group testid="ai-snippet" title={t("给 agent 的说明")}>
+        <div className="px-4 py-3">
+          <div className="mb-2 flex items-start gap-3">
+            <p className="m-0 min-w-0 flex-1 text-[12.5px] leading-[1.55] text-muted">{t("把这段话放进仓库的 AGENTS.md 或 CLAUDE.md，agent 就知道服务由 Kovra 管理。Kovra 不会自己改你的仓库。")}</p>
+            <span className="shrink-0">
+              <CopyButton text={snippet} label={t("复制说明")} testid="copy-snippet" />
+            </span>
+          </div>
+          <CodeBlock testid="agent-snippet" tall>
+            {snippet}
+          </CodeBlock>
+        </div>
+      </Group>
+    </>
   );
 }
 

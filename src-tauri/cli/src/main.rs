@@ -72,7 +72,7 @@ fn run() -> i32 {
             out(&help::command(c, lang));
             0
         }
-        Command::Path(op) => path_command(*op, lang),
+        Command::Path(op, dir) => path_command(*op, dir.as_deref(), lang),
         Command::Mcp => {
             let cwd = match resolve_cwd(cli.global.cwd.as_deref()) {
                 Ok(c) => c,
@@ -89,12 +89,12 @@ fn run() -> i32 {
 }
 
 #[cfg(windows)]
-fn path_command(op: args::PathOp, _lang: Lang) -> i32 {
-    winpath::run(op)
+fn path_command(op: args::PathOp, dir: Option<&str>, _lang: Lang) -> i32 {
+    winpath::run(op, dir)
 }
 
 #[cfg(not(windows))]
-fn path_command(_op: args::PathOp, lang: Lang) -> i32 {
+fn path_command(_op: args::PathOp, _dir: Option<&str>, lang: Lang) -> i32 {
     err(lang.t("kovra __path 只在 Windows 上可用。", "kovra __path only works on Windows."));
     2
 }
@@ -179,7 +179,7 @@ fn api_command(cli: &Cli, home: &Path, lang: Lang) -> i32 {
             (call("logs", p, default_timeout), logs_human)
         }
         Command::Env { service } => (call("env", scope_params(g, &cwd, service.as_deref()), default_timeout), |r, _, l| Human::Out(output::env_config(r, l))),
-        Command::Mcp | Command::Version | Command::Help(_) | Command::Path(_) => unreachable!("handled in run"),
+        Command::Mcp | Command::Version | Command::Help(_) | Command::Path(..) => unreachable!("handled in run"),
     };
 
     match outcome {

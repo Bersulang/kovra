@@ -84,6 +84,14 @@ Kovra checks GitHub Releases for new versions (turn it off in Settings → Gener
 
 More in the [user docs](https://kovra.link/en/docs/).
 
+## AI coding agents
+
+The `kovra` command line lets agents see and control the services Kovra runs: `kovra status` for status, ports and URLs, `kovra restart <service> --wait` to apply a change and wait until ready, `kovra logs <service> --errors` for the errors of the current run. Run in a worktree's folder, it sees that environment.
+
+The same is available as an MCP server, for example `claude mcp add --scope user kovra -- kovra mcp`. On Windows the installer adds `kovra` to PATH; the macOS build doesn't include the command line yet.
+
+Codex, Cursor and a text for `AGENTS.md` are in [AI Coding Agents](https://kovra.link/en/docs/ai-agents/).
+
 ## FAQ
 
 **Is Kovra free?** Yes, open source under the MIT License.

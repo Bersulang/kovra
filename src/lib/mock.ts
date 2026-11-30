@@ -2,6 +2,7 @@
 // Scenes via URL: ?ext=1 (three external processes)  ?ext=appear (one of them shows up a moment after start)  ?scene=empty  ?project=notes  ?lines=100000 (log flood)  ?theme=dark  ?platform=windows
 //                 ?update=available|none|error|slow (what 设置 → 关于 → 检查更新 finds: v1.0.1 / nothing / a failure / the answer takes 3 s; none by default)  ?updatedelay=ms (the quiet check after start waits ms instead of 8 s)
 //                 ?picker=parent|unknown|error (what the folder picker answers in "添加项目")  ?addfail=1 (添加服务 is refused by the backend)
+//                 ?cli=none|offpath (设置 → AI 工具: a build without the kovra command line / one whose folder is not on PATH)
 
 import { aggregateStatus } from "./status";
 import { usage } from "./usage";
@@ -2048,6 +2049,11 @@ async function handle(cmd: string, a: Record<string, unknown>): Promise<unknown>
       }
       return null;
     }
+    case "cli_info":
+      // ?cli=none: a build without the command line (the dev build), and the local API not started
+      return q.get("cli") === "none"
+        ? { path: null, on_path: false, api_port: null }
+        : { path: "C:\\Users\\demo\\AppData\\Local\\Kovra\\bin\\kovra.exe", on_path: q.get("cli") !== "offpath", api_port: 51234 };
     case "get_autostart":
       return { ...mockAutostart };
     case "set_autostart":

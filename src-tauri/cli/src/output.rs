@@ -116,8 +116,9 @@ pub fn env_status_word(status: &str, lang: Lang) -> String {
     .to_string()
 }
 
-fn main_suffix(lang: Lang) -> &'static str {
-    lang.t("（主环境）", " (main)")
+/// The main environment's mark, unless its name already says so (Kovra names it 主环境 / Main by default).
+fn main_suffix(name: &str, lang: Lang) -> &'static str {
+    if ["主环境", "main"].iter().any(|m| name.trim().eq_ignore_ascii_case(m)) { "" } else { lang.t("（主环境）", " (main)") }
 }
 
 fn pid_text(name: &str, pid: Option<i64>, lang: Lang) -> String {
@@ -132,9 +133,10 @@ fn pid_text(name: &str, pid: Option<i64>, lang: Lang) -> String {
 pub fn env_header(result: &Value, lang: Lang) -> String {
     let project = result.get("project").map(|p| s(p, "name").or(s(p, "id")).unwrap_or("?")).unwrap_or("?");
     let env = result.get("environment").cloned().unwrap_or(Value::Null);
-    let mut h = format!("{project} · {}", s(&env, "name").or(s(&env, "id")).unwrap_or("?"));
+    let name = s(&env, "name").or(s(&env, "id")).unwrap_or("?");
+    let mut h = format!("{project} · {name}");
     if env.get("is_main").and_then(Value::as_bool) == Some(true) {
-        h.push_str(main_suffix(lang));
+        h.push_str(main_suffix(name, lang));
     }
     h
 }
@@ -263,7 +265,7 @@ pub fn projects(result: &Value, lang: Lang) -> String {
             .map(|e| {
                 let mut label = s(e, "name").or(s(e, "id")).unwrap_or("?").to_string();
                 if e.get("is_main").and_then(Value::as_bool) == Some(true) {
-                    label.push_str(main_suffix(lang));
+                    label.push_str(main_suffix(&label.clone(), lang));
                 }
                 vec![label, env_status_word(s(e, "status").unwrap_or("?"), lang)]
             })
@@ -348,7 +350,9 @@ pub fn error_text(e: &CallError, lang: Lang) -> String {
     match code {
         "ambiguous" | "not_found" => {
             let cands = arr(&details, "candidates");
-            if !cands.is_empty() {
+            // the server's sentence may list them already ("可选的有：a, b")
+            let listed = cands.iter().all(|c| message.contains(&candidate_text(c)));
+            if !cands.is_empty() && !listed {
                 out.push(lang.t("候选：", "Candidates:").to_string());
                 out.extend(cands.iter().map(|c| format!("  {}", candidate_text(c))));
             }
@@ -455,6 +459,14 @@ mod tests {
     }
 
     #[test]
+    fn a_main_environment_named_main_is_not_marked_twice() {
+        let r = json!({ "project": { "id": "e2e", "name": "E2E" }, "environment": { "id": "main", "name": "主环境", "is_main": true } });
+        assert_eq!(env_header(&r, Lang::Zh), "E2E · 主环境");
+        let e = api("ambiguous", "有多个服务：a/x, b/y。", json!({ "kind": "service", "name": "", "candidates": ["a/x", "b/y"] }));
+        assert_eq!(error_text(&e, Lang::Zh), "有多个服务：a/x, b/y。");
+    }
+
+    #[test]
     fn widths_count_cjk_and_full_width_as_two() {
         assert_eq!(display_width("abc"), 3);
         assert_eq!(display_width("运行中"), 6);
@@ -526,7 +538,7 @@ mod tests {
         s5["reason"] = json!("stopped by you");
         assert_eq!(service_facts(&s5, Lang::En), "stopped by you");
         let empty = json!({ "project": {"id":"p","name":"P"}, "environment": {"id":"e","name":"main","is_main":true,"status":"stopped"}, "services": [] });
-        assert_eq!(status_table(&empty, Lang::En), "P · main (main)\n  (no services)");
+        assert_eq!(status_table(&empty, Lang::En), "P · main\n  (no services)");
     }
 
     #[test]
@@ -545,9 +557,9 @@ mod tests {
             { "id": "e2", "name": "feature-login", "is_main": false, "status": "partial", "worktrees": [ { "repo": "web", "path": "C:\\shop-fl\\web", "branch": "feature/login" }, { "repo": "api", "path": "C:\\shop-fl\\api", "branch": null } ] }
         ] } ] });
         let zh = projects(&r, Lang::Zh);
-        assert_eq!(zh, "Shop  [shop]\n  main（主环境）  运行中\n    web  C:\\shop\\web  (main)\n  feature-login   部分运行\n    web  C:\\shop-fl\\web  (feature/login)\n    api  C:\\shop-fl\\api");
+        assert_eq!(zh, "Shop  [shop]\n  main           运行中\n    web  C:\\shop\\web  (main)\n  feature-login  部分运行\n    web  C:\\shop-fl\\web  (feature/login)\n    api  C:\\shop-fl\\api");
         let en = projects(&r, Lang::En);
-        assert!(en.contains("  main (main)    running"), "{en}");
+        assert!(en.contains("  main           running"), "{en}");
         assert!(en.contains("  feature-login  partly running"), "{en}");
         assert_eq!(projects(&json!({ "projects": [] }), Lang::En), "No projects yet. Add one in Kovra.");
     }

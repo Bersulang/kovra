@@ -410,6 +410,7 @@ pub fn run() {
             updates::install_update,
             commands_ext::get_autostart,
             commands_ext::set_autostart,
+            commands_ext::cli_info,
             commands_ext::open_in,
             commands_ext::open_file_at,
             commands::list_shells,
