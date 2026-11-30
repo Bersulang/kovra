@@ -13,6 +13,7 @@ jobs:
       matrix:
         os: [windows-latest, macos-latest]
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -29,6 +30,7 @@ jobs:
       # the port check binds and frees real loopback ports: run on its own, so that no other test can take the freed port
       - name: cargo test
         working-directory: src-tauri
+        timeout-minutes: 20
         run: |
           cargo test --lib -- --skip process::ready::tests::detects_listening_port
           cargo test --lib process::ready::tests::detects_listening_port
