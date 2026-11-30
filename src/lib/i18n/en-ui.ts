@@ -203,6 +203,7 @@ export const enUi = {
   "正在下载 {percent}%": "Downloading {percent}%",
   "正在下载…": "Downloading…",
   "正在安装，Kovra 将重新启动…": "Installing; Kovra will restart…",
+  "查看这一版的更新内容": "See what's new in this version",
   "Kovra v{version} 可以更新了": "Kovra v{version} can be updated",
   "先询问我": "Ask me",
   "关闭窗口时弹出确认，可在对话框里记住选择": "Asks when closing the window; the dialog can remember your choice",

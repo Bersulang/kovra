@@ -17,14 +17,24 @@ jobs:
     runs-on: ubuntu-latest
     outputs:
       id: ${{ steps.release.outputs.id }}
+      notes: ${{ steps.notes.outputs.notes }}
     steps:
+      - uses: actions/checkout@v4
+      # this version's changelog lines, Chinese then English (scripts/release-notes.mjs): the release text, and the notes
+      # in latest.json that 设置 → 关于 shows before updating. Fails when the changelog has no entry for the version.
+      - id: notes
+        run: |
+          if [ "$GITHUB_REF_TYPE" = tag ]; then notes=$(node scripts/release-notes.mjs "$GITHUB_REF_NAME"); else notes=$(node scripts/release-notes.mjs); fi
+          { echo "notes<<KOVRA_NOTES_EOF"; echo "$notes"; echo "KOVRA_NOTES_EOF"; } >> "$GITHUB_OUTPUT"
       - id: release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          NOTES: ${{ steps.notes.outputs.notes }}
         run: |
+          body=$(printf '%s\n\nFull changelog: https://kovra.link/changelog/' "$NOTES")
           id=$(gh api -X POST "repos/$GITHUB_REPOSITORY/releases" \
             -f tag_name="$GITHUB_REF_NAME" -f name="Kovra $GITHUB_REF_NAME" \
-            -f body="See https://kovra.link/changelog/ for what changed." -F draft=true --jq .id)
+            -f body="$body" -F draft=true --jq .id)
           echo "id=$id" >> "$GITHUB_OUTPUT"
 
   windows:
@@ -49,6 +59,8 @@ jobs:
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         with:
           releaseId: ${{ needs.create-release.outputs.id }}
+          # becomes the notes in latest.json
+          releaseBody: ${{ needs.create-release.outputs.notes }}
           includeUpdaterJson: true
           updaterJsonPreferNsis: true
 
@@ -80,5 +92,6 @@ jobs:
           # APPLE_PASSWORD and APPLE_TEAM_ID here. Not before: a missing secret arrives as an empty value and breaks the build.
         with:
           releaseId: ${{ needs.create-release.outputs.id }}
+          releaseBody: ${{ needs.create-release.outputs.notes }}
           includeUpdaterJson: true
           args: --target universal-apple-darwin

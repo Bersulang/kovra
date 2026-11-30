@@ -11,6 +11,7 @@ import { TERM_FONT } from "../lib/termhub";
 import type { AppInfo, Autostart, CloseBehavior } from "../lib/types";
 import { Button, Spinner } from "./Button";
 import { useUpdate } from "../lib/updates";
+import { notesFor } from "../lib/updatecheck";
 import { LogoTile } from "./Logo";
 import { Modal, Segmented, Select, Toggle } from "./ui";
 import { colon, lang, t, tr } from "../lib/i18n";
@@ -420,18 +421,30 @@ function UpdateCheckError() {
   );
 }
 
-/** A newer version: what is in it, and while it downloads the progress, then the installer taking over. */
+/**
+ * A newer version: what is in it (the feed's notes in the interface language, or a link to the changelog when the feed has
+ * none, so the card is never an empty box), and only once 更新 was clicked the progress, then the installer taking over.
+ */
 function UpdateCard() {
   const { phase, info, percent, error, failed } = useUpdate();
+  const notify = useStore((s) => s.notify);
   if (!info || phase === "checking" || phase === "uptodate" || phase === "idle" || (phase === "error" && failed !== "install")) return null;
+  const isEn = lang() === "en";
+  const notes = notesFor(info.notes, isEn);
+  const openChangelog = () => void api.openUrl(siteUrl("/changelog/", isEn)).catch((e) => notify(String(e), "error"));
   return (
     <div className="mb-6">
       <Group title={t("发现新版本 v{version}", { version: info.version })} testid="update-card">
         <div className="px-4 py-3">
-          {info.notes && (
+          {notes ? (
             <div className="overflow-y-auto whitespace-pre-wrap text-[12.5px] leading-[1.55] text-fg" style={{ maxHeight: "calc(6 * 1.55em)" }} data-testid="update-notes">
-              {info.notes}
+              {notes}
             </div>
+          ) : (
+            <button type="button" onClick={openChangelog} className="inline-flex items-center gap-1 rounded text-[12.5px] text-muted hover:text-fg" data-testid="update-notes-link">
+              {t("查看这一版的更新内容")}
+              <ExternalLink size={12} />
+            </button>
           )}
           {phase === "downloading" && (
             <div className="mt-3" data-testid="update-progress" data-percent={percent ?? ""}>

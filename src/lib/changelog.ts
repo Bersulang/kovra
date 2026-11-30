@@ -29,6 +29,15 @@ export const SHOWN_RELEASES = 3;
 
 export const RELEASES: Release[] = [
   {
+    version: "1.1.1",
+    date: "2026-11-30",
+    changes: [
+      { kind: "fixed", text: "Windows 上点击更新后 Kovra 被卸载的问题：更新现在会装好新版本并重新打开" },
+      { kind: "fixed", text: "macOS 上更新装好后 Kovra 会自动重启到新版本" },
+      { kind: "improved", text: "关于页的新版本卡片显示这一版的更新内容，不再出现空白条" },
+    ],
+  },
+  {
     version: "1.1.0",
     date: "2026-11-30",
     title: "macOS 版",

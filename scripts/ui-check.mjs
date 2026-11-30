@@ -790,7 +790,7 @@ try {
     ok(/Windows/.test(await text(about.getByTestId("about-env"))) && !/WebView2/.test(await text(about.getByTestId("about-env"))), "the system is shown; the WebView2 version only goes into the copied diagnostics");
     // what is new in this version, on 关于 itself
     const log = about.getByTestId("changelog");
-    ok(/1\.0\.0/.test(await text(log)) && /最新/.test(await text(log)), "关于 shows what is new in the latest version, marked 「最新」");
+    ok(/v\d+\.\d+\.\d+/.test(await text(log)) && /最新/.test(await text(log)), "关于 shows what is new in the latest version, marked 「最新」");
     const kinds = await log.locator("[data-kind]").evaluateAll((els) => els.map((e) => e.textContent.slice(0, 2)));
     ok(kinds.length >= 1 && kinds.every((k) => ["新增", "改进", "修复"].includes(k)), `each change is tagged 新增 / 改进 / 修复 (${kinds.join(" ")})`);
     ok((await log.getByTestId("changelog-all").count()) === 1, "and links to the full changelog on the website");
@@ -7408,6 +7408,7 @@ try {
     const card = ad.getByTestId("update-card");
     await card.waitFor({ timeout: 4000 });
     ok(/发现新版本 v1\.0\.1/.test(await text(card)) && /切换分支/.test(await text(card.getByTestId("update-notes"))) && /日志页的搜索/.test(await text(card.getByTestId("update-notes"))), "update=available: 「发现新版本 v1.0.1」 with its two lines of notes");
+    ok(!/Fixed services|---/.test(await text(card.getByTestId("update-notes"))) && (await card.getByTestId("update-progress").count()) === 0, "only the Chinese half of the feed's notes, and no progress bar before 更新 is clicked");
     const btn = ad.getByTestId("update-install");
     ok(/更新到 v1\.0\.1/.test(await text(btn)) && (await ad.getByTestId("update-check").count()) === 0, "the 检查更新 button turns into 「更新到 v1.0.1」");
     await btn.click();
@@ -7423,6 +7424,22 @@ try {
     ok(true, "the download shows a progress bar in the card and 正在下载 N% on the button");
     await card.getByTestId("update-installing").waitFor({ timeout: 8000 });
     ok(/正在安装，Kovra 将重新启动/.test(await text(card)) && (await dlg(av, "设置").count()) === 1, "then 正在安装，Kovra 将重新启动… (the page stays)");
+
+    // a feed without notes: a link to the changelog, never an empty box
+    const nn = await open("env=682-login&open=settings&stab=about&update=nonotes");
+    const nnd = dlg(nn, "设置");
+    await nnd.getByTestId("update-check").click();
+    const nnCard = nnd.getByTestId("update-card");
+    await nnCard.waitFor({ timeout: 4000 });
+    ok((await nnCard.getByTestId("update-notes").count()) === 0 && /查看这一版的更新内容/.test(await text(nnCard.getByTestId("update-notes-link"))) && (await nnCard.getByTestId("update-progress").count()) === 0, "update=nonotes: the card links to the changelog instead of showing an empty box");
+
+    // English: the English half of the notes
+    const avEn = await open("env=682-login&open=settings&stab=about&update=available&lang=en");
+    const adEn = dlg(avEn, "Settings");
+    await adEn.getByTestId("update-check").click();
+    await adEn.getByTestId("update-notes").waitFor({ timeout: 4000 });
+    const enNotes = await text(adEn.getByTestId("update-notes"));
+    ok(/Fixed services/.test(enNotes) && !/切换分支/.test(enNotes), "in English the card shows the English half of the notes");
 
     // 通用: 自动检查更新, on by default, and it can be turned off
     const gen = await open("env=682-login&open=settings&stab=general");

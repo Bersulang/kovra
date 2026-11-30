@@ -2035,8 +2035,9 @@ async function handle(cmd: string, a: Record<string, unknown>): Promise<unknown>
       const mode = q.get("update") ?? "none";
       if (mode === "slow") await sleep(3000);
       if (mode === "error") throw ZE("无法连接更新服务器，请检查网络", "Couldn't reach the update server. Check your network");
-      const notes = ZE("- 修复了切换分支后服务偶尔不重启的问题\n- 日志页的搜索更快了", "- Fixed services sometimes not restarting after a branch switch\n- Searching the log page is faster");
-      const available = mode === "available" || mode === "slow" ? { version: "1.0.1", date: "2026-12-05", notes } : null;
+      // the feed's format (scripts/release-notes.mjs): the Chinese notes, a line of ---, the English ones; nonotes: an empty feed
+      const notes = mode === "nonotes" ? "" : "- 修复了切换分支后服务偶尔不重启的问题\n- 日志页的搜索更快了\n\n---\n\n- Fixed services sometimes not restarting after a branch switch\n- Searching the log page is faster";
+      const available = mode === "available" || mode === "slow" || mode === "nonotes" ? { version: "1.0.1", date: "2026-12-05", notes } : null;
       return { current: "1.0.0", available };
     }
     case "install_update": {

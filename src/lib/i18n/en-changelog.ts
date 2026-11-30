@@ -5,6 +5,11 @@ export const enChangelog = {
   "改进": "Improved",
   "修复": "Fixed",
 
+  // 1.1.1
+  "Windows 上点击更新后 Kovra 被卸载的问题：更新现在会装好新版本并重新打开": "Updating on Windows no longer uninstalls Kovra: the update installs the new version and opens it again",
+  "macOS 上更新装好后 Kovra 会自动重启到新版本": "On macOS, Kovra restarts into the new version once the update is installed",
+  "关于页的新版本卡片显示这一版的更新内容，不再出现空白条": "The new-version card on About shows what is in the version, instead of an empty box",
+
   // 1.1.0
   "macOS 版": "macOS",
   "macOS 版：原生毛玻璃窗口、菜单栏和红绿灯，同时支持 Apple 芯片和 Intel": "Kovra for macOS: a native glass window, the menu bar and traffic lights, for Apple silicon and Intel",

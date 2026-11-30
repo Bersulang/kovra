@@ -15,3 +15,13 @@ export function percentOf(downloaded: number, total: number | null): number {
   if (!total || total <= 0) return 0;
   return Math.max(0, Math.min(100, Math.floor((downloaded / total) * 100)));
 }
+
+/**
+ * The notes of a new version in the interface language. The release feed carries the Chinese notes, then a line of
+ * `---`, then the English ones (scripts/release-notes.mjs); a feed with one block (or none) gives that block in both.
+ */
+export function notesFor(notes: string | null | undefined, en: boolean): string {
+  const parts = (notes ?? "").split(/^[ \t]*-{3,}[ \t]*$/m).map((p) => p.trim());
+  const zh = parts[0] ?? "";
+  return (en ? parts[1] || zh : zh || parts[1] || "").trim();
+}

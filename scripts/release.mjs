@@ -5,6 +5,7 @@ import { spawnSync } from "node:child_process";
 import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { releaseNotes } from "./release-notes.mjs";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 const die = (m) => {
@@ -18,19 +19,12 @@ const pubkey = conf.plugins?.updater?.pubkey;
 if (!pubkey || pubkey === "KOVRA_UPDATER_PUBKEY_PLACEHOLDER") die("plugins.updater.pubkey in src-tauri/tauri.conf.json is still the placeholder");
 const version = conf.version;
 
-/** The zh lines of this version in src/lib/changelog.ts, as a bullet list. */
-function notesFor(v) {
-  const src = readFileSync(join(root, "src/lib/changelog.ts"), "utf8");
-  const at = src.indexOf(`version: "${v}"`);
-  if (at < 0) die(`src/lib/changelog.ts has no entry for ${v}`);
-  const rest = src.slice(at + 1);
-  const next = rest.indexOf('version: "');
-  const block = next < 0 ? rest : rest.slice(0, next);
-  const lines = [...block.matchAll(/text:\s*("(?:[^"\\]|\\.)*")/g)].map((m) => `- ${JSON.parse(m[1])}`);
-  if (!lines.length) die(`the changelog entry for ${v} has no changes`);
-  return lines.join("\n");
+let notes;
+try {
+  notes = releaseNotes(version);
+} catch (e) {
+  die(e.message);
 }
-const notes = notesFor(version);
 
 const run = spawnSync("npx", ["tauri", "build"], { cwd: root, stdio: "inherit", shell: true });
 if (run.status !== 0) die("tauri build failed");
