@@ -13,10 +13,10 @@ use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::io::{Read, Write};
 use std::path::{Component, Path, PathBuf};
-use std::process::Stdio;
+use std::process::{Child, ExitStatus, Stdio};
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
-use std::sync::{Arc, Mutex};
-use std::time::Instant;
+use std::sync::{mpsc, Arc, Mutex};
+use std::time::{Duration, Instant};
 
 /// Files bigger than this are not diffed in the window.
 pub const MAX_DIFF_BYTES: u64 = 2 * 1024 * 1024;
@@ -81,6 +81,55 @@ fn kill_tree(pid: u32) {
     #[cfg(not(any(windows, unix)))]
     {
         let _ = pid;
+    }
+}
+
+/// How long a cancelled git gets to exit after a kill, and its pipes to close, before `exec` stops waiting for it.
+const CANCEL_GRACE: Duration = Duration::from_secs(5);
+
+/// Wait for the git of a cancellable operation. Once the operation is cancelled the wait is bounded: after `CANCEL_GRACE`
+/// the tree is killed once more (on Windows `git.exe` is a launcher, and taskkill can miss the process it was creating at
+/// that moment), and after another `CANCEL_GRACE` the process itself is killed and `exec` stops waiting.
+fn wait_op(child: &mut Child, op: &Op) -> std::io::Result<ExitStatus> {
+    let mut since: Option<Instant> = None;
+    let mut retried = false;
+    loop {
+        if let Some(s) = child.try_wait()? {
+            return Ok(s);
+        }
+        if op.cancelled.load(Ordering::SeqCst) {
+            let t = *since.get_or_insert_with(Instant::now);
+            if t.elapsed() >= CANCEL_GRACE * 2 {
+                let _ = child.kill();
+                return match child.try_wait()? {
+                    Some(s) => Ok(s),
+                    None => Err(std::io::Error::other("git did not exit after being cancelled")),
+                };
+            }
+            if !retried && t.elapsed() >= CANCEL_GRACE {
+                kill_tree(child.id());
+                retried = true;
+            }
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+}
+
+/// What a reader thread of `exec` produced. Without a cancelled operation this waits as long as the pipe stays open, as
+/// a join would; once the operation is cancelled it waits `CANCEL_GRACE` at most: a process that survived the kill can
+/// hold the pipe open forever. A reader that is still blocked is left detached (it ends when the pipe's last handle closes).
+fn collect<T: Default>(rx: &mpsc::Receiver<T>, op: Option<&Op>, since: &mut Option<Instant>) -> T {
+    let Some(op) = op else { return rx.recv().unwrap_or_default() };
+    loop {
+        match rx.recv_timeout(Duration::from_millis(100)) {
+            Ok(v) => return v,
+            Err(mpsc::RecvTimeoutError::Disconnected) => return T::default(),
+            Err(mpsc::RecvTimeoutError::Timeout) => {
+                if op.cancelled.load(Ordering::SeqCst) && since.get_or_insert_with(Instant::now).elapsed() >= CANCEL_GRACE {
+                    return T::default();
+                }
+            }
+        }
     }
 }
 
@@ -150,10 +199,15 @@ pub fn exec(dir: &str, args: &[&str], o: &Opts) -> Result<Output, String> {
         cmd.env("GIT_SSH_COMMAND", "ssh -o BatchMode=yes");
     }
     cmd.stdout(Stdio::piped()).stderr(Stdio::piped()).stdin(if o.stdin.is_some() { Stdio::piped() } else { Stdio::null() });
+    // ended before it started: nothing is spawned (spawning and killing at once races the launcher on Windows, see `wait_op`)
+    if o.op.as_ref().is_some_and(|op| op.cancelled.load(Ordering::SeqCst)) {
+        gitconsole::record(dir, args, started_ms, t0.elapsed().as_millis() as u64, None, "", o.read, true);
+        return Ok(Output { code: None, stdout: Vec::new(), stderr: String::new(), cancelled: true });
+    }
     let mut child = cmd.spawn().map_err(|e| trf!("无法运行 git（请确认已安装并在 PATH 中）：{e}", "Couldn't run git (make sure it's installed and on the PATH): {e}"))?;
     if let Some(op) = &o.op {
         op.pid.store(child.id(), Ordering::SeqCst);
-        // ended before the process existed
+        // ended between the check above and the pid being known
         if op.cancelled.load(Ordering::SeqCst) {
             kill_tree(child.id());
         }
@@ -165,15 +219,18 @@ pub fn exec(dir: &str, args: &[&str], o: &Opts) -> Result<Output, String> {
             })
         })
     });
+    // the readers hand their result over a channel rather than a join, so that `collect` can stop waiting for them
     let mut so = child.stdout.take().unwrap();
-    let out_thread = std::thread::spawn(move || {
+    let (out_tx, out_rx) = mpsc::channel();
+    std::thread::spawn(move || {
         let mut v = Vec::new();
         let _ = so.read_to_end(&mut v);
-        v
+        let _ = out_tx.send(v);
     });
     let mut se = child.stderr.take().unwrap();
     let progress = o.progress.clone();
-    let err_thread = std::thread::spawn(move || {
+    let (err_tx, err_rx) = mpsc::channel();
+    std::thread::spawn(move || {
         // `\r` redraws a progress line: only the last version of it is kept
         let mut lines: Vec<String> = Vec::new();
         let mut cur: Vec<u8> = Vec::new();
@@ -202,14 +259,22 @@ pub fn exec(dir: &str, args: &[&str], o: &Opts) -> Result<Output, String> {
         if !cur.is_empty() {
             lines.push(String::from_utf8_lossy(&cur).into_owned());
         }
-        lines.join("\n")
+        let _ = err_tx.send(lines.join("\n"));
     });
-    let status = child.wait();
+    let op = o.op.as_deref();
+    let status = match op {
+        Some(op) => wait_op(&mut child, op),
+        None => child.wait(),
+    };
     if let Some(t) = stdin_thread {
-        let _ = t.join();
+        // a writer blocked on a pipe that a surviving process holds is left detached, like the readers
+        if !op.is_some_and(|op| op.cancelled.load(Ordering::SeqCst)) {
+            let _ = t.join();
+        }
     }
-    let stdout = out_thread.join().unwrap_or_default();
-    let stderr = err_thread.join().unwrap_or_default();
+    let mut since = None;
+    let stdout = collect(&out_rx, op, &mut since);
+    let stderr = collect(&err_rx, op, &mut since);
     let cancelled = o.op.as_ref().is_some_and(|op| op.cancelled.load(Ordering::SeqCst));
     let code = status.ok().and_then(|s| s.code());
     let out = Output { code, stdout, stderr, cancelled };
@@ -1794,6 +1859,42 @@ u UU N... 100644 100644 100644 100644 a b c both.txt\0\
         end_op("test-cancel");
         assert!(r.cancelled && !r.ok);
         assert!(!cancel_op("test-cancel"), "an ended operation is gone");
+    }
+
+    #[test]
+    fn an_operation_cancelled_before_it_starts_spawns_nothing_and_returns_at_once() {
+        let t = tempfile::tempdir().unwrap();
+        let made = t.path().join("made");
+        let op = begin_op("test-cancel-before-spawn");
+        assert!(cancel_op("test-cancel-before-spawn"));
+        let t0 = Instant::now();
+        // `git init <dir>` would leave a directory behind if it ran at all
+        let o = exec(&d(t.path()), &["init", "-q", &d(&made)], &Opts { op: Some(op.clone()), ..Default::default() }).unwrap();
+        let took = t0.elapsed();
+        end_op("test-cancel-before-spawn");
+        assert!(o.cancelled && !o.ok() && o.code.is_none() && o.stdout.is_empty() && o.stderr.is_empty());
+        assert_eq!(op.pid.load(Ordering::SeqCst), 0, "no process was started");
+        assert!(!made.exists());
+        assert!(took < Duration::from_secs(1), "{took:?}");
+    }
+
+    #[test]
+    fn a_git_cancelled_while_it_runs_returns_even_if_what_it_started_holds_the_output_open() {
+        let Some(t) = repo() else { return };
+        let op = begin_op("test-cancel-running");
+        let canceller = std::thread::spawn(|| {
+            std::thread::sleep(Duration::from_millis(500));
+            cancel_op("test-cancel-running")
+        });
+        let t0 = Instant::now();
+        // the alias runs a shell that runs `sleep`: processes git started, which share its output pipes
+        let o = exec(&d(t.path()), &["-c", "alias.slow=!sleep 30", "slow"], &Opts { op: Some(op), ..Default::default() }).unwrap();
+        let took = t0.elapsed();
+        end_op("test-cancel-running");
+        assert!(canceller.join().unwrap());
+        assert!(o.cancelled && !o.ok(), "{}", o.text());
+        // bounded by `CANCEL_GRACE`, far from the 30 s of the sleep
+        assert!(took < Duration::from_secs(15), "{took:?}");
     }
 
     #[test]
