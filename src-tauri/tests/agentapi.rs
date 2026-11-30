@@ -149,6 +149,13 @@ impl Fx {
         out
     }
 
+    /// One raw request line; the error code of the JSON response.
+    async fn raw_code(&self, line: &str) -> Value {
+        let out = self.raw(line).await;
+        let reply: Value = serde_json::from_str(out.trim_end()).unwrap_or_else(|e| panic!("{e}: {out:?}"));
+        reply["error"]["code"].clone()
+    }
+
     async fn call(&self, method: &str, params: Value) -> Value {
         let token = self.discovery()["token"].as_str().unwrap().to_string();
         let line = format!("{}\n", json!({ "v": 1, "token": token, "method": method, "params": params }));
@@ -194,16 +201,11 @@ async fn framing_auth_and_the_discovery_file() {
     assert_eq!((ping["api"].as_u64(), ping["app_version"].as_str(), ping["pid"].as_u64()), (Some(1), Some("1.2.0-test"), Some(u64::from(std::process::id()))));
     assert!(matches!(ping["lang"].as_str(), Some("zh" | "en")));
 
-    let bad_token = fx.raw(&format!("{}\n", json!({ "v": 1, "token": "0".repeat(64), "method": "ping" }))).await;
-    assert_eq!(serde_json::from_str::<Value>(bad_token.trim()).unwrap()["error"]["code"], "unauthorized");
-    let no_token = fx.raw("{\"v\":1,\"method\":\"ping\"}\n").await;
-    assert_eq!(serde_json::from_str::<Value>(no_token.trim()).unwrap()["error"]["code"], "unauthorized");
-    let v2 = fx.raw(&format!("{}\n", json!({ "v": 2, "token": token, "method": "ping" }))).await;
-    assert_eq!(serde_json::from_str::<Value>(v2.trim()).unwrap()["error"]["code"], "bad_request");
-    let http = fx.raw("GET / HTTP/1.1\r\n").await;
-    assert_eq!(serde_json::from_str::<Value>(http.trim()).unwrap()["error"]["code"], "bad_request", "{http}");
-    let no_newline = fx.raw("{\"v\":1}").await;
-    assert_eq!(serde_json::from_str::<Value>(no_newline.trim()).unwrap()["error"]["code"], "bad_request");
+    assert_eq!(fx.raw_code(&format!("{}\n", json!({ "v": 1, "token": "0".repeat(64), "method": "ping" }))).await, "unauthorized");
+    assert_eq!(fx.raw_code("{\"v\":1,\"method\":\"ping\"}\n").await, "unauthorized");
+    assert_eq!(fx.raw_code(&format!("{}\n", json!({ "v": 2, "token": token, "method": "ping" }))).await, "bad_request");
+    assert_eq!(fx.raw_code("GET / HTTP/1.1\r\n").await, "bad_request");
+    assert_eq!(fx.raw_code("{\"v\":1}").await, "bad_request");
     fx.err("frobnicate", json!({}), "bad_request").await;
     fx.err("wait", json!({ "project": "t", "timeout_ms": 10 }), "bad_request").await;
 
