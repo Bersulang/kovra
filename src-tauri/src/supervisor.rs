@@ -843,6 +843,17 @@ impl Supervisor {
         self.get_entry(key).map(|e| e.logs.get(after_seq, limit)).unwrap_or_default()
     }
 
+    /// `seq` of the first log line of the service's current run (`None`: it has not run in this session).
+    pub fn run_from(&self, key: &str) -> Option<u64> {
+        self.get_entry(key).and_then(|e| e.logs.run_from())
+    }
+
+    /// A start of the service is queued or under way and has not reached an outcome yet (it waits for the services it
+    /// waits for, or its job has not taken it).
+    pub fn start_pending(&self, key: &str) -> bool {
+        self.get_entry(key).is_some_and(|e| e.pending())
+    }
+
     /// The terminal of a service for the window: the shell of the service (created now when it has none), so that what is
     /// selected is a prompt. The size is where the shell starts; the window fits it to its area afterwards.
     pub async fn ensure_service_terminal(&self, key: &str, cols: u16, rows: u16) -> Result<ServiceTerm, String> {

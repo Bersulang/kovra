@@ -5,6 +5,7 @@
 // first: its tr! / trf! are then in scope in every module below
 #[macro_use]
 pub mod i18n;
+pub mod agentapi;
 pub mod appinfo;
 pub mod branchops;
 pub mod commands;
@@ -188,7 +189,7 @@ pub fn run() {
             i18n::apply(store.load_settings().map(|s| s.language).unwrap_or_default());
             let handle = tauri::async_runtime::block_on(async { tokio::runtime::Handle::current() });
             let sink = Arc::new(commands::TauriSink::new(app.handle().clone()));
-            let supervisor = supervisor::Supervisor::new(store.clone(), sink, handle);
+            let supervisor = supervisor::Supervisor::new(store.clone(), sink, handle.clone());
             let terminals = supervisor.terminals().clone();
             // the scan of other programs' processes: every 3 s while the window is in front, every 15 s while it is hidden or minimised
             let window = app.handle().clone();
@@ -204,6 +205,13 @@ pub fn run() {
                     std::thread::sleep(std::time::Duration::from_secs(1));
                 }
             });
+            // the local API of the `kovra` command line; without it the app works all the same
+            match agentapi::start(supervisor.clone(), store.clone(), handle, env!("CARGO_PKG_VERSION")) {
+                Ok(api) => {
+                    app.manage(api);
+                }
+                Err(e) => eprintln!("{e}"),
+            }
             app.manage(commands::AppState { store, supervisor, terminals });
             app.manage(updates::UpdateState::default());
             setup_tray(app)?;
@@ -431,11 +439,14 @@ pub fn run() {
             commands_ext::quit_gracefully(handle);
         }
         // Services never outlive Kovra (on Windows the job objects guarantee it even on a crash).
-        if let RunEvent::Exit = event
-            && let Some(state) = handle.try_state::<commands::AppState>()
-        {
-            state.supervisor.kill_all_now();
-            state.terminals.kill_all();
+        if let RunEvent::Exit = event {
+            if let Some(api) = handle.try_state::<agentapi::ApiServer>() {
+                api.remove_discovery_file();
+            }
+            if let Some(state) = handle.try_state::<commands::AppState>() {
+                state.supervisor.kill_all_now();
+                state.terminals.kill_all();
+            }
         }
     });
 }

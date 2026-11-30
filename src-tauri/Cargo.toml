@@ -8,6 +8,10 @@ edition = "2024"
 
 # See more keys and their definitions at https://doc.rust-lang.org/cargo/reference/manifest.html
 
+# the `kovra` command line (src-tauri/cli): its own small binary that talks to the running app
+[workspace]
+members = ["cli"]
+
 [lib]
 # The `_lib` suffix may seem redundant but it is necessary
 # to make the lib name unique and wouldn't conflict with the bin name.
@@ -35,6 +39,8 @@ portable-pty = "0.9"
 # the file watcher of the Git page (renamed: the crate has its own `notify` module)
 notify_fs = { package = "notify", version = "=8.2.0" }
 tauri-plugin-updater = "2"
+# the token of the local API (agentapi)
+getrandom = "0.3"
 
 [target.'cfg(windows)'.dependencies]
 tauri-winrt-notification = "0.8.1"

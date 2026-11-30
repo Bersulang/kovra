@@ -1,0 +1,22 @@
+[package]
+name = "kovra-cli"
+version = "1.1.1"
+description = "The kovra command line: status, start/stop, logs and an MCP server for the running Kovra app"
+authors = ["Bersulang"]
+license = "MIT"
+edition = "2024"
+
+# `kovra-cli` in target/ (the app's binary is `kovra` there); it ships as `bin/kovra(.exe)`
+[[bin]]
+name = "kovra-cli"
+path = "src/main.rs"
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["preserve_order"] }
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.59", features = ["Win32_Foundation", "Win32_Globalization", "Win32_System_Registry", "Win32_UI_WindowsAndMessaging"] }
+
+[dev-dependencies]
+tempfile = "3"
