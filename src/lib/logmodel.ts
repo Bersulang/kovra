@@ -35,6 +35,7 @@ export function stripAnsi(s: string): string {
   return s.includes("\x1b") ? s.replace(ANSI_RE, "") : s;
 }
 
+// keep in step with src-tauri/src/agentapi/logclass.rs classify
 /** Level of a line given the level of the previous line of the same service. */
 export function classify(plain: string, prev: Level | null): Level | null {
   const head = plain.slice(0, 90);

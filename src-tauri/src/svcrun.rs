@@ -364,17 +364,24 @@ impl Entry {
     }
 
     pub fn update(&self, f: impl FnOnce(&mut ServiceRuntime)) {
-        let snap = {
+        let (snap, begun) = {
             let mut g = self.rt.lock().unwrap();
+            let was = g.status;
             f(&mut g);
-            g.clone()
+            (g.clone(), g.status == ServiceStatus::Starting && !was.is_active())
         };
+        // a new run: the same moment the window's log store starts one (`startRun` in src/lib/store.ts)
+        if begun {
+            self.logs.mark_run();
+        }
         self.status_tx.send_replace(snap.status);
         self.sink.emit(Event::ServiceStatus(ServiceStatusEvent { key: self.key.clone(), runtime: snap }));
     }
 
     /// Back to "not started" for a new run; the shell and the current command stay.
     pub fn reset_status(&self) {
+        // the queued start is the new run already: what it reports before it gets to `starting` (a busy port) belongs to it
+        self.logs.mark_run();
         self.update(|r| {
             let (term, custom) = (r.term.take(), r.custom_command.take());
             *r = ServiceRuntime { term, custom_command: custom, ..Default::default() };

@@ -1,0 +1,11 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "build": {
+    "beforeBundleCommand": "npm run build:cli"
+  },
+  "bundle": {
+    "resources": {
+      "cli-bin/kovra.exe": "bin/kovra.exe"
+    }
+  }
+}

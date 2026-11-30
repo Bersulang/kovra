@@ -34,4 +34,5 @@ jobs:
         run: |
           cargo test --lib -- --skip process::ready::tests::detects_listening_port
           cargo test --lib process::ready::tests::detects_listening_port
+          cargo test -p kovra-cli
         shell: bash

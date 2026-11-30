@@ -199,6 +199,8 @@ struct Inner {
     pending: Vec<LogLine>,
     flush_scheduled: bool,
     ready: Option<ReadyWatch>,
+    /// `seq` of the first line of the current run (`None`: the service has not run yet).
+    run_from: Option<u64>,
 }
 
 pub struct LogSink {
@@ -228,6 +230,7 @@ impl LogSink {
                 pending: Vec::new(),
                 flush_scheduled: false,
                 ready: None,
+                run_from: None,
             }),
         })
     }
@@ -261,6 +264,17 @@ impl LogSink {
 
     pub fn disarm_ready(&self) {
         self.inner.lock().unwrap().ready = None;
+    }
+
+    /// A new run of the service begins: the lines from here on are its log (the local API's `logs` reads only those).
+    pub fn mark_run(&self) {
+        let mut g = self.inner.lock().unwrap();
+        g.run_from = Some(g.next_seq);
+    }
+
+    /// `seq` of the first line of the current run, once the service has run.
+    pub fn run_from(&self) -> Option<u64> {
+        self.inner.lock().unwrap().run_from
     }
 
     pub fn file_path(&self) -> Option<PathBuf> {

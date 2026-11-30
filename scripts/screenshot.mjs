@@ -1,5 +1,6 @@
 // Screenshots of the mock-mode UI. Uses the locally installed Edge (no browser download).
 //   npm run build && node scripts/screenshot.mjs [name ...]
+//   SHOT_DIR=<folder>: write the pictures there instead of docs/screenshots
 import { chromium } from "playwright-core";
 import { preview } from "vite";
 import { mkdirSync, existsSync } from "node:fs";
@@ -7,7 +8,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
-const outDir = join(root, "docs", "screenshots");
+const outDir = process.env.SHOT_DIR || join(root, "docs", "screenshots");
 mkdirSync(outDir, { recursive: true });
 if (!existsSync(join(root, "dist", "index.html"))) {
   console.error("dist/ missing: run `npm run build` first");
@@ -299,6 +300,14 @@ const SHOTS = [
   { name: "project-settings", q: `open=project-settings&env=682-login&${common}`, size: [1200, 800], wait: 1800 },
   { name: "delete-env", q: `open=delete-env&env=pay-page&${common}`, wait: 1800 },
   { name: "settings", q: `open=settings&env=682-login&${common}`, wait: 1800 },
+  // 设置 → AI 工具: the kovra command line, MCP setups and the text for AGENTS.md
+  { name: "settings-ai", q: `open=settings&stab=ai&env=682-login&${common}`, wait: 1800 },
+  { name: "settings-ai-bottom", q: `open=settings&stab=ai&env=682-login&${common}`, wait: 1800, action: async (page) => {
+    await page.locator("#settings-panel").evaluate((e) => (e.scrollTop = e.scrollHeight));
+    await page.waitForTimeout(200);
+  } },
+  { name: "settings-ai-en", q: `open=settings&stab=ai&env=682-login&lang=en&${common}`, wait: 1800 },
+  { name: "settings-ai-none", q: `open=settings&stab=ai&env=682-login&cli=none&${common}`, wait: 1800 },
   { name: "close-confirm", q: `open=close-confirm&env=682-login&${common}`, wait: 1800 },
   { name: "conflict-confirm", q: `open=conflict&env=682-login&${common}`, wait: 1800 },
   // external processes: the page with a selected row, an unfolded ghost and the question on 结束
@@ -687,7 +696,7 @@ for (const n of ["git-commit", "git-diff-side", "git-diff-unified", "git-diff-pa
   const base = SHOTS.find((x) => x.name === n);
   if (base) SHOTS.push({ ...base, name: `${n}-dark`, q: `${base.q}&theme=dark` });
 }
-for (const n of ["overview-all", "logs-page", "svc-logs", "overview-crashed", "overview-main", "overview-hints", "svc-vars-hint", "new-env-single-instance", "svc-running", "svc-crashed", "svc-not-started", "svc-stopped-typed", "svc-command-menu", "svc-vars", "svc-settings", "svc-settings-advanced", "svc-settings-unsaved", "palette", "palette-empty", "toast-crash", "toast", "env-terminal", "svc-terminals", "svc-new-term-menu", "port-popover", "port-popover-user", "port-popover-error", "port-popover-warning", "port-popover-disabled", "overview-port-popover", "terminal-search", "overview-long-names", "project-settings", "settings", "context-menu-env", "context-menu-service", "sidebar-hover", "branch-switching", "overview-900x560", "svc-900x560", "ext-page", "ext-page-900x560", "ext-page-empty", "ext-port-lookup", "ext-batch", "ext-svc", "ext-svc-blocked", "ext-overview", "ext-toast", "ext-conflict", "add-service-repo-empty", "add-service-repo", "add-service-repo-invalid", "add-service-form", "add-service-form-invalid", "add-service-error", "svc-settings-remove", "remove-service", "remove-service-last", "git-graph", "git-graph-detail", "git-graph-search"]) {
+for (const n of ["overview-all", "logs-page", "svc-logs", "overview-crashed", "overview-main", "overview-hints", "svc-vars-hint", "new-env-single-instance", "svc-running", "svc-crashed", "svc-not-started", "svc-stopped-typed", "svc-command-menu", "svc-vars", "svc-settings", "svc-settings-advanced", "svc-settings-unsaved", "palette", "palette-empty", "toast-crash", "toast", "env-terminal", "svc-terminals", "svc-new-term-menu", "port-popover", "port-popover-user", "port-popover-error", "port-popover-warning", "port-popover-disabled", "overview-port-popover", "terminal-search", "overview-long-names", "project-settings", "settings", "settings-ai", "settings-ai-bottom", "settings-ai-en", "context-menu-env", "context-menu-service", "sidebar-hover", "branch-switching", "overview-900x560", "svc-900x560", "ext-page", "ext-page-900x560", "ext-page-empty", "ext-port-lookup", "ext-batch", "ext-svc", "ext-svc-blocked", "ext-overview", "ext-toast", "ext-conflict", "add-service-repo-empty", "add-service-repo", "add-service-repo-invalid", "add-service-form", "add-service-form-invalid", "add-service-error", "svc-settings-remove", "remove-service", "remove-service-last", "git-graph", "git-graph-detail", "git-graph-search"]) {
   const base = SHOTS.find((x) => x.name === n);
   if (base) SHOTS.push({ ...base, name: `${n}-dark`, q: `${base.q}&theme=dark` });
 }
@@ -711,7 +720,7 @@ try {
       page.setDefaultTimeout(8000);
       if (s.action) await s.action(page);
       await page.screenshot({ path: join(outDir, `${s.name}.png`) });
-      console.log("wrote", `docs/screenshots/${s.name}.png`);
+      console.log("wrote", join(outDir, `${s.name}.png`));
     } catch (e) {
       // one scene that no longer matches the interface must not stop the others; it is listed at the end
       failed.push(`${s.name}: ${String(e.message).split("\n")[0]}`);
