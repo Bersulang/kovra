@@ -29,6 +29,17 @@ export const SHOWN_RELEASES = 3;
 
 export const RELEASES: Release[] = [
   {
+    version: "1.2.0",
+    date: "2026-12-01",
+    title: "AI 编程工具",
+    changes: [
+      { kind: "new", text: "kovra 命令行：在工作树目录里查看和启停服务、读日志和环境变量，--json 输出给 AI 编程工具读" },
+      { kind: "new", text: "MCP 服务器（kovra mcp）：Claude Code、Codex、Cursor 可以直接查看、重启 Kovra 运行的服务，读它们的报错" },
+      { kind: "new", text: "设置 → AI 工具：命令行状态、MCP 接入命令和给 AGENTS.md 的说明；Windows 安装时把 kovra 加入 PATH" },
+      { kind: "fixed", text: "取消 git 操作时偶尔会一直卡住" },
+    ],
+  },
+  {
     version: "1.1.1",
     date: "2026-11-30",
     changes: [

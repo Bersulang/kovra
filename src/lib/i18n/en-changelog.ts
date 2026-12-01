@@ -5,6 +5,13 @@ export const enChangelog = {
   "改进": "Improved",
   "修复": "Fixed",
 
+  // 1.2.0
+  "AI 编程工具": "AI coding tools",
+  "kovra 命令行：在工作树目录里查看和启停服务、读日志和环境变量，--json 输出给 AI 编程工具读": "The kovra command line: see, start and stop the services of a worktree, read their logs and variables, with --json output for AI coding tools",
+  "MCP 服务器（kovra mcp）：Claude Code、Codex、Cursor 可以直接查看、重启 Kovra 运行的服务，读它们的报错": "An MCP server (kovra mcp): Claude Code, Codex and Cursor can see and restart the services Kovra runs, and read their errors",
+  "设置 → AI 工具：命令行状态、MCP 接入命令和给 AGENTS.md 的说明；Windows 安装时把 kovra 加入 PATH": "Settings → AI tools: the command line's state, the MCP setup and a text for AGENTS.md; on Windows the installer puts kovra on the PATH",
+  "取消 git 操作时偶尔会一直卡住": "Cancelling a git operation no longer hangs now and then",
+
   // 1.1.1
   "Windows 上点击更新后 Kovra 被卸载的问题：更新现在会装好新版本并重新打开": "Updating on Windows no longer uninstalls Kovra: the update installs the new version and opens it again",
   "macOS 上更新装好后 Kovra 会自动重启到新版本": "On macOS, Kovra restarts into the new version once the update is installed",
