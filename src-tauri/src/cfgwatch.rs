@@ -527,6 +527,7 @@ impl Supervisor {
             entry: Arc::downgrade(entry),
             status_rx: entry.status_tx.subscribe(),
             gen_rx,
+            seen: ServiceStatus::Running,
         };
         slots.insert(key.to_string(), Slot { st, version });
         self.inner.handle.spawn(task.run());
@@ -578,6 +579,8 @@ struct Task {
     entry: Weak<Entry>,
     status_rx: watch::Receiver<ServiceStatus>,
     gen_rx: watch::Receiver<u64>,
+    /// The status the watching session last looked at (a crash is counted once, when the status becomes Crashed).
+    seen: ServiceStatus,
 }
 
 /// How a watching session ended.
@@ -619,12 +622,17 @@ impl Task {
     fn on_status(&mut self) -> Option<Exit> {
         let Some(entry) = self.entry.upgrade() else { return Some(Exit::Stop) };
         let status = *self.status_rx.borrow_and_update();
+        let was = std::mem::replace(&mut self.seen, status);
         // queued (waiting for what it waits for) counts as on its way
         if status.is_active() || entry.pending() {
             return None;
         }
         if status != ServiceStatus::Crashed {
             return Some(Exit::Idle);
+        }
+        // still the same crash (the runtime of a crashed service is updated again: its CPU figures are cleared)
+        if was == ServiceStatus::Crashed {
+            return None;
         }
         let verdict = self.st.lock().unwrap().guard.on_crash(now_ms());
         match verdict {
@@ -649,6 +657,7 @@ impl Task {
     }
 
     async fn watch(&mut self, spec: Spec) -> Exit {
+        self.seen = ServiceStatus::Running;
         let patterns: Vec<Pattern> = spec.patterns.iter().flatten().filter_map(|p| parse_pattern(p)).collect();
         let cwd = PathBuf::from(&spec.cwd);
         let ci = case_insensitive_fs();
@@ -1033,6 +1042,60 @@ mod tests {
             tokio::time::sleep(Duration::from_millis(50)).await;
         }
         assert!(pct < 1.0, "idle watchers cost {pct:.3}% of a core");
+    }
+
+    /// The real task on a real folder, with a service whose status the test sets: after a quick crash it keeps watching, also
+    /// when the crashed service's runtime is updated again (its CPU figures are cleared), and the next change restarts again.
+    /// (The restart itself fails here, there is no project; what counts is that it was attempted.)
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_crash_is_counted_once_and_the_watcher_stays() {
+        let home = tempfile::tempdir().unwrap();
+        let sup = Supervisor::new(crate::store::Store::new(home.path().join("home")), Arc::new(crate::events::NullSink), tokio::runtime::Handle::current());
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join(".env"), "A=1").unwrap();
+        let key = "p::main::r/s";
+        let entry = Entry::new(key, sup.inner.sink.clone(), tokio::runtime::Handle::current());
+        entry.update(|r| r.status = ServiceStatus::Running);
+        let cwd = dir.path().to_string_lossy().into_owned();
+        sup.cfg_arm(key, Spec { cwd: cwd.clone(), worktree: cwd, patterns: Some(vec![".env".into()]) }, &entry);
+        let def = ServiceDef { restart_on_change: Some(vec![]), ..Default::default() };
+        let last = || sup.auto_restart_info(key, &def).unwrap().last_restart_ms;
+        let wait_restart = |before: Option<u64>| async move {
+            let end = Instant::now() + Duration::from_secs(6);
+            while last() == before {
+                assert!(Instant::now() < end, "no restart attempt");
+                tokio::time::sleep(Duration::from_millis(50)).await;
+            }
+        };
+        tokio::time::sleep(Duration::from_millis(800)).await;
+        std::fs::write(dir.path().join(".env"), "A=2").unwrap();
+        wait_restart(None).await;
+        let first = last();
+        // the restart "crashed" at once, and the crashed runtime is updated again a moment later
+        entry.update(|r| r.status = ServiceStatus::Crashed);
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        entry.update(|r| r.cpu_pct = None);
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        assert!(!sup.auto_restart_info(key, &def).unwrap().paused, "one quick crash does not pause");
+        // still watching: the next change restarts again
+        tokio::time::sleep(Duration::from_millis(20)).await;
+        std::fs::write(dir.path().join(".env"), "A=3").unwrap();
+        wait_restart(first).await;
+        // and the second quick crash pauses
+        entry.update(|r| r.status = ServiceStatus::Running);
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        entry.update(|r| r.status = ServiceStatus::Crashed);
+        let end = Instant::now() + Duration::from_secs(3);
+        while !sup.auto_restart_info(key, &def).unwrap().paused {
+            assert!(Instant::now() < end, "not paused");
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        assert!(entry.logs.get(None, 100).iter().any(|l| l.text == paused_line()));
+        // paused: a further change restarts nothing
+        let second = last();
+        std::fs::write(dir.path().join(".env"), "A=4").unwrap();
+        tokio::time::sleep(Duration::from_millis(2000)).await;
+        assert_eq!(last(), second);
     }
 
     #[test]

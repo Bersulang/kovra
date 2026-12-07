@@ -37,7 +37,7 @@ fn free_port() -> u16 {
 }
 
 /// Reads `.env` of its working folder once at start (as uvicorn, Spring Boot or `node server.js` do), exits 1 when it says
-/// `BAD`, else listens on its port.
+/// `BAD` (after 3 s for `LATEBAD`: long enough for the CPU sampler to report it), else listens on its port.
 const SERVER_JS: &str = r#"
 const http = require('http');
 const fs = require('fs');
@@ -45,8 +45,9 @@ let env = '';
 try { env = fs.readFileSync('.env', 'utf8'); } catch (e) {}
 console.log('PID ' + process.pid);
 console.log('ENV ' + env.trim().split(/\r?\n/).join(' '));
-if (env.includes('BAD')) { console.log('bad config'); process.exit(1); }
-http.createServer((q, r) => r.end('ok')).listen(+process.env.KOVRA_PORT, '127.0.0.1', () => console.log('listening'));
+if (env.includes('LATEBAD')) { console.log('bad config, failing in 3 s'); setTimeout(() => process.exit(1), 3000); }
+else if (env.includes('BAD')) { console.log('bad config'); process.exit(1); }
+else http.createServer((q, r) => r.end('ok')).listen(+process.env.KOVRA_PORT, '127.0.0.1', () => console.log('listening'));
 setInterval(() => {}, 1000);
 "#;
 
@@ -340,10 +341,11 @@ async fn crashing_twice_after_automatic_restarts_pauses_them() {
         }
     };
 
-    // 1st automatic restart: the new configuration is broken, it crashes at once
-    fx.write_env(&dir, "BAD=1\n");
+    // 1st automatic restart: the new configuration is broken, it crashes 3 s later (its CPU figures are cleared after the crash:
+    // the same crash is not counted twice, and the watcher stays)
+    fx.write_env(&dir, "LATEBAD=1\n");
     crashed_after(1).await;
-    tokio::time::sleep(Duration::from_millis(500)).await;
+    tokio::time::sleep(Duration::from_millis(2500)).await;
     assert!(!fx.info("api").await.auto_restart.unwrap().paused, "one quick crash does not pause");
     // 2nd: still broken, crashes again: paused
     fx.write_env(&dir, "BAD=2\n");
