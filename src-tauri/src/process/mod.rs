@@ -1,6 +1,7 @@
 //! What surrounds the terminals of the services: the job object that ends everything with Kovra, the process table,
 //! shell integration events, plain text from terminal output, the log buffer and port probing.
 
+pub mod conns;
 pub mod encoding;
 pub mod job;
 pub mod logbuf;
