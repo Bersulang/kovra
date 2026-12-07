@@ -7508,6 +7508,13 @@ try {
     const off = await open("env=682-login&open=settings&stab=ai&cli=offpath");
     await dlg(off, "设置").getByTestId("ai-cli-onpath").filter({ hasText: "不在 PATH 中" }).waitFor({ timeout: 3000 });
     ok(true, "cli=offpath: 不在 PATH 中, with how to run it");
+    const addPath = dlg(off, "设置").getByTestId("ai-cli-addpath");
+    ok((await addPath.count()) === 1, "and a 加入 PATH button next to it");
+    await addPath.click();
+    await dlg(off, "设置").getByTestId("ai-cli-onpath").filter({ hasText: "已加入 PATH" }).waitFor({ timeout: 3000 });
+    ok((await dlg(off, "设置").getByTestId("ai-cli-addpath").count()) === 0, "加入 PATH: the row then says 已加入 PATH and the button goes");
+    const onPath = await open("env=682-login&open=settings&stab=ai");
+    ok((await dlg(onPath, "设置").getByTestId("ai-cli-addpath").count()) === 0, "on PATH already: no 加入 PATH button");
 
     // English: the section's name and the English text for AGENTS.md
     const en = await open("env=682-login&open=settings&lang=en");

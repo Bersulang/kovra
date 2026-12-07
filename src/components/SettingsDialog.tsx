@@ -342,13 +342,26 @@ function CodeBlock({ children, testid, tall }: { children: string; testid?: stri
 
 /**
  * AI 工具: the `kovra` command line (where it is, whether a new terminal finds it) and the local API it talks to, how AI
- * coding tools start it as an MCP server, and a text for a repository's AGENTS.md / CLAUDE.md. Facts only: nothing here
- * changes anything.
+ * coding tools start it as an MCP server, and a text for a repository's AGENTS.md / CLAUDE.md. Facts only; the one thing it
+ * changes is the user's Path, and only when asked (「加入 PATH」, what the installer does).
  */
 function AiTools() {
   const notify = useStore((s) => s.notify);
   const [cli, setCli] = useState<CliInfo | null>(null);
   useEffect(() => void api.cliInfo().then(setCli).catch(() => setCli({ path: null, on_path: false, api_port: null })), []);
+  const [adding, setAdding] = useState(false);
+  // what the installer does, for an install whose Path entry was removed: only this folder is added, nothing else changes
+  const addToPath = async () => {
+    setAdding(true);
+    try {
+      setCli(await api.cliAddToPath());
+      notify(t("已加入 PATH：重新打开终端或 AI 编程工具后生效"), "info");
+    } catch (e) {
+      notify(String(e), "error");
+    } finally {
+      setAdding(false);
+    }
+  };
   const isEn = lang() === "en";
   // a document for the user's repository, in the interface language: not run through t()
   const snippet = isEn ? AGENT_SNIPPET_EN : AGENT_SNIPPET_ZH;
@@ -378,8 +391,13 @@ function AiTools() {
                 <code className="mt-0.5 block truncate font-mono text-[12px] text-faint" title={cli.path}>
                   {cli.path}
                 </code>
-                <span className="mt-0.5 block text-muted" data-testid="ai-cli-onpath" data-on-path={String(cli.on_path)}>
+                <span className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-1 text-muted" data-testid="ai-cli-onpath" data-on-path={String(cli.on_path)}>
                   {cli.on_path ? t("已加入 PATH，新打开的终端里可以直接运行 kovra") : t("不在 PATH 中，可以用上面的完整路径运行")}
+                  {!cli.on_path && (
+                    <Button onClick={() => void addToPath()} busy={adding} data-testid="ai-cli-addpath">
+                      {t("加入 PATH")}
+                    </Button>
+                  )}
                 </span>
               </>
             ) : (
