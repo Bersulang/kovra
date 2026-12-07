@@ -80,6 +80,8 @@ pub struct ServiceInfo {
     pub env_stale: bool,
     /// The external process that runs the service while its status is `external`.
     pub external: Option<ExtRef>,
+    /// "配置文件变动时自动重启" (`None`: off).
+    pub auto_restart: Option<crate::cfgwatch::AutoRestartInfo>,
     #[serde(flatten)]
     pub runtime: ServiceRuntime,
 }
@@ -212,6 +214,8 @@ pub(crate) struct Inner {
     pub(crate) ext_wake: tokio::sync::Notify,
     /// The list the window was last told (`None` before the first scan).
     pub(crate) ext_published: Mutex<Option<Vec<ExternalProc>>>,
+    /// The configuration file watchers of the services ("配置文件变动时自动重启").
+    pub(crate) cfg: crate::cfgwatch::CfgWatches,
 }
 
 #[derive(Clone)]
@@ -466,6 +470,7 @@ impl Supervisor {
                 ext_contexts: Mutex::new(None),
                 ext_wake: tokio::sync::Notify::new(),
                 ext_published: Mutex::new(None),
+                cfg: Default::default(),
             }),
         }
     }
@@ -513,6 +518,8 @@ impl Supervisor {
     pub fn emit_envs_changed(&self, project_id: &str) {
         // (projects, worktrees or ports changed: the scanner looks at them again)
         *self.inner.ext_contexts.lock().unwrap() = None;
+        // (the settings of a running service may have changed: its configuration file watcher follows)
+        self.cfg_project_changed(project_id);
         self.inner.sink.emit(Event::EnvsChanged(EnvsChanged { project_id: project_id.to_string() }));
     }
 
@@ -566,6 +573,7 @@ impl Supervisor {
             shown_command: envs::shown_command(owner, s),
             env_stale,
             external,
+            auto_restart: self.auto_restart_info(&s.key, &s.def),
             runtime,
         }
     }
@@ -717,8 +725,10 @@ impl Supervisor {
                     let (env, svc) = plan.owner_of(key).expect("checked above");
                     let entry = self.entry(key);
                     let epoch = *entry.epoch_tx.borrow();
+                    let eff = build_effective(env, svc);
+                    self.cfg_arm(key, crate::cfgwatch::Spec { cwd: eff.cwd.clone(), worktree: svc.worktree.clone(), patterns: svc.def.restart_on_change.clone() }, &entry);
                     Job {
-                        eff: build_effective(env, svc),
+                        eff,
                         deps: deps_map[key].iter().map(|d| self.entry(d)).collect(),
                         outcome_tx: senders.remove(key).expect("sender exists for batch member"),
                         epoch,

@@ -238,6 +238,9 @@ pub fn save_service(store: &Store, project_id: &str, repo: &str, service: &str, 
             return Err(trf!("环境变量名“{}”不合法（只能包含字母、数字和下划线）", "The variable name “{}” is invalid (letters, digits and underscores only)", l.env));
         }
     }
+    if let Some(p) = &def.restart_on_change {
+        crate::cfgwatch::check_patterns(p)?;
+    }
     if !def.is_custom() {
         def.cmd.clear();
     } else if def.launcher.is_none() {
