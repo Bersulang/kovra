@@ -116,7 +116,15 @@ This is the shape that every method uses for a service:
   "worktree": "C:\\work\\shop-feature-login\\web", "branch": "feature/login",
   "started_at_ms": 1764460000000, "exited_at_ms": null, "exit_code": null,
   "reason": null, "blocked_by": null, "listening_elsewhere": null,
-  "external": null, "error": null
+  "external": null, "error": null,
+  "outbound": [
+    {
+      "port": 8101, "target_key": "<project>::dev::backend/api", "target": "backend/api",
+      "target_env": "dev", "target_env_name": "dev", "external": null,
+      "last_seen_ms": 1764460001000, "wrong_env": true, "borrowed": false,
+      "hardcoded": { "file": "vite.config.ts", "line": 14, "url": "http://localhost:8101", "port": 8101 }
+    }
+  ]
 }
 ```
 
@@ -125,6 +133,23 @@ This is the shape that every method uses for a service:
   once its readiness check has passed: the port is open, or the ready log pattern was printed.
 - `external` is `{ pid, name }` while an outside process holds the service's port.
 - `error` holds the reason when the service's repository is unusable.
+- `outbound` lists where the service's requests actually go: the loopback ports that the processes of its tree hold
+  established connections to, each with the process listening there. It is empty while the service is not up, and
+  always empty on macOS for now. Kovra reads the connection table every 3 s while its window is visible, and every 15 s
+  while it is hidden. A link stays listed for 60 s after it was last seen. Connections to the service's own listening
+  ports (inbound), to its own processes and to this API are not listed. Each link has these fields:
+  - `port`: the port the requests go to.
+  - `target_key`, `target` (`repo/service`), `target_env` (environment id) and `target_env_name`: the Kovra service
+    listening there. They are `null` when an outside process listens there.
+  - `external` is `{ pid, name }` of that outside process, and `null` for a Kovra service.
+  - `last_seen_ms`: when the connection was last seen.
+  - `wrong_env` is `true` when the target is another environment's instance of a service that the source's environment
+    runs itself. The usual cause is a proxy target written as a literal.
+  - `borrowed` is `true` when the source's environment has no such service and uses the main environment's instance.
+    That is normal.
+  - `hardcoded` is `{ file, line, url, port }` when a `vite.config.*` of the service has a literal proxy target
+    (`target: 'http://localhost:8101'` inside `proxy`, with no environment variable around it) on this port. `file` is
+    relative to the service's worktree. It is `null` otherwise.
 - A field without a value is `null`. The fields are never omitted.
 
 `LogLineView` is `{ "seq": 12, "ts_ms": 1764460000123, "text": "…", "level": "error" | "warn" | null }`. `text` has

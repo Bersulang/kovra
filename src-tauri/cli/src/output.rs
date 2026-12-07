@@ -203,14 +203,40 @@ pub fn service_rows(services: &[Value], lang: Lang, indent: &str) -> Vec<String>
     align(&rows, indent)
 }
 
-/// The environment header and its services (`status`, `wait`, `start --wait`).
+/// One link of `outbound`: where the service's requests go. `→ backend/api（dev :8101）`, `→ :5432 postgres.exe（PID 88）`,
+/// with `⚠ 不是本环境的 backend/api` when it reaches another environment's instance of a service its own environment runs.
+pub fn outbound_line(link: &Value, lang: Lang) -> String {
+    let port = n(link, "port").unwrap_or(0);
+    let mut line = match (s(link, "target"), link.get("external").filter(|x| x.is_object())) {
+        (Some(target), _) => {
+            let env = s(link, "target_env_name").or(s(link, "target_env")).unwrap_or("?");
+            if lang.is_en() { format!("→ {target} ({env} :{port})") } else { format!("→ {target}（{env} :{port}）") }
+        }
+        (None, Some(x)) => format!("→ :{port} {}", pid_text(s(x, "name").filter(|n| !n.is_empty()).unwrap_or("?"), n(x, "pid"), lang)),
+        (None, None) => format!("→ :{port}"),
+    };
+    if link.get("wrong_env").and_then(Value::as_bool) == Some(true) {
+        let target = s(link, "target").unwrap_or("?");
+        line.push_str("  ");
+        line.push_str(&if lang.is_en() { format!("⚠ not this environment's {target}") } else { format!("⚠ 不是本环境的 {target}") });
+        if let Some(h) = link.get("hardcoded").filter(|h| h.is_object()) {
+            line.push_str(&format!(" · {}:{}", s(h, "file").unwrap_or("?"), n(h, "line").unwrap_or(0)));
+        }
+    }
+    line
+}
+
+/// The environment header and its services (`status`, `wait`, `start --wait`), each followed by where its requests go.
 pub fn status_table(result: &Value, lang: Lang) -> String {
     let mut out = vec![env_header(result, lang)];
     let services = arr(result, "services");
     if services.is_empty() {
         out.push(format!("  {}", lang.t("（没有服务）", "(no services)")));
     } else {
-        out.extend(service_rows(services, lang, "  "));
+        for (row, sv) in service_rows(services, lang, "  ").into_iter().zip(services) {
+            out.push(row);
+            out.extend(arr(sv, "outbound").iter().map(|l| format!("    {}", outbound_line(l, lang))));
+        }
     }
     out.join("\n")
 }
@@ -435,7 +461,8 @@ mod tests {
             "status": status, "ready": status == "running" || status == "external",
             "port": null, "url": null, "pid": null, "worktree": "C:\\w", "branch": "main",
             "started_at_ms": null, "exited_at_ms": null, "exit_code": null,
-            "reason": null, "blocked_by": null, "listening_elsewhere": null, "external": null, "error": null
+            "reason": null, "blocked_by": null, "listening_elsewhere": null, "external": null, "error": null,
+            "outbound": []
         })
     }
 
@@ -501,6 +528,37 @@ mod tests {
         assert_eq!(out, want);
         r["environment"]["is_main"] = json!(true);
         assert!(status_table(&r, Lang::Zh).starts_with("Shop · feature-login（主环境）\n"));
+    }
+
+    fn link(port: u16, target: Option<(&str, &str)>, wrong: bool) -> Value {
+        json!({
+            "port": port,
+            "target_key": target.map(|(t, e)| format!("p1::{e}::{t}")),
+            "target": target.map(|(t, _)| t), "target_env": target.map(|(_, e)| e), "target_env_name": target.map(|(_, e)| e),
+            "external": null, "last_seen_ms": 1764460000000u64, "wrong_env": wrong, "borrowed": false, "hardcoded": null
+        })
+    }
+
+    #[test]
+    fn the_status_table_says_where_requests_go() {
+        let mut r = example();
+        r["services"][0]["outbound"] = json!([link(8101, Some(("backend/api", "dev")), true), link(8000, Some(("auth/api", "主环境")), false)]);
+        r["services"][0]["outbound"][0]["hardcoded"] = json!({ "file": "vite.config.ts", "line": 14, "url": "http://localhost:8101", "port": 8101 });
+        let mut pg = link(5432, None, false);
+        pg["external"] = json!({ "pid": 88, "name": "postgres.exe" });
+        r["services"][1]["outbound"] = json!([pg]);
+        let zh = status_table(&r, Lang::Zh);
+        let want_zh = "Shop · feature-login\n  web/dev     运行中    :3010  http://localhost:3010  PID 1234\n    → backend/api（dev :8101）  ⚠ 不是本环境的 backend/api · vite.config.ts:14\n    → auth/api（主环境 :8000）\n  api/server  崩溃      :8010  退出码 1 · exited before ready\n    → :5432 postgres.exe（PID 88）\n  db/pg       外部进程  :5432  postgres.exe（PID 88）";
+        assert_eq!(zh, want_zh);
+        let en = status_table(&r, Lang::En);
+        let want_en = "Shop · feature-login\n  web/dev     running   :3010  http://localhost:3010  PID 1234\n    → backend/api (dev :8101)  ⚠ not this environment's backend/api · vite.config.ts:14\n    → auth/api (主环境 :8000)\n  api/server  crashed   :8010  exit code 1 · exited before ready\n    → :5432 postgres.exe (PID 88)\n  db/pg       external  :5432  postgres.exe (PID 88)";
+        assert_eq!(en, want_en);
+        // without the field (an app from before it): no extra lines
+        let mut old = example();
+        for sv in old["services"].as_array_mut().unwrap() {
+            sv.as_object_mut().unwrap().remove("outbound");
+        }
+        assert_eq!(status_table(&old, Lang::Zh), status_table(&example(), Lang::Zh));
     }
 
     #[test]
