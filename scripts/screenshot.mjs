@@ -118,6 +118,23 @@ const SHOTS = [
     await page.waitForTimeout(300);
   } },
   { name: "svc-settings-custom", q: `env=682-login&svc=auth/api&tab=settings&${common}`, wait: 1800 },
+  // 「配置文件变动时自动重启」: switched on with its patterns; Vite's note; the chip on the service page (with its tooltip) and paused
+  { name: "svc-settings-autorestart", q: `env=main&svc=image-api/api&tab=settings&autorestart=1&${common}`, wait: 1800, action: async (page) => {
+    await page.getByTestId("restart-help").scrollIntoViewIfNeeded();
+    await page.waitForTimeout(300);
+  } },
+  { name: "svc-settings-autorestart-vite", q: `env=682-login&svc=web/web&tab=settings&${common}`, wait: 1800, action: async (page) => {
+    await page.getByTestId("restart-toggle-row").scrollIntoViewIfNeeded();
+    await page.waitForTimeout(300);
+  } },
+  { name: "svc-autorestart-chip", q: `env=main&svc=image-api/api&autorestart=1&${common}`, wait: 2400, action: async (page) => {
+    await page.getByTestId("svc-auto-restart").hover();
+    await page.waitForTimeout(900);
+  } },
+  { name: "svc-autorestart-paused", q: `env=684-refund&svc=image-api/api&autorestart=1&${common}`, wait: 1800, action: async (page) => {
+    await page.getByTestId("svc-auto-restart").hover();
+    await page.waitForTimeout(900);
+  } },
   { name: "svc-settings-append", q: `env=pay-page&svc=image-api/api&tab=settings&adv=1&${common}`, wait: 1800, action: async (page) => {
     await page.locator('[data-section="高级"]').scrollIntoViewIfNeeded();
     await page.waitForTimeout(200);
@@ -696,7 +713,7 @@ for (const n of ["git-commit", "git-diff-side", "git-diff-unified", "git-diff-pa
   const base = SHOTS.find((x) => x.name === n);
   if (base) SHOTS.push({ ...base, name: `${n}-dark`, q: `${base.q}&theme=dark` });
 }
-for (const n of ["overview-all", "logs-page", "svc-logs", "overview-crashed", "overview-main", "overview-hints", "svc-vars-hint", "new-env-single-instance", "svc-running", "svc-crashed", "svc-not-started", "svc-stopped-typed", "svc-command-menu", "svc-vars", "svc-settings", "svc-settings-advanced", "svc-settings-unsaved", "palette", "palette-empty", "toast-crash", "toast", "env-terminal", "svc-terminals", "svc-new-term-menu", "port-popover", "port-popover-user", "port-popover-error", "port-popover-warning", "port-popover-disabled", "overview-port-popover", "terminal-search", "overview-long-names", "project-settings", "settings", "settings-ai", "settings-ai-bottom", "settings-ai-en", "context-menu-env", "context-menu-service", "sidebar-hover", "branch-switching", "overview-900x560", "svc-900x560", "ext-page", "ext-page-900x560", "ext-page-empty", "ext-port-lookup", "ext-batch", "ext-svc", "ext-svc-blocked", "ext-overview", "ext-toast", "ext-conflict", "add-service-repo-empty", "add-service-repo", "add-service-repo-invalid", "add-service-form", "add-service-form-invalid", "add-service-error", "svc-settings-remove", "remove-service", "remove-service-last", "git-graph", "git-graph-detail", "git-graph-search"]) {
+for (const n of ["overview-all", "logs-page", "svc-logs", "overview-crashed", "overview-main", "overview-hints", "svc-vars-hint", "new-env-single-instance", "svc-running", "svc-crashed", "svc-not-started", "svc-stopped-typed", "svc-command-menu", "svc-vars", "svc-settings", "svc-settings-advanced", "svc-settings-unsaved", "palette", "palette-empty", "toast-crash", "toast", "env-terminal", "svc-terminals", "svc-new-term-menu", "port-popover", "port-popover-user", "port-popover-error", "port-popover-warning", "port-popover-disabled", "overview-port-popover", "terminal-search", "overview-long-names", "project-settings", "settings", "settings-ai", "settings-ai-bottom", "settings-ai-en", "context-menu-env", "context-menu-service", "sidebar-hover", "branch-switching", "overview-900x560", "svc-900x560", "ext-page", "ext-page-900x560", "ext-page-empty", "ext-port-lookup", "ext-batch", "ext-svc", "ext-svc-blocked", "ext-overview", "ext-toast", "ext-conflict", "add-service-repo-empty", "add-service-repo", "add-service-repo-invalid", "add-service-form", "add-service-form-invalid", "add-service-error", "svc-settings-remove", "remove-service", "remove-service-last", "git-graph", "git-graph-detail", "git-graph-search", "svc-settings-autorestart", "svc-settings-autorestart-vite", "svc-autorestart-chip", "svc-autorestart-paused"]) {
   const base = SHOTS.find((x) => x.name === n);
   if (base) SHOTS.push({ ...base, name: `${n}-dark`, q: `${base.q}&theme=dark` });
 }

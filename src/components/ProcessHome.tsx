@@ -9,6 +9,7 @@ import { crashLine, currentCommand, displayName, shownCommand, frontendService, 
 import { useStore } from "../lib/store";
 import { useEnvsMissingFiles } from "../lib/useMissing";
 import type { EnvironmentInfo, ServiceInfo } from "../lib/types";
+import { AutoRestartChip } from "./AutoRestartChip";
 import { Button } from "./Button";
 import { Dot } from "./Dot";
 import { contextProps, MenuButton, useMenu } from "./Menu";
@@ -263,6 +264,7 @@ function Row({ env, s, showEnv }: { env: EnvironmentInfo; s: ServiceInfo; showEn
               {name}
             </span>
             {showEnv && <span className="shrink-0 rounded-[4px] bg-hover px-1 text-[11px] text-muted">{env.name}</span>}
+            <AutoRestartChip s={s} compact />
           </div>
           <div className="truncate font-mono text-[11px] leading-[14px] text-faint" data-testid="row-cmd" title={fullCmd}>
             {cmd}

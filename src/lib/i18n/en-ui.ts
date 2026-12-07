@@ -3,6 +3,30 @@
 import { plural, type Dict } from "./dict.ts";
 
 export const enUi = {
+  // 「配置文件变动时自动重启」: service settings, the chip on the service page and its row, the toast
+  "自动重启§设置": "Auto Restart",
+  "很多开发服务器只在启动时读一次配置文件（uvicorn、Django 只看 .py，Spring Boot、node server.js、Go 什么都不看）。打开后，这些文件变了 Kovra 会替你重启服务。":
+    "Many dev servers read their configuration files only once, at start (uvicorn and Django watch only .py files; Spring Boot, node server.js and Go watch nothing). With this on, Kovra restarts the service when these files change.",
+  "配置文件变动时自动重启": "Restart when configuration files change",
+  "Vite / Next 会自己重新读取 .env，一般不需要": "Vite / Next read .env again themselves; usually not needed",
+  "文件模式": "File pattern",
+  "例如 .env 或 config/app*.yml": "e.g. .env or config/app*.yml",
+  "添加文件模式": "Add Pattern",
+  "服务运行时，这些文件的内容一变，Kovra 就重启它。路径相对服务的工作目录，* 匹配文件名中的任意字符；只看列出的目录，不含子目录。":
+    "While the service runs, Kovra restarts it when the content of one of these files changes. Paths are relative to the service's working folder and * matches any characters in a file name; only the folders listed are watched, not their subfolders.",
+  "“{p}”要写成相对于服务工作目录的路径": "“{p}” has to be a path relative to the service's working folder",
+  "“{p}”：不支持 **，请写出具体的子目录": "“{p}”: ** isn't supported; write the folder out",
+  "“{p}”：路径里不能有空段、. 或 ..": "“{p}”: the path can't contain empty parts, . or ..",
+  "“{p}”：* 只能用在文件名里": "“{p}”: * can only be used in the file name",
+  "配置文件变动时自动重启：{patterns}": "Restarts when these files change: {patterns}",
+  "（没有文件模式）": "(no file patterns)",
+  "上次自动重启：{ago}（{files}）": "Last automatic restart: {ago} ({files})",
+  "自动重启后连续崩溃两次，已暂停。手动启动服务后恢复。": "Crashed twice right after automatic restarts, so it is paused. Starting the service by hand resumes it.",
+  "改动自动重启": "Auto-restart on change",
+  "已暂停": "Paused",
+  "{name} 自动重启后连续崩溃，已暂停自动重启": "{name} crashed twice right after automatic restarts; automatic restart is paused",
+  "{name}：{files} 已变动，已自动重启": "{name}: {files} changed; restarted automatically",
+
   // ProcessHome
   " · 外部运行中：{name}（PID {pid}）· {source}": " · run externally: {name} (PID {pid}) · {source}",
   "外部运行中": "Run externally",

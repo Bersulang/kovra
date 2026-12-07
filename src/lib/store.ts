@@ -30,7 +30,7 @@ import type {
   TermInfo,
   Tools,
 } from "./types";
-import { sep, t } from "./i18n.ts";
+import { list, sep, t } from "./i18n.ts";
 
 const params = new URLSearchParams(window.location.search);
 
@@ -765,6 +765,14 @@ export const useStore = create<State>((set, get) => {
             if (ev.status === "crashed" && was && was !== "crashed") announceCrash(ev.key);
           });
           await api.on("log-batch", (b) => logStore.append(b.key, b.lines));
+          // 「配置文件变动时自动重启」: a restart Kovra made by itself, or the pause after it crashed twice right after them
+          await api.on("service-auto-restart", (ev) => {
+            const pid = get().projectId;
+            if (!pid || !ev.key.startsWith(`${pid}::`)) return;
+            const name = nameOfKey(ev.key);
+            if (ev.paused) get().notify(t("{name} 自动重启后连续崩溃，已暂停自动重启", { name }), "error", undefined, { life: 12_000 });
+            else get().notify(t("{name}：{files} 已变动，已自动重启", { name, files: list(ev.files) }));
+          });
           // a click on `file:line` in a terminal: VS Code at that line, else the file manager
           termhub.hub.onOpenFile = (file, line, col) => {
             const name = file.split(/[\\/]/).pop();

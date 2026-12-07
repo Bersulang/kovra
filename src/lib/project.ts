@@ -271,6 +271,10 @@ export interface ServiceDraft {
   script: string;
   profile: string;
   env: { k: string; v: string }[];
+  /** 「配置文件变动时自动重启」 is on */
+  restart: boolean;
+  /** the file patterns it watches (only while `restart`) */
+  restartPatterns: string[];
 }
 
 export function draftFromDef(def: ServiceDef): ServiceDraft {
@@ -282,7 +286,30 @@ export function draftFromDef(def: ServiceDef): ServiceDraft {
     script: def.script ?? "",
     profile: def.profile ?? "",
     env: Object.entries(def.env ?? {}).map(([k, v]) => ({ k, v })),
+    restart: def.restart_on_change != null,
+    restartPatterns: def.restart_on_change ?? [],
   };
+}
+
+/** What a hand-written command watches when 「配置文件变动时自动重启」 is switched on (`cfgwatch::DOTENV`; presets bring their own list). */
+export const GENERIC_RESTART_PATTERNS = [".env", ".env.*"];
+
+/** The patterns the setting starts with for a launch method (empty: the dev server reads its configuration again itself). */
+export function restartDefaults(launcher: string, launchers: { id: string; restart_patterns?: string[] }[]): string[] {
+  if (launcher === CUSTOM) return GENERIC_RESTART_PATTERNS;
+  return launchers.find((l) => l.id === launcher)?.restart_patterns ?? GENERIC_RESTART_PATTERNS;
+}
+
+/** Why a file pattern cannot be used (null: it can). Same rules as `cfgwatch::pattern_error`. */
+export function restartPatternError(p: string): string | null {
+  const s = p.trim().replace(/\\/g, "/");
+  if (!s) return null;
+  if (s.startsWith("/") || s.includes(":")) return t("“{p}”要写成相对于服务工作目录的路径", { p });
+  if (s.includes("**")) return t("“{p}”：不支持 **，请写出具体的子目录", { p });
+  const segs = s.split("/");
+  if (segs.some((x) => x === "" || x === "." || x === "..")) return t("“{p}”：路径里不能有空段、. 或 ..", { p });
+  if (segs.slice(0, -1).some((x) => x.includes("*"))) return t("“{p}”：* 只能用在文件名里", { p });
+  return null;
 }
 
 /**
@@ -305,10 +332,12 @@ export function defFromDraft(d: ServiceDraft, base: ServiceDef): ServiceDef {
   for (const { k, v } of d.env) if (k.trim()) env[k.trim()] = v;
   if (Object.keys(env).length) out.env = env;
   else delete out.env;
+  if (d.restart) out.restart_on_change = d.restartPatterns.map((p) => p.trim()).filter(Boolean);
+  else delete out.restart_on_change;
   return out;
 }
 
-export type ServiceErrors = Partial<Record<"port" | "cmd" | "env", string>>;
+export type ServiceErrors = Partial<Record<"port" | "cmd" | "env" | "restart", string>>;
 
 /** Validation of the service settings form. */
 export function validateServiceDraft(d: ServiceDraft): ServiceErrors {
@@ -321,6 +350,8 @@ export function validateServiceDraft(d: ServiceDraft): ServiceErrors {
   const names = d.env.map((x) => x.k.trim()).filter(Boolean);
   if (d.env.some((x) => x.k.trim() && !/^[A-Za-z_][A-Za-z0-9_]*$/.test(x.k.trim()))) e.env = t("环境变量名只能包含字母、数字和下划线");
   else if (new Set(names).size !== names.length) e.env = t("环境变量名重复");
+  const bad = d.restart ? d.restartPatterns.map(restartPatternError).find(Boolean) : null;
+  if (bad) e.restart = bad;
   return e;
 }
 

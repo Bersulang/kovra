@@ -29,6 +29,8 @@ import {
     portControlText,
   portStatus,
   renderPattern,
+  restartDefaults,
+  restartPatternError,
   samePath,
   uniqueName,
   unrecognised,
@@ -262,6 +264,35 @@ test("service settings: the form round-trips and preserves hidden YAML fields", 
   const cleared = defFromDraft({ ...draftFromDef(rich), script: "", profile: "", env: [] }, rich);
   for (const k of ["script", "profile", "env"]) assert.equal(k in cleared, false, k);
   assert.deepEqual(cleared.wait_for, ["auth/api"], "wait_for in YAML is preserved untouched");
+});
+
+test("service settings: 「配置文件变动时自动重启」 is off by default, and what it saves", () => {
+  const base = { launcher: "fastapi", port: 8000 };
+  const d = draftFromDef(base);
+  assert.equal(d.restart, false);
+  assert.equal("restart_on_change" in defFromDraft(d, base), false, "off: the field stays out of the project file");
+  const on = defFromDraft({ ...d, restart: true, restartPatterns: [" .env ", "", ".env.*"] }, base);
+  assert.deepEqual(on.restart_on_change, [".env", ".env.*"], "trimmed, empty rows dropped");
+  assert.deepEqual(draftFromDef(on).restartPatterns, [".env", ".env.*"]);
+  assert.equal(draftFromDef(on).restart, true);
+  assert.equal("restart_on_change" in defFromDraft({ ...draftFromDef(on), restart: false, restartPatterns: [] }, on), false, "switched off again");
+  // on with nothing to watch is still on (a Vite service the user switched on)
+  assert.deepEqual(defFromDraft({ ...d, restart: true, restartPatterns: [] }, base).restart_on_change, []);
+  // defaults per launch method
+  const launchers = [
+    { id: "fastapi", restart_patterns: [".env", ".env.*"] },
+    { id: "vite", restart_patterns: [] },
+    { id: "spring-boot-maven", restart_patterns: ["src/main/resources/application*.yml", ".env"] },
+  ];
+  assert.deepEqual(restartDefaults("fastapi", launchers), [".env", ".env.*"]);
+  assert.deepEqual(restartDefaults("vite", launchers), []);
+  assert.deepEqual(restartDefaults("spring-boot-maven", launchers), ["src/main/resources/application*.yml", ".env"]);
+  assert.deepEqual(restartDefaults(CUSTOM, launchers), [".env", ".env.*"]);
+  // patterns: relative, literal folders, * only in the name
+  for (const ok of [".env", ".env.*", "src/main/resources/application*.yml", "config\\app.env", ""]) assert.equal(restartPatternError(ok), null, ok);
+  for (const bad of ["/etc/x", "C:/x/.env", "**/.env", "../.env", "a//b", "src/*/a.yml"]) assert.ok(restartPatternError(bad), bad);
+  assert.ok(validateServiceDraft({ ...d, restart: true, restartPatterns: ["**/.env"] }).restart);
+  assert.equal(validateServiceDraft({ ...d, restart: false, restartPatterns: ["**/.env"] }).restart, undefined, "not checked while off");
 });
 
 test("service settings: the port status line", () => {
