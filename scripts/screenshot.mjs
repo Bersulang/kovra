@@ -267,6 +267,16 @@ const SHOTS = [
     await page.getByTestId("terminal").hover({ position: { x: 600, y: 60 } });
     await page.waitForTimeout(500);
   } },
+  // where requests actually go: pay-page's frontend reaches the main environment's image-api although pay-page runs its own
+  { name: "outbound-row", q: `env=pay-page&outbound=1&${common}`, action: async (page) => {
+    await page.locator('[data-row="service"][data-repo="web"] [data-testid="outbound-chip"][data-wrong-env="true"]').hover();
+    await page.waitForTimeout(800);
+  } },
+  { name: "outbound-list", q: `env=pay-page&svc=web/web&outbound=1&${common}`, action: async (page) => {
+    await page.getByTestId("open-vars-btn").click();
+    await page.getByTestId("outbound-list").waitFor();
+    await page.waitForTimeout(400);
+  } },
   { name: "empty", q: `scene=empty&${common}` },
   { name: "empty-dark", q: `scene=empty&theme=dark&${common}` },
   // adding a project
@@ -697,6 +707,11 @@ for (const n of ["git-commit", "git-diff-side", "git-diff-unified", "git-diff-pa
   if (base) SHOTS.push({ ...base, name: `${n}-dark`, q: `${base.q}&theme=dark` });
 }
 for (const n of ["overview-all", "logs-page", "svc-logs", "overview-crashed", "overview-main", "overview-hints", "svc-vars-hint", "new-env-single-instance", "svc-running", "svc-crashed", "svc-not-started", "svc-stopped-typed", "svc-command-menu", "svc-vars", "svc-settings", "svc-settings-advanced", "svc-settings-unsaved", "palette", "palette-empty", "toast-crash", "toast", "env-terminal", "svc-terminals", "svc-new-term-menu", "port-popover", "port-popover-user", "port-popover-error", "port-popover-warning", "port-popover-disabled", "overview-port-popover", "terminal-search", "overview-long-names", "project-settings", "settings", "settings-ai", "settings-ai-bottom", "settings-ai-en", "context-menu-env", "context-menu-service", "sidebar-hover", "branch-switching", "overview-900x560", "svc-900x560", "ext-page", "ext-page-900x560", "ext-page-empty", "ext-port-lookup", "ext-batch", "ext-svc", "ext-svc-blocked", "ext-overview", "ext-toast", "ext-conflict", "add-service-repo-empty", "add-service-repo", "add-service-repo-invalid", "add-service-form", "add-service-form-invalid", "add-service-error", "svc-settings-remove", "remove-service", "remove-service-last", "git-graph", "git-graph-detail", "git-graph-search"]) {
+  const base = SHOTS.find((x) => x.name === n);
+  if (base) SHOTS.push({ ...base, name: `${n}-dark`, q: `${base.q}&theme=dark` });
+}
+
+for (const n of ["outbound-row", "outbound-list"]) {
   const base = SHOTS.find((x) => x.name === n);
   if (base) SHOTS.push({ ...base, name: `${n}-dark`, q: `${base.q}&theme=dark` });
 }

@@ -7518,6 +7518,82 @@ try {
     ok(enSnip.startsWith("## Dev services (Kovra)") && !/[\u4e00-\u9fff]/.test(await text(ed.getByTestId("settings-ai"))), "and its AGENTS.md text starts with ## Dev services (Kovra), with no Chinese left");
   });
 
+  // ---- where requests actually go: a chip per link on the row, the warning when it reaches another environment's copy --------
+  await section(async () => {
+    /** the colour a CSS variable resolves to, as getComputedStyle writes colours */
+    const varColor = (pg, name) =>
+      pg.evaluate((n) => {
+        const probe = document.createElement("span");
+        probe.style.color = `var(${n})`;
+        document.body.appendChild(probe);
+        const c = getComputedStyle(probe).color;
+        probe.remove();
+        return c;
+      }, name);
+    const pg = await open("env=pay-page&outbound=1");
+    const row = svcRow(pg, "web", "web");
+    const chips = row.getByTestId("outbound-chip");
+    ok((await chips.count()) === 2, "pay-page's frontend: one chip per link (image-api and auth)");
+    const wrong = row.locator('[data-testid="outbound-chip"][data-wrong-env="true"]');
+    ok((await wrong.count()) === 1 && /\u2192 image-api\/api \u00b7 \u4e3b\u73af\u5883/.test(await text(wrong)), "the link to the main environment's image-api is marked (pay-page runs its own)");
+    ok((await wrong.evaluate((e) => getComputedStyle(e).color)) === (await varColor(pg, "--warn")) && (await wrong.locator("svg").count()) === 1, "in the warning colour, with the warning icon");
+    const tip = (await wrong.getAttribute("data-tip")) ?? "";
+    ok(/\u8bf7\u6c42\u53d1\u5230\u4e86 \u4e3b\u73af\u5883\u7684 image-api\/api\uff0c\u800c pay-page \u73af\u5883\u6709\u81ea\u5df1\u7684 image-api\/api\u3002\u68c0\u67e5 vite\.config\.ts \u7b2c 14 \u884c\u7684\u8f6c\u53d1\u5730\u5740/.test(tip), `its tooltip says where they go and names the file the static check found: ${tip}`);
+    const auth = row.locator('[data-testid="outbound-chip"]:not([data-wrong-env])');
+    ok(/\u2192 auth\/api \u00b7 \u4e3b\u73af\u5883/.test(await text(auth)) && (await auth.evaluate((e) => getComputedStyle(e).color)) !== (await varColor(pg, "--warn")), "the borrowed auth is a plain chip");
+    ok(await row.getByTestId("row-name").evaluate((e) => e.scrollWidth <= e.clientWidth), "the name is not cut for the chips");
+    // a narrow window: the chips give way, the name stays whole
+    const nw = await open("env=pay-page&outbound=1", { width: 900, height: 700 });
+    const nrow = svcRow(nw, "web", "web");
+    ok((await nrow.getByTestId("row-name").evaluate((e) => e.scrollWidth <= e.clientWidth)) && (await nrow.locator('[data-wrong-env="true"]').isVisible()), "narrow window: the name stays whole and the warning chip is still there");
+    // 682-login has no image-api of its own: borrowing the main one is normal
+    const lg = await open("env=682-login&outbound=1");
+    const lrow = svcRow(lg, "web", "web");
+    ok((await lrow.getByTestId("outbound-chip").count()) === 2 && (await lrow.locator('[data-wrong-env="true"]').count()) === 0, "682-login's frontend borrows the main backends: no warning");
+    // an external process as the target
+    const mn = await open("env=main&outbound=1");
+    ok(/\u2192 :5432 postgres\.exe/.test(await text(svcRow(mn, "image-api").getByTestId("outbound-chip"))), "a target that is no Kovra service: its port and process");
+    // without connections nothing is shown
+    const plain = await open("env=pay-page");
+    ok((await plain.getByTestId("row-outbound").count()) === 0, "no links, no chips");
+    // dark theme: still the warning colour
+    const dk = await open("env=pay-page&outbound=1&theme=dark");
+    const dw = svcRow(dk, "web", "web").locator('[data-testid="outbound-chip"][data-wrong-env="true"]');
+    ok((await dw.evaluate((e) => getComputedStyle(e).color)) === (await varColor(dk, "--warn")) && (await dk.evaluate(() => document.documentElement.dataset.theme)) === "dark", "dark theme: the warning chip uses the dark warning colour");
+    // English
+    const en = await open("env=pay-page&outbound=1&lang=en");
+    const etip = (await svcRow(en, "web", "web").locator('[data-testid="outbound-chip"][data-wrong-env="true"]').getAttribute("data-tip")) ?? "";
+    ok(/Requests go to image-api\/api in the Main environment, but the pay-page environment has its own image-api\/api\. Check the proxy target in vite\.config\.ts, line 14/.test(etip), `in English: ${etip}`);
+  });
+
+  // ---- the service page: the variables button warns, its window lists \u300c\u5b9e\u9645\u8bf7\u6c42\u300d with when each was last seen ----------------
+  await section(async () => {
+    const pg = await open("env=pay-page&svc=web/web&outbound=1");
+    const btn = pg.getByTestId("open-vars-btn");
+    ok((await btn.getAttribute("data-wrong-env")) === "true" && (await btn.locator("span.rounded-full").count()) === 1, "the variables button carries the warning dot");
+    await btn.click();
+    const m = pg.getByTestId("vars-modal");
+    const list = m.getByTestId("outbound-list");
+    await list.waitFor();
+    ok(/\u5b9e\u9645\u8bf7\u6c42/.test(await text(list)), "the window has a \u5b9e\u9645\u8bf7\u6c42 list");
+    const items = list.locator("[data-outbound-port]");
+    ok((await items.count()) === 2 && (await items.first().getAttribute("data-wrong-env")) === "true", "one item per link, the warning first");
+    const first = await text(items.first());
+    ok(/\u2192 image-api\/api \u00b7 \u4e3b\u73af\u5883/.test(first) && /:8001/.test(first) && /\u4e0d\u662f\u672c\u73af\u5883\u7684 image-api\/api/.test(first), `the warning item: target, port and \u4e0d\u662f\u672c\u73af\u5883\u7684 \u2026: ${first}`);
+    ok(/\u68c0\u67e5 vite\.config\.ts \u7b2c 14 \u884c\u7684\u8f6c\u53d1\u5730\u5740/.test(await text(items.first().getByTestId("outbound-warning"))), "and the sentence that names the file");
+    const seen = await items.allInnerTexts();
+    ok(/\u521a\u521a/.test(seen[0]) && /\d+ \u79d2\u524d/.test(seen[1]) && /\u5171\u7528\u4e3b\u73af\u5883/.test(seen[1]), `when each was last seen (\u521a\u521a / N \u79d2\u524d), the borrowed one marked: ${seen.join(" | ")}`);
+    // a service that is not up has no such list; one that is up without connections says so
+    const st = await open("env=main&svc=web/web&outbound=1");
+    await st.getByTestId("open-vars-btn").click();
+    await st.getByTestId("vars-modal").waitFor();
+    ok((await st.getByTestId("outbound-list").count()) === 0 && (await st.getByTestId("open-vars-btn").getAttribute("data-wrong-env")) === null, "a stopped service: no list, no warning");
+    const au = await open("env=main&svc=auth/api&outbound=1");
+    await au.getByTestId("open-vars-btn").click();
+    await au.getByTestId("outbound-empty").waitFor();
+    ok(true, "a running service without connections: \u8fd8\u6ca1\u6709\u770b\u5230 \u2026");
+  });
+
 } finally {
   await browser.close();
   await server.close();

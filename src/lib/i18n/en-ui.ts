@@ -461,4 +461,17 @@ export const enUi = {
   "（强制，--force-with-lease）": " (forced, --force-with-lease)",
   "最多同时打开 {MAX_COMPARES} 个比较标签，请先关闭一个": "At most {MAX_COMPARES} comparison tabs can be open; close one first",
   "最多同时打开 {MAX_VIEWS} 个文件标签，请先关闭一个": "At most {MAX_VIEWS} file tabs can be open; close one first",
+
+  // Outbound (where a service's requests actually go)
+  "{name} 环境": "the {name} environment",
+  "请求发到了 {name}（PID {pid}，端口 {port}），它不是 Kovra 启动的服务": "Requests go to {name} (PID {pid}, port {port}), which is not a service Kovra started",
+  "请求发到了 {env}的 {target}，而 {own}有自己的 {target}。检查 {file} 第 {line} 行的转发地址": "Requests go to {target} in {env}, but {own} has its own {target}. Check the proxy target in {file}, line {line}",
+  "请求发到了 {env}的 {target}，而 {own}有自己的 {target}。检查开发服务器的转发地址": "Requests go to {target} in {env}, but {own} has its own {target}. Check the dev server's proxy target",
+  "这个环境没有 {target}，请求发到了 {env}的那一份（端口 {port}）": "This environment has no {target} of its own; requests go to the one in {env} (port {port})",
+  "请求发到了 {env}的 {target}（端口 {port}）": "Requests go to {target} in {env} (port {port})",
+  "不是本环境的 {target}": "Not this environment's {target}",
+  "实际请求": "Actual Requests",
+  "这个服务的进程正连着的本机端口，以及那里监听的是谁。Kovra 每隔几秒看一次系统的连接表；60 秒没再看到的就不列了。": "The ports on this machine that the service's processes are connected to, and who listens there. Kovra reads the system's connection table every few seconds; what it hasn't seen for 60 seconds is no longer listed.",
+  "还没有看到这个服务向本机其它端口发请求。": "No requests from this service to other ports on this machine seen yet.",
+  "查看生效环境变量和实际请求（有请求发到了其它环境的同名服务）": "View effective environment variables and actual requests (requests go to another environment's copy of a service)",
 } satisfies Dict;

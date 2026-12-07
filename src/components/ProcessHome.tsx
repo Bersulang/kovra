@@ -14,6 +14,7 @@ import { Dot } from "./Dot";
 import { contextProps, MenuButton, useMenu } from "./Menu";
 import { envMenu, serviceMenu } from "./menus";
 import { Notices } from "./Notices";
+import { OutboundChips } from "./Outbound";
 import { AddServiceButton, MissingFilesButton, SingleNote } from "./Overview";
 import { PortButton, UserPin } from "./PortControl";
 import { sep, t, tr } from "../lib/i18n";
@@ -259,10 +260,11 @@ function Row({ env, s, showEnv }: { env: EnvironmentInfo; s: ServiceInfo; showEn
         </span>
         <div className="min-w-0">
           <div className="flex min-w-0 items-center gap-1.5 leading-[18px]">
-            <span className="min-w-0 truncate" title={whole} data-testid="row-name">
+            <span className={`min-w-0 truncate ${s.outbound?.length ? "shrink-0 max-w-[60%]" : ""}`} title={whole} data-testid="row-name">
               {name}
             </span>
             {showEnv && <span className="shrink-0 rounded-[4px] bg-hover px-1 text-[11px] text-muted">{env.name}</span>}
+            <OutboundChips env={env} s={s} />
           </div>
           <div className="truncate font-mono text-[11px] leading-[14px] text-faint" data-testid="row-cmd" title={fullCmd}>
             {cmd}

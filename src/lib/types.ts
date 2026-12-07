@@ -156,6 +156,38 @@ export interface ServiceInfo extends ServiceRuntime {
   env_stale: boolean;
   /** the external process that runs the service while `status` is `external` */
   external: ExtRef | null;
+  /** where the service's requests actually go: the loopback ports its processes are connected to (empty while it is not up;
+   * always empty on macOS for now). Missing in data from before this field existed. */
+  outbound?: OutboundLink[];
+}
+
+/** A dev-server proxy target written as a literal in a config file (no variable controls it). */
+export interface HardcodedTarget {
+  /** path relative to the service's worktree */
+  file: string;
+  line: number;
+  url: string;
+  port: number;
+}
+
+/** A port on this machine that a service sends requests to (seen in the connection table). */
+export interface OutboundLink {
+  port: number;
+  /** key of the Kovra service listening there; null for an external process */
+  target_key: string | null;
+  /** repo/service of that service */
+  target: string | null;
+  target_env: string | null;
+  target_env_name: string | null;
+  /** the process listening there when it is not a Kovra service */
+  external: { pid: number; name: string } | null;
+  last_seen_ms: number;
+  /** the source's environment runs its own `target`, and this goes to another environment's */
+  wrong_env: boolean;
+  /** the source's environment has no `target`, so it uses the main environment's (normal) */
+  borrowed: boolean;
+  /** the literal proxy target in the service's config files that points at this port */
+  hardcoded: HardcodedTarget | null;
 }
 
 export interface SingleOmitted {
