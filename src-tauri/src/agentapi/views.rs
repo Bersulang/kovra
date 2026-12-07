@@ -3,6 +3,7 @@
 
 use super::logclass::Level;
 use crate::model::ServiceStatus;
+use crate::outbound::OutboundLink;
 use crate::process::logbuf::LogLine;
 use crate::supervisor::{EnvStatus, EnvironmentInfo, ServiceInfo};
 use serde::Serialize;
@@ -54,6 +55,8 @@ pub struct ServiceView {
     pub listening_elsewhere: Option<Vec<u16>>,
     pub external: Option<ExternalView>,
     pub error: Option<String>,
+    /// Where the service's requests actually go.
+    pub outbound: Vec<OutboundLink>,
 }
 
 impl From<&ServiceInfo> for ServiceView {
@@ -79,6 +82,7 @@ impl From<&ServiceInfo> for ServiceView {
             listening_elsewhere: r.listening_elsewhere.clone(),
             external: s.external.as_ref().map(|x| ExternalView { pid: x.pid, name: x.name.clone() }),
             error: s.error.clone(),
+            outbound: s.outbound.clone(),
         }
     }
 }

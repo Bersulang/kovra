@@ -121,6 +121,8 @@ pub fn start(supervisor: Supervisor, store: Store, handle: Handle, app_version: 
     let path = store.home().join(DISCOVERY_FILE);
     let discovery = serde_json::json!({ "api": API_VERSION, "port": port, "token": token, "pid": pid, "app_version": app_version });
     write_atomic(&path, &discovery.to_string()).map_err(fail)?;
+    // requests to the API are Kovra's own business, not a service's outbound link
+    supervisor.set_api_port(port);
     let ctx = Arc::new(Ctx { supervisor, store, token: token.clone(), app_version: app_version.to_string(), pid });
     handle.spawn(server::serve(listener, ctx));
     Ok(ApiServer { port, token, path, pid })

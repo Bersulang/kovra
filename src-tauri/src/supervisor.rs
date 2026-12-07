@@ -80,6 +80,8 @@ pub struct ServiceInfo {
     pub env_stale: bool,
     /// The external process that runs the service while its status is `external`.
     pub external: Option<ExtRef>,
+    /// Where the service's requests actually go (`outbound`): the loopback ports its processes are connected to.
+    pub outbound: Vec<crate::outbound::OutboundLink>,
     #[serde(flatten)]
     pub runtime: ServiceRuntime,
 }
@@ -212,6 +214,8 @@ pub(crate) struct Inner {
     pub(crate) ext_wake: tokio::sync::Notify,
     /// The list the window was last told (`None` before the first scan).
     pub(crate) ext_published: Mutex<Option<Vec<ExternalProc>>>,
+    /// Where the services' requests go (`outbound::ops`).
+    pub(crate) outbound: crate::outbound::ops::Outbound,
 }
 
 #[derive(Clone)]
@@ -466,6 +470,7 @@ impl Supervisor {
                 ext_contexts: Mutex::new(None),
                 ext_wake: tokio::sync::Notify::new(),
                 ext_published: Mutex::new(None),
+                outbound: Default::default(),
             }),
         }
     }
@@ -506,7 +511,7 @@ impl Supervisor {
             .collect()
     }
 
-    fn all_entries(&self) -> Vec<Arc<Entry>> {
+    pub(crate) fn all_entries(&self) -> Vec<Arc<Entry>> {
         self.inner.entries.lock().unwrap().values().cloned().collect()
     }
 
@@ -566,6 +571,7 @@ impl Supervisor {
             shown_command: envs::shown_command(owner, s),
             env_stale,
             external,
+            outbound: self.outbound_of(&s.key),
             runtime,
         }
     }
