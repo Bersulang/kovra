@@ -297,6 +297,14 @@ impl CrashGuard {
         self.last_auto_ms = Some(now);
     }
 
+    /// The restarted service's new run began: the window counts from here (the start itself can take a while: a shell, a
+    /// busy machine).
+    pub fn on_started(&mut self, now: u64) {
+        if self.last_auto_ms.is_some() {
+            self.last_auto_ms = Some(now);
+        }
+    }
+
     pub fn on_crash(&mut self, now: u64) -> CrashVerdict {
         let quick = self.last_auto_ms.take().is_some_and(|t| now.saturating_sub(t) < CRASH_WINDOW_MS);
         if !quick {
@@ -623,6 +631,9 @@ impl Task {
         let Some(entry) = self.entry.upgrade() else { return Some(Exit::Stop) };
         let status = *self.status_rx.borrow_and_update();
         let was = std::mem::replace(&mut self.seen, status);
+        if status == ServiceStatus::Starting && !was.is_active() {
+            self.st.lock().unwrap().guard.on_started(now_ms());
+        }
         // queued (waiting for what it waits for) counts as on its way
         if status.is_active() || entry.pending() {
             return None;
@@ -756,6 +767,8 @@ impl Task {
         inner.sink.emit(Event::AutoRestart(AutoRestartEvent { key: self.key.clone(), files, paused: false }));
         let r = Supervisor { inner: inner.clone() }.restart_service(&self.key).await;
         self.st.lock().unwrap().auto_pending = false;
+        // what follows is the new run (its start counts for the crash window, see on_status)
+        self.seen = ServiceStatus::NotStarted;
         if let Err(e) = r
             && let Some(entry) = self.entry.upgrade()
         {
@@ -960,6 +973,13 @@ mod tests {
         g.on_auto_restart(20_000);
         assert_eq!(g.on_crash(29_999), CrashVerdict::Paused);
         assert!(g.paused);
+        // the window counts from when the new run began, not from when the restart was asked for
+        g.on_manual_start();
+        g.on_started(1_000);
+        assert_eq!(g, CrashGuard::default(), "no automatic restart: nothing to count from");
+        g.on_auto_restart(100_000);
+        g.on_started(115_000);
+        assert_eq!(g.on_crash(120_000), CrashVerdict::Quick, "a slow start does not hide the crash");
         // the user starts it: over
         g.on_manual_start();
         assert_eq!(g, CrashGuard::default());

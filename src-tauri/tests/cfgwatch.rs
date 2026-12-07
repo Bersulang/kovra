@@ -272,7 +272,8 @@ async fn a_burst_of_writes_restarts_once() {
         fx.write_env(&dir, &format!("A={i}\n"));
         tokio::time::sleep(Duration::from_millis(60)).await;
     }
-    assert!(t0.elapsed() < Duration::from_millis(400), "five writes within ~300 ms: {:?}", t0.elapsed());
+    // (60 ms apart: one burst; a busy machine may stretch the sleeps, never to the quiet second)
+    assert!(t0.elapsed() < Duration::from_millis(900), "five writes within ~300 ms: {:?}", t0.elapsed());
     fx.until(20, || {
         let r = fx.rt("api");
         (r.status == ServiceStatus::Running && r.pid.is_some_and(|p| p != pid1)).then_some(())
@@ -335,7 +336,9 @@ async fn crashing_twice_after_automatic_restarts_pauses_them() {
     let crashed_after = |n: usize| {
         let fx = &fx;
         async move {
-            fx.until(20, || (fx.restarts("api") == n && fx.rt("api").status == ServiceStatus::Crashed).then_some(()))
+            // (the [Kovra] line comes before the restart: count the runs that read the broken file as well)
+            let bad = || fx.logs("api").iter().filter(|l| l.starts_with("bad config")).count();
+            fx.until(30, || (fx.restarts("api") == n && bad() == n && fx.rt("api").status == ServiceStatus::Crashed).then_some(()))
                 .await
                 .unwrap_or_else(|| panic!("expected crash after restart {n}: {:?}; logs: {:#?}", fx.rt("api"), fx.logs("api")));
         }
@@ -350,7 +353,7 @@ async fn crashing_twice_after_automatic_restarts_pauses_them() {
     // 2nd: still broken, crashes again: paused
     fx.write_env(&dir, "BAD=2\n");
     crashed_after(2).await;
-    fx.until(10, || fx.logs("api").iter().any(|l| l == "[Kovra] 自动重启后连续崩溃，已暂停自动重启").then_some(()))
+    fx.until(20, || fx.logs("api").iter().any(|l| l == "[Kovra] 自动重启后连续崩溃，已暂停自动重启").then_some(()))
         .await
         .unwrap_or_else(|| panic!("no pause line: {:#?}", fx.logs("api")));
     assert!(fx.info("api").await.auto_restart.unwrap().paused);
@@ -402,7 +405,15 @@ async fn off_by_default_and_switched_on_while_running() {
     std::fs::write(dir.join(".env.local"), "B=1").unwrap();
     fx.until(10, || (fx.restarts("api") == 1).then_some(())).await.unwrap_or_else(|| panic!("{:#?}", fx.logs("api")));
     assert!(fx.logs("api").iter().any(|l| l == "[Kovra] .env.local 已变动，重启服务"));
-    let pid = fx.running_pid("api", 30).await;
+    // (the line is written before the stop: wait for the new process)
+    let old = pid;
+    let pid = fx
+        .until(20, || {
+            let r = fx.rt("api");
+            r.pid.filter(|p| r.status == ServiceStatus::Running && *p != old)
+        })
+        .await
+        .unwrap_or_else(|| panic!("not running again: {:?}; logs: {:#?}", fx.rt("api"), fx.logs("api")));
 
     // and off again
     def.restart_on_change = None;
