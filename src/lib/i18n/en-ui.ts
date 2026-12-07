@@ -191,6 +191,9 @@ export const enUi = {
   "打开项目 YAML 文件，可编辑底层高级配置": "Open the project YAML file to edit the advanced configuration",
   "从项目中移除这个服务…": "Remove This Service from the Project…",
   "运行中，设置在下次启动时生效": "Running; the settings apply on the next start",
+  "运行中：自动重启已生效，其他设置在下次启动时生效": "Running: automatic restarts apply now; the other settings on the next start",
+  "已保存，自动重启已对运行中的服务生效": "Saved; automatic restarts now apply to the running service",
+  "已保存。自动重启已生效，其他设置在下次启动时才会用上": "Saved. Automatic restarts apply now; the other settings apply on the next start",
   "对该仓库的所有环境生效": "Applies to every environment of this repository",
 
   // SettingsDialog

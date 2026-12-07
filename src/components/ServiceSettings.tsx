@@ -139,13 +139,26 @@ export function ServiceSettingsTab({ s }: { s: ServiceInfo; env: EnvironmentInfo
     try {
       const nextDef = defFromDraft(draft, def as ServiceDef);
       await api.saveService(projectId!, repoName, svcName, nextDef);
+      // 自动重启 applies to a running service at once (the watcher is rebuilt); every other setting waits for the next start
+      const withoutRestart = (d: object) => JSON.stringify({ ...d, restart: null, restartPatterns: null });
+      const before = JSON.parse(initial.current);
+      const restartChanged = JSON.stringify([before.restart, before.restartPatterns]) !== JSON.stringify([draft.restart, draft.restartPatterns]);
+      const onlyRestart = restartChanged && withoutRestart(before) === withoutRestart(draft);
       initial.current = JSON.stringify(draft);
       loadedDefSig.current = JSON.stringify(nextDef);
       dirtyRef.current = false;
       setSettingsDirty(false);
       await reloadProjects();
       await refresh();
-      notify(running ? t("已保存。正在运行的服务在下次启动时才会用新设置") : t("已保存"));
+      notify(
+        !running
+          ? t("已保存")
+          : onlyRestart
+            ? t("已保存，自动重启已对运行中的服务生效")
+            : restartChanged
+              ? t("已保存。自动重启已生效，其他设置在下次启动时才会用上")
+              : t("已保存。正在运行的服务在下次启动时才会用新设置"),
+      );
     } catch (e) {
       setError(String(e instanceof Error ? e.message : e));
     } finally {
@@ -364,7 +377,7 @@ export function ServiceSettingsTab({ s }: { s: ServiceInfo; env: EnvironmentInfo
         </div>
       </div>
       <div className="flex shrink-0 items-center gap-2 border-t border-line bg-panel px-5 py-2.5" data-testid="settings-footer">
-        <span className={`mr-auto truncate text-[12px] ${dirty ? "text-warn" : "text-faint"}`}>{dirty ? t("有改动尚未保存") : running ? t("运行中，设置在下次启动时生效") : t("对该仓库的所有环境生效")}</span>
+        <span className={`mr-auto truncate text-[12px] ${dirty ? "text-warn" : "text-faint"}`}>{dirty ? t("有改动尚未保存") : running ? (draft.restart ? t("运行中：自动重启已生效，其他设置在下次启动时生效") : t("运行中，设置在下次启动时生效")) : t("对该仓库的所有环境生效")}</span>
         <Button onClick={cancel} disabled={!dirty || busy}>
           {t("取消")}
         </Button>
