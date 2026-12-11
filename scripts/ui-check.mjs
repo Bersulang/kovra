@@ -7622,7 +7622,9 @@ try {
     const ec = toolbar(en).getByTestId("svc-auto-restart");
     await ec.waitFor();
     ok((await text(ec)).trim() === "Auto-restart on change" && /^Restarts when these files change: \.env, \.env\.\*/.test((await ec.getAttribute("data-tip")) ?? ""), "in English: Auto-restart on change, with the patterns in the tooltip");
-  });\n\n  // ---- where requests actually go: a chip per link on the row, the warning when it reaches another environment's copy --------
+  });
+
+  // ---- where requests actually go: a chip per link on the row, the warning when it reaches another environment's copy --------
   await section(async () => {
     /** the colour a CSS variable resolves to, as getComputedStyle writes colours */
     const varColor = (pg, name) =>

@@ -375,7 +375,7 @@ function buildEnv(p: MProject, env: MEnv | null): EnvironmentInfo {
         shown_command: assemble(p, r.name, s.name, null, true),
         env_stale: stale.has(keyOf(p.id, e.id, short)) || (q.get("stale") === "1" && e.id === "682-login" && short === "web/web"),
         auto_restart: s.def.restart_on_change ? { patterns: s.def.restart_on_change, paused: autoPaused.has(rowKey), last_restart_ms: autoLast.get(rowKey)?.at ?? null, last_files: autoLast.get(rowKey)?.files ?? [] } : null,
-\n        outbound: OUTBOUND && isActiveKey(rowKey) ? mockOutbound(p, e.id, short) : [],
+        outbound: OUTBOUND && isActiveKey(rowKey) ? mockOutbound(p, e.id, short) : [],
       });
     }
   }
@@ -395,7 +395,8 @@ function buildEnv(p: MProject, env: MEnv | null): EnvironmentInfo {
 /** 「配置文件变动时自动重启」: services paused after two quick crashes (a start clears it), and the last automatic restart. */
 const autoPaused = new Set<string>();
 const autoLast = new Map<string, { at: number; files: string[] }>();
-\n/** Where a running demo service sends its requests (?outbound=1), as the backend's connection table would show it. */
+
+/** Where a running demo service sends its requests (?outbound=1), as the backend's connection table would show it. */
 function mockOutbound(p: MProject, env: string, short: string): OutboundLink[] {
   if (p.id !== "demo") return [];
   const now = Date.now();
