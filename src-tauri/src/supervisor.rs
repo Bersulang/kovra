@@ -82,6 +82,8 @@ pub struct ServiceInfo {
     pub external: Option<ExtRef>,
     /// "配置文件变动时自动重启" (`None`: off).
     pub auto_restart: Option<crate::cfgwatch::AutoRestartInfo>,
+    /// Where the service's requests actually go (`outbound`): the loopback ports its processes are connected to.
+    pub outbound: Vec<crate::outbound::OutboundLink>,
     #[serde(flatten)]
     pub runtime: ServiceRuntime,
 }
@@ -216,6 +218,8 @@ pub(crate) struct Inner {
     pub(crate) ext_published: Mutex<Option<Vec<ExternalProc>>>,
     /// The configuration file watchers of the services ("配置文件变动时自动重启").
     pub(crate) cfg: crate::cfgwatch::CfgWatches,
+    /// Where the services' requests go (`outbound::ops`).
+    pub(crate) outbound: crate::outbound::ops::Outbound,
 }
 
 #[derive(Clone)]
@@ -471,6 +475,7 @@ impl Supervisor {
                 ext_wake: tokio::sync::Notify::new(),
                 ext_published: Mutex::new(None),
                 cfg: Default::default(),
+                outbound: Default::default(),
             }),
         }
     }
@@ -511,7 +516,7 @@ impl Supervisor {
             .collect()
     }
 
-    fn all_entries(&self) -> Vec<Arc<Entry>> {
+    pub(crate) fn all_entries(&self) -> Vec<Arc<Entry>> {
         self.inner.entries.lock().unwrap().values().cloned().collect()
     }
 
@@ -574,6 +579,7 @@ impl Supervisor {
             env_stale,
             external,
             auto_restart: self.auto_restart_info(&s.key, &s.def),
+            outbound: self.outbound_of(&s.key),
             runtime,
         }
     }

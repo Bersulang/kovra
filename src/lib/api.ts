@@ -451,6 +451,7 @@ export const api = {
   setAutostart: (enabled: boolean, hidden: boolean) => call<Autostart>("set_autostart", { enabled, hidden }),
   /** Where the `kovra` command line is, whether it is on PATH, and the local API's port (设置 → AI 工具). */
   cliInfo: () => call<CliInfo>("cli_info"),
+  cliAddToPath: () => call<CliInfo>("cli_add_to_path"),
   /** Open directories in the file manager, VS Code or a terminal; resolves with what was used. */
   openIn: (kind: "explorer" | "vscode" | "terminal", paths: string[]) => call<string>("open_in", { kind, paths }),
   /** `file:line` of a log line: VS Code at that line, else the file manager. Resolves with `vscode` or `explorer`. */

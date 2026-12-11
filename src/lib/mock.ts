@@ -29,6 +29,7 @@ import type {
   LogLine,
   NewEnvForm,
   NewEnvRepo,
+  OutboundLink,
   PortHolder,
   Project,
   CommandChoice,
@@ -82,6 +83,9 @@ const STOP_MS = 350;
 const SLOW = Math.max(0, Number(q.get("slow") ?? 0) || 0);
 // ?addfail=1: 添加服务 fails in the backend (the error stays in the dialog)
 const ADD_FAIL = q.get("addfail") === "1";
+// ?outbound=1: the running services send requests: pay-page's frontend to the main environment's image-api although
+// pay-page runs its own (a proxy target written into vite.config.ts), 682-login's frontend to the main one it borrows
+const OUTBOUND = q.get("outbound") === "1";
 // ?gitlog=empty|notrepo|error: what the git graph finds in every repository; ?gitslow=800: its answers take that long; ?gitpage=50: pages of at most 50 commits
 const GIT_LOG = q.get("gitlog");
 const GIT_SLOW = Math.max(0, Number(q.get("gitslow") ?? 0) || 0);
@@ -371,6 +375,7 @@ function buildEnv(p: MProject, env: MEnv | null): EnvironmentInfo {
         shown_command: assemble(p, r.name, s.name, null, true),
         env_stale: stale.has(keyOf(p.id, e.id, short)) || (q.get("stale") === "1" && e.id === "682-login" && short === "web/web"),
         auto_restart: s.def.restart_on_change ? { patterns: s.def.restart_on_change, paused: autoPaused.has(rowKey), last_restart_ms: autoLast.get(rowKey)?.at ?? null, last_files: autoLast.get(rowKey)?.files ?? [] } : null,
+\n        outbound: OUTBOUND && isActiveKey(rowKey) ? mockOutbound(p, e.id, short) : [],
       });
     }
   }
@@ -390,6 +395,32 @@ function buildEnv(p: MProject, env: MEnv | null): EnvironmentInfo {
 /** 「配置文件变动时自动重启」: services paused after two quick crashes (a start clears it), and the last automatic restart. */
 const autoPaused = new Set<string>();
 const autoLast = new Map<string, { at: number; files: string[] }>();
+\n/** Where a running demo service sends its requests (?outbound=1), as the backend's connection table would show it. */
+function mockOutbound(p: MProject, env: string, short: string): OutboundLink[] {
+  if (p.id !== "demo") return [];
+  const now = Date.now();
+  const to = (target: string, port: number, ago: number, extra: Partial<OutboundLink> = {}): OutboundLink => ({
+    port,
+    target_key: keyOf(p.id, MAIN, target),
+    target,
+    target_env: MAIN,
+    target_env_name: mainName(),
+    external: null,
+    last_seen_ms: now - ago,
+    wrong_env: false,
+    borrowed: false,
+    hardcoded: null,
+    ...extra,
+  });
+  if (env === "pay-page" && short === "web/web")
+    return [
+      to("image-api/api", 8001, 1_000, { wrong_env: true, hardcoded: { file: "vite.config.ts", line: 14, url: "http://localhost:8001", port: 8001 } }),
+      to("auth/api", 8000, 12_000, { borrowed: true }),
+    ];
+  if (env === "682-login" && short === "web/web") return [to("image-api/api", 8001, 2_000, { borrowed: true }), to("auth/api", 8000, 21_000, { borrowed: true })];
+  if (env === MAIN && short === "image-api/api") return [{ ...to("", 5432, 4_000), target_key: null, target: null, target_env: null, target_env_name: null, external: { pid: 6120, name: "postgres.exe" } }];
+  return [];
+}
 
 /** Services whose terminal still has the variables from before a port changed ("环境变量已变更"); a start clears it. */
 const stale = new Set<string>();
@@ -2092,6 +2123,8 @@ async function handle(cmd: string, a: Record<string, unknown>): Promise<unknown>
       return q.get("cli") === "none"
         ? { path: null, on_path: false, api_port: null }
         : { path: "C:\\Users\\demo\\AppData\\Local\\Kovra\\bin\\kovra.exe", on_path: q.get("cli") !== "offpath", api_port: 51234 };
+    case "cli_add_to_path":
+      return { path: "C:\\Users\\demo\\AppData\\Local\\Kovra\\bin\\kovra.exe", on_path: true, api_port: 51234 };
     case "get_autostart":
       return { ...mockAutostart };
     case "set_autostart":
