@@ -417,6 +417,7 @@ pub fn run() {
             commands_ext::get_autostart,
             commands_ext::set_autostart,
             commands_ext::cli_info,
+            commands_ext::cli_add_to_path,
             commands_ext::open_in,
             commands_ext::open_file_at,
             commands::list_shells,
