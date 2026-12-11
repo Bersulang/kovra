@@ -35,6 +35,7 @@ pub mod launchers;
 pub mod macos;
 pub mod model;
 pub mod notify;
+pub mod outbound;
 pub mod paths;
 pub mod ports;
 pub mod prepare;
@@ -194,6 +195,11 @@ pub fn run() {
             // the scan of other programs' processes: every 3 s while the window is in front, every 15 s while it is hidden or minimised
             let window = app.handle().clone();
             supervisor.start_external_monitor(move || {
+                window.get_webview_window("main").is_some_and(|w| w.is_visible().unwrap_or(false) && !w.is_minimized().unwrap_or(false))
+            });
+            // where the services' requests go: at the same cadence
+            let window = app.handle().clone();
+            supervisor.start_outbound_monitor(move || {
                 window.get_webview_window("main").is_some_and(|w| w.is_visible().unwrap_or(false) && !w.is_minimized().unwrap_or(false))
             });
             // CPU / memory sampling slows down while the window is hidden or minimised

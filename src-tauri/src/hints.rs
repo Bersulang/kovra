@@ -437,6 +437,251 @@ pub fn fill_links(project: &mut Project, windows: bool) -> usize {
     added
 }
 
+// ---------------------------------------------------------------------------------------------
+// proxy targets written as plain literals (no variable controls them)
+// ---------------------------------------------------------------------------------------------
+
+/// A dev-server proxy target written as a literal in a config file: no environment variable can change it, so Kovra
+/// cannot point it at the environment's own service.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct HardcodedTarget {
+    /// Path relative to the service's worktree, with `/`.
+    pub file: String,
+    /// 1-based.
+    pub line: u32,
+    pub url: String,
+    pub port: u16,
+}
+
+/// The text with its `//` and `/* */` comments replaced by spaces (line breaks kept), so that offsets and line numbers stay
+/// the same. Quoted strings and template literals are left as they are; a `'` or `"` string ends at the end of its line.
+fn blank_comments(text: &str) -> String {
+    #[derive(PartialEq)]
+    enum S {
+        Code,
+        Str(char),
+        Line,
+        Block,
+    }
+    let chars: Vec<char> = text.chars().collect();
+    let mut out = String::with_capacity(text.len());
+    let mut st = S::Code;
+    let mut i = 0;
+    while i < chars.len() {
+        let c = chars[i];
+        let next = chars.get(i + 1).copied();
+        match st {
+            S::Code => {
+                if c == '/' && next == Some('/') {
+                    st = S::Line;
+                    out.push_str("  ");
+                    i += 2;
+                    continue;
+                }
+                if c == '/' && next == Some('*') {
+                    st = S::Block;
+                    out.push_str("  ");
+                    i += 2;
+                    continue;
+                }
+                if matches!(c, '\'' | '"' | '`') {
+                    st = S::Str(c);
+                }
+                out.push(c);
+            }
+            S::Str(q) => {
+                out.push(c);
+                if c == '\\' {
+                    if let Some(n) = next {
+                        out.push(n);
+                        if n == '\n' && q != '`' {
+                            st = S::Code;
+                        }
+                        i += 2;
+                        continue;
+                    }
+                } else if c == q || (c == '\n' && q != '`') {
+                    st = S::Code;
+                }
+            }
+            S::Line => {
+                if c == '\n' {
+                    st = S::Code;
+                    out.push('\n');
+                } else {
+                    out.push(' ');
+                }
+            }
+            S::Block => {
+                if c == '*' && next == Some('/') {
+                    st = S::Code;
+                    out.push_str("  ");
+                    i += 2;
+                    continue;
+                }
+                out.push(if c == '\n' { '\n' } else { ' ' });
+            }
+        }
+        i += 1;
+    }
+    out
+}
+
+/// Byte ranges of the `proxy: { ... }` blocks of a (comment-free) config text, braces inside strings not counted.
+fn proxy_blocks(code: &str) -> Vec<(usize, usize)> {
+    let re = Regex::new(r"\bproxy\s*:\s*\{").unwrap();
+    let bytes = code.as_bytes();
+    let mut out = vec![];
+    for m in re.find_iter(code) {
+        let start = m.end() - 1;
+        let (mut depth, mut quote, mut i) = (0usize, None::<u8>, start);
+        while i < bytes.len() {
+            let b = bytes[i];
+            match quote {
+                Some(q) => {
+                    if b == b'\\' {
+                        i += 1;
+                    } else if b == q || (b == b'\n' && q != b'`') {
+                        quote = None;
+                    }
+                }
+                None => match b {
+                    b'\'' | b'"' | b'`' => quote = Some(b),
+                    b'{' => depth += 1,
+                    b'}' => {
+                        depth -= 1;
+                        if depth == 0 {
+                            break;
+                        }
+                    }
+                    _ => {}
+                },
+            }
+            i += 1;
+        }
+        out.push((start, i.min(bytes.len())));
+    }
+    out
+}
+
+/// `(line, url, port)` of every proxy target in `text` that is a plain loopback literal: `target: 'http://localhost:8101'`, or
+/// the short form `'/api': 'http://127.0.0.1:8101'`, inside a `proxy` block. `target: env.X || '...'`,
+/// `process.env.X ?? "..."` and template strings with `${...}` are controlled by something else and are not reported.
+pub fn literal_proxy_targets(text: &str) -> Vec<(u32, String, u16)> {
+    let code = blank_comments(text);
+    let url = r"(?P<u>(?:https?|wss?)://(?:localhost|127\.0\.0\.1|0\.0\.0\.0|\[::1\]):(?P<p>\d{1,5})(?:/[^'`\x22\s]*)?)";
+    let patterns = [
+        format!(r#"\btarget\s*:\s*['"`]{url}['"`]"#),
+        format!(r#"['"`][^'"`\r\n]*['"`]\s*:\s*['"`]{url}['"`]"#),
+    ];
+    let res: Vec<Regex> = patterns.iter().filter_map(|p| Regex::new(p).ok()).collect();
+    let mut found: Vec<(usize, String, u16)> = vec![];
+    for (from, to) in proxy_blocks(&code) {
+        let block = &code[from..to];
+        for re in &res {
+            for c in re.captures_iter(block) {
+                let (Some(u), Some(p)) = (c.name("u"), c.name("p")) else { continue };
+                let Ok(port) = p.as_str().parse::<u16>() else { continue };
+                let at = from + u.start();
+                if !found.iter().any(|(a, _, _)| *a == at) {
+                    found.push((at, u.as_str().to_string(), port));
+                }
+            }
+        }
+    }
+    found.sort_by_key(|(a, _, _)| *a);
+    found.into_iter().map(|(at, url, port)| (code[..at].matches('\n').count() as u32 + 1, url, port)).collect()
+}
+
+/// The literal proxy targets in the `vite.config.*` files of a service (its working directory `cwd` below `root`, then
+/// `root`). Files are only read.
+pub fn hardcoded_targets(root: &Path, cwd: &str) -> Vec<HardcodedTarget> {
+    let mut dirs = vec![root.to_path_buf()];
+    let cwd = cwd.trim().replace('\\', "/");
+    if !cwd.is_empty() && cwd != "." {
+        dirs.insert(0, root.join(&cwd));
+    }
+    let mut out = vec![];
+    for dir in dirs {
+        let Ok(rd) = std::fs::read_dir(&dir) else { continue };
+        let mut files: Vec<PathBuf> = rd
+            .flatten()
+            .map(|e| e.path())
+            .filter(|p| {
+                let name = p.file_name().map(|n| n.to_string_lossy().to_lowercase()).unwrap_or_default();
+                name.rsplit_once('.').is_some_and(|(stem, ext)| stem == "vite.config" && CONFIG_EXTS.contains(&ext)) && p.is_file()
+            })
+            .collect();
+        files.sort();
+        for f in files {
+            if std::fs::metadata(&f).map(|m| m.len() > MAX_FILE).unwrap_or(true) {
+                continue;
+            }
+            let Ok(text) = std::fs::read_to_string(&f) else { continue };
+            let rel = f.strip_prefix(root).unwrap_or(&f).to_string_lossy().replace('\\', "/");
+            for (line, url, port) in literal_proxy_targets(&text) {
+                let t = HardcodedTarget { file: rel.clone(), line, url, port };
+                if !out.contains(&t) {
+                    out.push(t);
+                }
+            }
+        }
+    }
+    out
+}
+
+#[cfg(test)]
+mod hardcoded_tests {
+    use super::*;
+
+    #[test]
+    fn a_literal_target_is_reported_with_its_line() {
+        let text = "import { defineConfig } from 'vite'\nexport default defineConfig({\n  server: {\n    proxy: {\n      '/api': {\n        target: 'http://localhost:8101',\n        changeOrigin: true,\n      },\n    },\n  },\n})\n";
+        assert_eq!(literal_proxy_targets(text), vec![(6, "http://localhost:8101".to_string(), 8101)]);
+        let dq = "server: { proxy: { '/api': { target: \"http://127.0.0.1:9000/v1\" } } }";
+        assert_eq!(literal_proxy_targets(dq), vec![(1, "http://127.0.0.1:9000/v1".to_string(), 9000)]);
+    }
+
+    #[test]
+    fn an_env_driven_target_is_not_reported() {
+        let text = "const env = loadEnv(mode, process.cwd())\nexport default {\n  server: { proxy: {\n    '/api': { target: env.VITE_API_PROXY_TARGET || 'http://localhost:8101' },\n    '/auth': { target: process.env.AUTH_TARGET ?? \"http://127.0.0.1:9000\" },\n    '/ws': { target: `http://localhost:${process.env.WS_PORT}`, ws: true },\n  } },\n}\n";
+        assert!(literal_proxy_targets(text).is_empty(), "{:?}", literal_proxy_targets(text));
+        // a loopback address outside a proxy block is no proxy target
+        assert!(literal_proxy_targets("const API = 'http://localhost:8101'\nexport default { server: { port: 5173 } }").is_empty());
+        // a remote host is not a local service
+        assert!(literal_proxy_targets("server: { proxy: { '/x': { target: 'https://example.com:443' } } }").is_empty());
+    }
+
+    #[test]
+    fn several_proxies_and_the_short_form() {
+        let text = "export default {\n  server: {\n    proxy: {\n      '/api': { target: 'http://localhost:8101', changeOrigin: true },\n      '/auth': {\n        target: env.AUTH || 'http://localhost:9000',\n      },\n      '/files': 'http://127.0.0.1:8200',\n      '/ws': { target: 'ws://[::1]:8300', ws: true },\n    },\n  },\n  preview: { proxy: { '/api': { target: 'http://localhost:8102' } } },\n}\n";
+        let got = literal_proxy_targets(text);
+        let ports: Vec<(u32, u16)> = got.iter().map(|(l, _, p)| (*l, *p)).collect();
+        assert_eq!(ports, vec![(4, 8101), (8, 8200), (9, 8300), (12, 8102)]);
+    }
+
+    #[test]
+    fn commented_out_targets_are_not_reported() {
+        let text = "export default {\n  server: {\n    proxy: {\n      // '/old': { target: 'http://localhost:7000' },\n      /* '/older': {\n        target: 'http://localhost:7001',\n      }, */\n      '/api': { target: 'http://localhost:8101' }, // was 'http://localhost:7002'\n    },\n  },\n}\n";
+        assert_eq!(literal_proxy_targets(text), vec![(8, "http://localhost:8101".to_string(), 8101)]);
+        // `//` inside a string is no comment
+        let s = "server: { proxy: {\n  '/api': { target: 'http://localhost:8101' }, rewrite: (p) => p.replace(/^\\/api/, '') } }";
+        assert_eq!(literal_proxy_targets(s).len(), 1);
+    }
+
+    #[test]
+    fn the_config_files_of_the_service_are_read() {
+        let d = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(d.path().join("web")).unwrap();
+        std::fs::write(d.path().join("web/vite.config.ts"), "export default {\n server: { proxy: { '/api': { target: 'http://localhost:8101' } } }\n}\n").unwrap();
+        std::fs::write(d.path().join("vite.config.js"), "export default { server: { proxy: { '/api': { target: env.X || 'http://localhost:8101' } } } }").unwrap();
+        std::fs::write(d.path().join("web/next.config.js"), "proxy: { target: 'http://localhost:1' }").unwrap();
+        let got = hardcoded_targets(d.path(), "web");
+        assert_eq!(got, vec![HardcodedTarget { file: "web/vite.config.ts".into(), line: 2, url: "http://localhost:8101".into(), port: 8101 }]);
+        assert!(hardcoded_targets(d.path(), "").is_empty());
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

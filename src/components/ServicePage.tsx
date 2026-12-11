@@ -85,6 +85,8 @@ export function ServicePage({ env, s }: { env: EnvironmentInfo; s: ServiceInfo }
   useSyncExternalStore(logStore.subscribe, logStore.getVersion);
   const logN = logStore.count(s.key);
   const hasLinkWarn = !!cfg?.links.some((l) => l.state === "not_in_env" && l.hint?.warn);
+  // requests that reach another environment's instance of a service this environment runs itself (the list is in the variables window)
+  const wrongEnv = (s.outbound ?? []).some((l) => l.wrong_env);
   const onTerm = tab === "terminal";
   const strip = "-mb-px flex h-full items-center border-b-2 px-0 outline-none";
   const inStrip = "flex shrink-0 items-center border-b-2 px-0 outline-none";
@@ -287,13 +289,14 @@ export function ServicePage({ env, s }: { env: EnvironmentInfo; s: ServiceInfo }
           <Button
             variant="icon"
             data-testid="open-vars-btn"
-            title={hasLinkWarn ? t("查看生效环境变量（存在未映射的关联服务提醒）") : t("查看生效环境变量")}
+            data-wrong-env={wrongEnv ? "true" : undefined}
+            title={wrongEnv ? t("查看生效环境变量和实际请求（有请求发到了其它环境的同名服务）") : hasLinkWarn ? t("查看生效环境变量（存在未映射的关联服务提醒）") : t("查看生效环境变量")}
             aria-label={t("查看生效环境变量")}
             onClick={() => openVarsModal(s.key)}
             className="relative"
           >
             <SlidersHorizontal size={14} />
-            {hasLinkWarn && <span aria-hidden className="absolute right-1 top-1 h-1.5 w-1.5 rounded-full bg-[var(--warn)]" />}
+            {(hasLinkWarn || wrongEnv) && <span aria-hidden className="absolute right-1 top-1 h-1.5 w-1.5 rounded-full bg-[var(--warn)]" />}
           </Button>
           <MenuButton label={t("更多")} title={t("更多")} items={serviceMoreMenu(s)} className="flex h-7 w-7 items-center justify-center rounded-md text-muted hover:bg-sel hover:text-fg">
             <MoreHorizontal size={15} />

@@ -7,6 +7,7 @@ import { useEffective } from "../lib/useEffective";
 import type { EffectiveLink, EffectiveVar, EnvironmentInfo, ServiceInfo } from "../lib/types";
 import { Button } from "./Button";
 import { InfoTip, Modal, Skeleton } from "./ui";
+import { OutboundList } from "./Outbound";
 import { t, tr } from "../lib/i18n";
 
 const SENSITIVE = /PASSWORD|SECRET|TOKEN|KEY/i;
@@ -169,6 +170,7 @@ function EffectiveVarsBody({ env, s, onClose }: { env: EnvironmentInfo; s: Servi
             </div>
 
             <UnsetLinks links={unset} />
+            <OutboundList env={env} s={s} />
           </>
         )}
       </div>

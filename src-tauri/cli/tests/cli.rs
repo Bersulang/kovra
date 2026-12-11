@@ -69,7 +69,8 @@ fn sv(name: &str, status: &str, port: Option<u16>) -> Value {
         "port": port, "url": port.map(|p| format!("http://localhost:{p}")), "pid": if status == "running" { json!(1234) } else { Value::Null },
         "worktree": "C:\\work\\shop-fl\\web", "branch": "feature/login",
         "started_at_ms": null, "exited_at_ms": null, "exit_code": null,
-        "reason": null, "blocked_by": null, "listening_elsewhere": null, "external": null, "error": null
+        "reason": null, "blocked_by": null, "listening_elsewhere": null, "external": null, "error": null,
+        "outbound": []
     })
 }
 

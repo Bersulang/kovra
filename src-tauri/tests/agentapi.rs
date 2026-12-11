@@ -248,6 +248,7 @@ async fn the_environment_follows_the_current_folder() {
         for field in ["pid", "started_at_ms", "exited_at_ms", "exit_code", "reason", "blocked_by", "listening_elsewhere", "external", "error"] {
             assert!(svc.get(field).is_some_and(Value::is_null), "{field} is present and null: {svc:#}");
         }
+        assert_eq!(svc["outbound"], json!([]), "a service that is not up sends no requests");
     }
     let main = fx.ok("status", json!({ "cwd": fx.path("repos/web") })).await;
     assert_eq!((main["environment"]["id"].as_str(), main["environment"]["is_main"].as_bool(), main["environment"]["status"].as_str()), (Some("main"), Some(true), Some("stopped")));
