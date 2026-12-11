@@ -733,6 +733,11 @@ for (const n of ["outbound-row", "outbound-list"]) {
   if (base) SHOTS.push({ ...base, name: `${n}-dark`, q: `${base.q}&theme=dark` });
 }
 
+for (const n of ["outbound-row", "outbound-list"]) {
+  const base = SHOTS.find((x) => x.name === n);
+  if (base) SHOTS.push({ ...base, name: `${n}-dark`, q: `${base.q}&theme=dark` });
+}
+
 const only = process.argv.slice(2);
 const server = await preview({ root, preview: { port: 4399, strictPort: false, open: false } });
 const base = server.resolvedUrls.local[0].replace(/\/$/, "");
