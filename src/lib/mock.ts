@@ -75,6 +75,8 @@ const MISSING = q.get("missing") === "1";
 const MOCK_EXTRA_LOCAL: Record<string, string[]> = { web: [".npmrc"], "image-api": ["config/secrets.dev.json", "certs/dev.pem"] };
 // ?worker=1: image-api runs a second service (a queue worker without a port): the row names then read "image-api · worker"
 const WORKER = q.get("worker") === "1";
+/** ?autorestart=1: 「配置文件变动时自动重启」 is on for image-api (main: restarted a few minutes ago, and a toast; 684-refund: paused after two quick crashes) */
+const AUTO_RESTART = q.get("autorestart") === "1";
 // stopping a real process takes a moment: the demo does too, so that "停止中" can be seen
 const STOP_MS = 350;
 // ?slow=800: reading the environments and the branch list takes that long (to see the skeletons)
@@ -182,6 +184,7 @@ const demo: MProject = {
           launcher: "python-script",
           port: 8001,
           port_env: "IMAGE_API_PORT",
+          ...(AUTO_RESTART ? { restart_on_change: [".env", ".env.*"] } : {}),
           links: [
             // a comma-separated list of allowed origins: the project's list stays, this environment's frontend is added
             { env: "AUTH_ALLOWED_ORIGINS", service: "web/web", auto: true, mode: "append" },
@@ -371,6 +374,7 @@ function buildEnv(p: MProject, env: MEnv | null): EnvironmentInfo {
         default_command: assemble(p, r.name, s.name, port),
         shown_command: assemble(p, r.name, s.name, null, true),
         env_stale: stale.has(keyOf(p.id, e.id, short)) || (q.get("stale") === "1" && e.id === "682-login" && short === "web/web"),
+        auto_restart: s.def.restart_on_change ? { patterns: s.def.restart_on_change, paused: autoPaused.has(rowKey), last_restart_ms: autoLast.get(rowKey)?.at ?? null, last_files: autoLast.get(rowKey)?.files ?? [] } : null,
         outbound: OUTBOUND && isActiveKey(rowKey) ? mockOutbound(p, e.id, short) : [],
       });
     }
@@ -387,6 +391,10 @@ function buildEnv(p: MProject, env: MEnv | null): EnvironmentInfo {
     last_active_ms: Math.max(0, ...own.map((s) => s.started_at_ms ?? s.exited_at_ms ?? 0)),
   };
 }
+
+/** 「配置文件变动时自动重启」: services paused after two quick crashes (a start clears it), and the last automatic restart. */
+const autoPaused = new Set<string>();
+const autoLast = new Map<string, { at: number; files: string[] }>();
 
 /** Where a running demo service sends its requests (?outbound=1), as the backend's connection table would show it. */
 function mockOutbound(p: MProject, env: string, short: string): OutboundLink[] {
@@ -742,6 +750,30 @@ function seed() {
   rawOut(keyOf("demo", "684-refund", "image-api/api"), `${E}[32mPS ${C}${BS}image-api_684>${E}[0m python run.py${oscStart("python run.py")}${CRLF}`, true);
   pushLog(keyOf("demo", "684-refund", "image-api/api"), [...startLines("api", 8021, false, 51022).map((text, i) => ({ text, ts: t + i * 400 })), ...crashLines(8021, t + 1400)], true);
   rawOut(keyOf("demo", "684-refund", "image-api/api"), oscEnd(1), true);
+  if (AUTO_RESTART) {
+    // main: restarted by itself 4 minutes ago, and once more right after the window opens (the toast)
+    const main = keyOf("demo", MAIN, "image-api/api");
+    autoLast.set(main, { at: now - 4 * 60_000, files: [".env"] });
+    pushLog(main, [{ text: ZE("[Kovra] .env 已变动，重启服务", "[Kovra] .env changed, restarting"), ts: now - 4 * 60_000 }], true);
+    setTimeout(() => {
+      autoLast.set(main, { at: Date.now(), files: [".env", ".env.local"] });
+      pushLog(main, [{ text: ZE("[Kovra] .env、.env.local 已变动，重启服务", "[Kovra] .env, .env.local changed, restarting"), ts: Date.now() }]);
+      emit("service-auto-restart", { key: main, files: [".env", ".env.local"], paused: false });
+      emit("envs-changed", { project_id: "demo" });
+    }, 1500);
+    // 684-refund: the new .env broke it twice in a row: paused
+    const refund = keyOf("demo", "684-refund", "image-api/api");
+    autoPaused.add(refund);
+    autoLast.set(refund, { at: t + 1000, files: [".env"] });
+    pushLog(
+      refund,
+      [
+        { text: ZE("[Kovra] .env 已变动，重启服务", "[Kovra] .env changed, restarting"), ts: t + 1000 },
+        { text: ZE("[Kovra] 自动重启后连续崩溃，已暂停自动重启", "[Kovra] Crashed twice right after automatic restarts; automatic restart is paused"), ts: t + 1600 },
+      ],
+      true,
+    );
+  }
   // pre-compute the remembered ports of the seeded environments
   buildEnv(demo, demo.envs[0]);
   buildEnv(demo, demo.envs[1]);
@@ -1107,8 +1139,14 @@ function liveTick() {
 const LAUNCHER_PORT: Record<string, [string | null, number, "env" | "arg" | "script"]> = {};
 const L = (id: string, name: string, group: string, category: Launcher["category"], port_env: string | null, default_port: number, cmd: string, mode?: "script"): Launcher => {
   LAUNCHER_PORT[id] = [port_env, default_port, mode ?? (port_env ? "env" : "arg")];
-  return { id, name, group, category, port_mode: mode ?? (port_env ? "env" : "arg"), port_env, default_port, cmd };
+  return { id, name, group, category, port_mode: mode ?? (port_env ? "env" : "arg"), port_env, default_port, cmd, restart_patterns: mockRestartPatterns(id) };
 };
+/** What 「配置文件变动时自动重启」 starts with per preset (as `cfgwatch::restart_patterns_for`). */
+function mockRestartPatterns(id: string): string[] {
+  if (id.startsWith("spring-boot")) return ["src/main/resources/application*.yml", "src/main/resources/application*.yaml", "src/main/resources/application*.properties", ".env"];
+  if (["vite", "next", "nuxt", "astro", "remix", "umi"].includes(id)) return [];
+  return [".env", ".env.*"];
+}
 const JAVA = "Java";
 const PY = "Python";
 const JS = "JavaScript / TypeScript";
@@ -2156,6 +2194,8 @@ async function handle(cmd: string, a: Record<string, unknown>): Promise<unknown>
         if (cmd === "restart_service") throw ZE(`端口 ${held.port} 被 ${held.process.name}（PID ${held.process.pid}）占用，没有启动`, `Port ${held.port} is held by ${held.process.name} (PID ${held.process.pid}); not started`);
         return { started: false, blocked_by_external: held } satisfies StartServiceResult;
       }
+      // a start ends a pause of 「配置文件变动时自动重启」
+      if (autoPaused.delete(key)) emit("envs-changed", { project_id: projectId });
       void launch(p, key, svc?.port ?? null, `${projectId}::${env}`, epochs.get(`${projectId}::${env}`) ?? 0);
       void short;
       return cmd === "restart_service" ? null : ({ started: true, blocked_by_external: null } satisfies StartServiceResult);

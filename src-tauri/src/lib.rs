@@ -8,6 +8,7 @@ pub mod i18n;
 pub mod agentapi;
 pub mod appinfo;
 pub mod branchops;
+pub mod cfgwatch;
 pub mod commands;
 pub mod commands_ext;
 pub mod detect;

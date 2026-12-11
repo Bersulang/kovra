@@ -12,6 +12,7 @@ import * as termhub from "../lib/termhub";
 import { useEffective } from "../lib/useEffective";
 import type { EffectiveService, EnvironmentInfo, ServiceInfo, ShellList } from "../lib/types";
 import { BranchPicker } from "./BranchPicker";
+import { AutoRestartChip } from "./AutoRestartChip";
 import { ExtBar } from "./ExtBar";
 import { ElsewhereChip, UsageChip } from "./UsageChart";
 import { LogView } from "./LogView";
@@ -546,6 +547,7 @@ function ServiceHeader({ env, s }: { env: EnvironmentInfo; s: ServiceInfo }) {
       )}
       <ElsewhereChip s={s} name={name} />
       <UsageChip s={s} />
+      <AutoRestartChip s={s} />
       <span className="min-w-0 flex-1" />
       <CommandChip s={s} />
       {act && (

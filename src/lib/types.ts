@@ -36,6 +36,8 @@ export interface ServiceDef {
   wait_for?: string[];
   ready_log?: string;
   links?: Link[];
+  /** 「配置文件变动时自动重启」: absent = off; the patterns (relative to the working folder, `*` within a name) it watches */
+  restart_on_change?: string[];
 }
 
 export interface Repo {
@@ -156,9 +158,27 @@ export interface ServiceInfo extends ServiceRuntime {
   env_stale: boolean;
   /** the external process that runs the service while `status` is `external` */
   external: ExtRef | null;
+  /** 「配置文件变动时自动重启」; null = off */
+  auto_restart: AutoRestartInfo | null;
   /** where the service's requests actually go: the loopback ports its processes are connected to (empty while it is not up;
    * always empty on macOS for now). Missing in data from before this field existed. */
   outbound?: OutboundLink[];
+}
+
+/** What the service page shows about 「配置文件变动时自动重启」 (src-tauri/src/cfgwatch.rs). */
+export interface AutoRestartInfo {
+  patterns: string[];
+  /** crashed twice right after automatic restarts: paused until the user starts it */
+  paused: boolean;
+  last_restart_ms: number | null;
+  last_files: string[];
+}
+
+/** Kovra restarted a service because its configuration files changed, or paused doing so (`paused`). */
+export interface AutoRestartEvent {
+  key: string;
+  files: string[];
+  paused: boolean;
 }
 
 /** A dev-server proxy target written as a literal in a config file (no variable controls it). */
@@ -476,6 +496,8 @@ export interface Launcher {
   default_port: number;
   /** command with nothing detected from a repository (shown nowhere; kept for reference) */
   cmd: string;
+  /** what 「配置文件变动时自动重启」 watches when it is switched on; empty: the dev server reads its configuration again itself */
+  restart_patterns: string[];
 }
 
 export interface LauncherMatch {
@@ -1257,6 +1279,7 @@ export interface EventMap {
   "close-requested": RunningSummary;
   "external-changed": { items: ExternalProc[] };
   "update-progress": { downloaded: number; total: number | null };
+  "service-auto-restart": AutoRestartEvent;
 }
 
 export type CloseBehavior = Settings["close_behavior"];

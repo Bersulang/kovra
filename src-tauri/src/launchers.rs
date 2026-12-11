@@ -113,6 +113,8 @@ pub struct LauncherInfo {
     pub default_port: u16,
     /// Command with nothing detected from a repository (plain `npm`, `mvn`, `python`, ...).
     pub cmd: String,
+    /// What "配置文件变动时自动重启" watches when it is switched on (empty: the dev server reads its configuration again itself).
+    pub restart_patterns: Vec<String>,
 }
 
 /// The name the interface shows: the table is `const`, so the two names that are words (not product names) are put in
@@ -143,6 +145,7 @@ pub fn list(windows: bool) -> Vec<LauncherInfo> {
             port_env: s.port_env.map(Into::into),
             default_port: s.default_port,
             cmd: build(s.id, &generic).map(|d| d.cmd).unwrap_or_default(),
+            restart_patterns: crate::cfgwatch::restart_patterns_for(Some(s.id)).iter().map(|p| p.to_string()).collect(),
         })
         .collect()
 }

@@ -1,13 +1,13 @@
 import { FileText, Plus, SlidersHorizontal, Trash2 } from "lucide-react";
 import { useEffect, useRef, useState, type ClipboardEvent, type ReactNode } from "react";
 import { api } from "../lib/api";
-import { CUSTOM, defFromDraft, draftFromDef, portStatus, validateServiceDraft, type ServiceDraft } from "../lib/project";
+import { CUSTOM, defFromDraft, draftFromDef, portStatus, restartDefaults, restartPatternError, validateServiceDraft, type ServiceDraft } from "../lib/project";
 import { submitOnEnter } from "../lib/keys";
 import { useStore } from "../lib/store";
 import type { EnvironmentInfo, Launcher, ServiceDef, ServiceInfo, ServiceOptions } from "../lib/types";
 import { Button } from "./Button";
 import { RemoveServiceDialog } from "./RemoveServiceDialog";
-import { FieldError, InfoTip, RadioCard, Select, Skeleton, TextInput, type SelectOption } from "./ui";
+import { FieldError, InfoTip, RadioCard, Select, Skeleton, TextInput, Toggle, type SelectOption } from "./ui";
 import { t } from "../lib/i18n";
 
 /**
@@ -15,6 +15,7 @@ import { t } from "../lib/i18n";
  * - 启动 (compact 启动方式 + npm 脚本 / Spring profile + 自定义命令)
  * - 端口 (自动分配端口 / 固定端口单实例 + 默认端口)
  * - 环境变量 (custom KEY=VALUE with KEY=VALUE paste auto-split & quick link to effective values)
+ * - 自动重启 (「配置文件变动时自动重启」 and the file patterns it watches, filled with the launch method's defaults)
  * - Footer utility actions: 打开项目 YAML 配置文件 + 从项目中移除服务
  */
 export function ServiceSettingsTab({ s }: { s: ServiceInfo; env: EnvironmentInfo }) {
@@ -125,6 +126,10 @@ export function ServiceSettingsTab({ s }: { s: ServiceInfo; env: EnvironmentInfo
   const jsLauncher = spec?.group === "JavaScript / TypeScript";
   const springLauncher = draft.launcher.startsWith("spring-boot");
   const launcherOptions: SelectOption[] = [...launchers.map((l) => ({ value: l.id, label: l.name, group: l.group })), { value: CUSTOM, label: t("自定义命令"), group: t("其它") }];
+  const restartDefaultList = restartDefaults(draft.launcher, launchers);
+  const selfReloads = restartDefaultList.length === 0;
+  /** Switched on: the saved list when there is one, else the defaults of the launch method. */
+  const toggleRestart = (on: boolean) => set(on ? { restart: true, restartPatterns: def.restart_on_change?.length ? def.restart_on_change : restartDefaultList } : { restart: false, restartPatterns: [] });
 
   const save = async () => {
     setTried(true);
@@ -134,13 +139,26 @@ export function ServiceSettingsTab({ s }: { s: ServiceInfo; env: EnvironmentInfo
     try {
       const nextDef = defFromDraft(draft, def as ServiceDef);
       await api.saveService(projectId!, repoName, svcName, nextDef);
+      // 自动重启 applies to a running service at once (the watcher is rebuilt); every other setting waits for the next start
+      const withoutRestart = (d: object) => JSON.stringify({ ...d, restart: null, restartPatterns: null });
+      const before = JSON.parse(initial.current);
+      const restartChanged = JSON.stringify([before.restart, before.restartPatterns]) !== JSON.stringify([draft.restart, draft.restartPatterns]);
+      const onlyRestart = restartChanged && withoutRestart(before) === withoutRestart(draft);
       initial.current = JSON.stringify(draft);
       loadedDefSig.current = JSON.stringify(nextDef);
       dirtyRef.current = false;
       setSettingsDirty(false);
       await reloadProjects();
       await refresh();
-      notify(running ? t("已保存。正在运行的服务在下次启动时才会用新设置") : t("已保存"));
+      notify(
+        !running
+          ? t("已保存")
+          : onlyRestart
+            ? t("已保存，自动重启已对运行中的服务生效")
+            : restartChanged
+              ? t("已保存。自动重启已生效，其他设置在下次启动时才会用上")
+              : t("已保存。正在运行的服务在下次启动时才会用新设置"),
+      );
     } catch (e) {
       setError(String(e instanceof Error ? e.message : e));
     } finally {
@@ -299,6 +317,48 @@ export function ServiceSettingsTab({ s }: { s: ServiceInfo; env: EnvironmentInfo
             </Button>
           </Section>
 
+          <Section title={t("自动重启§设置")} tip={t("很多开发服务器只在启动时读一次配置文件（uvicorn、Django 只看 .py，Spring Boot、node server.js、Go 什么都不看）。打开后，这些文件变了 Kovra 会替你重启服务。")}>
+            <div className="flex items-center gap-3" data-testid="restart-toggle-row">
+              <Toggle checked={draft.restart} onChange={toggleRestart} label={t("配置文件变动时自动重启")} />
+              <span className="text-[13px] text-fg">{t("配置文件变动时自动重启")}</span>
+            </div>
+            {selfReloads && (
+              <p className="m-0 mt-2 text-[12px] text-muted" data-testid="restart-self-reload">
+                {t("Vite / Next 会自己重新读取 .env，一般不需要")}
+              </p>
+            )}
+            {draft.restart && (
+              <div className="mt-3" data-testid="restart-patterns">
+                {draft.restartPatterns.length > 0 && (
+                  <div className="space-y-1.5">
+                    {draft.restartPatterns.map((p, i) => (
+                      <div key={i} className="flex items-center gap-2">
+                        <TextInput
+                          aria-label={t("文件模式")}
+                          className="!w-[360px] font-mono"
+                          placeholder={t("例如 .env 或 config/app*.yml")}
+                          value={p}
+                          invalid={tried && !!restartPatternError(p)}
+                          onChange={(e) => set({ restartPatterns: draft.restartPatterns.map((x, j) => (j === i ? e.target.value : x)) })}
+                        />
+                        <Button variant="icon" aria-label={t("删除这一行")} title={t("删除这一行")} onClick={() => set({ restartPatterns: draft.restartPatterns.filter((_, j) => j !== i) })}>
+                          <Trash2 size={14} />
+                        </Button>
+                      </div>
+                    ))}
+                  </div>
+                )}
+                <FieldError>{tried ? errors.restart : undefined}</FieldError>
+                <Button variant="soft" className={draft.restartPatterns.length > 0 ? "mt-2" : ""} onClick={() => set({ restartPatterns: [...draft.restartPatterns, ""] })}>
+                  <Plus size={13} /> {t("添加文件模式")}
+                </Button>
+                <p className="m-0 mt-2 text-[12px] text-muted" data-testid="restart-help">
+                  {t("服务运行时，这些文件的内容一变，Kovra 就重启它。路径相对服务的工作目录，* 匹配文件名中的任意字符；只看列出的目录，不含子目录。")}
+                </p>
+              </div>
+            )}
+          </Section>
+
           <section data-section={t("移除")} className="flex flex-wrap items-center gap-2 border-t border-line pt-4">
             <Button className="!h-7 !px-2.5 !text-[12px]" title={t("打开项目 YAML 文件，可编辑底层高级配置")} onClick={() => void openProjectFile()}>
               <FileText size={13} /> {t("在编辑器中打开项目文件")}
@@ -317,7 +377,7 @@ export function ServiceSettingsTab({ s }: { s: ServiceInfo; env: EnvironmentInfo
         </div>
       </div>
       <div className="flex shrink-0 items-center gap-2 border-t border-line bg-panel px-5 py-2.5" data-testid="settings-footer">
-        <span className={`mr-auto truncate text-[12px] ${dirty ? "text-warn" : "text-faint"}`}>{dirty ? t("有改动尚未保存") : running ? t("运行中，设置在下次启动时生效") : t("对该仓库的所有环境生效")}</span>
+        <span className={`mr-auto truncate text-[12px] ${dirty ? "text-warn" : "text-faint"}`}>{dirty ? t("有改动尚未保存") : running ? (draft.restart ? t("运行中：自动重启已生效，其他设置在下次启动时生效") : t("运行中，设置在下次启动时生效")) : t("对该仓库的所有环境生效")}</span>
         <Button onClick={cancel} disabled={!dirty || busy}>
           {t("取消")}
         </Button>

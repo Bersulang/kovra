@@ -501,7 +501,7 @@ try {
     ok((await d.getByLabel("启动命令").count()) === 0, "there is no command box for presets");
     ok((await val(d.getByLabel("启动方式"))) === "vite", "start method: Vite");
     ok((await d.getByLabel("npm 脚本").count()) === 1, "npm script selector is directly under 启动方式");
-    ok((await d.getByRole("switch").count()) === 0, "there is no 允许 Kovra 换端口 switch");
+    ok((await d.getByRole("switch", { name: /换端口/ }).count()) === 0, "there is no 允许 Kovra 换端口 switch");
     ok((await d.getByLabel("端口环境变量").count()) === 0 && (await d.locator("[data-link]").count()) === 0, "port_env and cross-service link UI are removed from Settings");
     ok(/各环境自动分配独立端口/.test(await text(d.getByTestId("port-status"))), "under it one line says multi-env port assignment works");
     ok((await d.getByLabel("启动前等待另一个服务").count()) === 0, "wait_for is removed from the UI");
@@ -7525,6 +7525,105 @@ try {
     ok(enSnip.startsWith("## Dev services (Kovra)") && !/[\u4e00-\u9fff]/.test(await text(ed.getByTestId("settings-ai"))), "and its AGENTS.md text starts with ## Dev services (Kovra), with no Chinese left");
   });
 
+  // ---------------------------------------------------------------------------------------
+  // 「配置文件变动时自动重启」: off by default; switched on it is filled with the launch method's defaults; Vite says why it has
+  // none; the chip on the service page and in the row, its paused state, and the toast
+  // ---------------------------------------------------------------------------------------
+  await section(async () => {
+    const pg = await open("env=main&svc=image-api/api&tab=settings");
+    const d = pg.getByTestId("settings-tab");
+    await d.waitFor();
+    await pg.waitForTimeout(400);
+    const sw = d.getByRole("switch", { name: "配置文件变动时自动重启" });
+    ok((await sw.count()) === 1 && (await sw.getAttribute("aria-checked")) === "false", "settings: the 配置文件变动时自动重启 switch is there and off by default");
+    ok((await d.getByTestId("restart-patterns").count()) === 0 && (await d.getByTestId("restart-self-reload").count()) === 0, "off: no pattern list; a Python service gets no Vite note");
+    ok((await toolbar(pg).getByTestId("svc-auto-restart").count()) === 0, "off: no chip on the service page");
+    await sw.click();
+    const inputs = d.getByLabel("文件模式");
+    ok((await sw.getAttribute("aria-checked")) === "true" && JSON.stringify(await inputs.evaluateAll((els) => els.map((e) => e.value))) === JSON.stringify([".env", ".env.*"]), "switched on: the list is filled with the defaults of the launch method (.env, .env.*)");
+    ok(/相对服务的工作目录/.test(await text(d.getByTestId("restart-help"))), "with a line of help under it");
+    ok(/有改动尚未保存/.test(await text(d)), "and the form has unsaved changes");
+    // the list can be edited; a pattern Kovra cannot use is refused
+    await d.getByRole("button", { name: "添加文件模式" }).click();
+    await inputs.nth(2).fill("**/.env");
+    await d.getByRole("button", { name: "保存" }).click();
+    ok(/不支持 \*\*/.test(await text(d)), "a ** pattern is refused");
+    await inputs.nth(2).fill("config/app*.yml");
+    await d.getByRole("button", { name: "保存" }).click();
+    await pg.waitForTimeout(500);
+    ok(!/有改动尚未保存/.test(await text(d)) && /已保存/.test(await body(pg)), "saved");
+    const chip = toolbar(pg).getByTestId("svc-auto-restart");
+    ok((await chip.count()) === 1 && (await text(chip)).trim() === "改动自动重启", "the service page shows the chip 改动自动重启");
+    ok(/\.env、\.env\.\*、config\/app\*\.yml/.test((await chip.getAttribute("data-tip")) ?? ""), "its tooltip lists the patterns");
+    ok((await chip.getAttribute("data-paused")) === "false" && /text-muted/.test((await chip.getAttribute("class")) ?? ""), "muted while not paused");
+    await tab(pg, "服务");
+    await tab(pg, "设置");
+    await pg.waitForTimeout(400);
+    const d2 = pg.getByTestId("settings-tab");
+    ok((await d2.getByRole("switch", { name: "配置文件变动时自动重启" }).getAttribute("aria-checked")) === "true" && (await d2.getByLabel("文件模式").count()) === 3, "the setting is remembered");
+    await home(pg);
+    const row = svcRow(pg, "image-api", "api");
+    ok((await row.getByTestId("row-auto-restart").count()) === 1, "the row in the process table has the chip as well");
+    ok((await svcRow(pg, "auth").getByTestId("row-auto-restart").count()) === 0, "a service with the setting off has none");
+    // switched off again: the chip goes
+    await pick(pg, "image-api", "api");
+    await tab(pg, "设置");
+    await pg.waitForTimeout(300);
+    await pg.getByTestId("settings-tab").getByRole("switch", { name: "配置文件变动时自动重启" }).click();
+    ok((await pg.getByTestId("settings-tab").getByTestId("restart-patterns").count()) === 0, "switched off: the list goes");
+    await pg.getByTestId("settings-tab").getByRole("button", { name: "保存" }).click();
+    await pg.waitForTimeout(500);
+    ok((await toolbar(pg).getByTestId("svc-auto-restart").count()) === 0, "saved off: no chip");
+  });
+  await section(async () => {
+    // Vite reads .env again itself: the setting says so, and switched on it starts empty
+    const pg = await open("env=682-login&svc=web/web&tab=settings");
+    const d = pg.getByTestId("settings-tab");
+    await d.waitFor();
+    await pg.waitForTimeout(400);
+    ok((await text(d.getByTestId("restart-self-reload"))).trim() === "Vite / Next 会自己重新读取 .env，一般不需要", "Vite: 「Vite / Next 会自己重新读取 .env，一般不需要」");
+    await d.getByRole("switch", { name: "配置文件变动时自动重启" }).click();
+    ok((await d.getByLabel("文件模式").count()) === 0 && (await d.getByRole("button", { name: "添加文件模式" }).count()) === 1, "switched on, a Vite service starts with no patterns (one can be added)");
+    // a custom command gets the generic defaults
+    await d.getByRole("switch", { name: "配置文件变动时自动重启" }).click();
+    await choose(pg, d.getByLabel("启动方式"), "custom");
+    ok((await d.getByTestId("restart-self-reload").count()) === 0, "a custom command: no Vite note");
+    await d.getByRole("switch", { name: "配置文件变动时自动重启" }).click();
+    ok(JSON.stringify(await d.getByLabel("文件模式").evaluateAll((els) => els.map((e) => e.value))) === JSON.stringify([".env", ".env.*"]), "and .env, .env.* when switched on");
+  });
+  await section(async () => {
+    // ?autorestart=1: on for image-api; main restarted by itself (and a toast), 684-refund paused after two quick crashes
+    const pg = await open("env=main&autorestart=1");
+    await home(pg);
+    ok((await svcRow(pg, "image-api", "api").getByTestId("row-auto-restart").count()) === 1, "the row shows the chip");
+    await pg.getByText("image-api：.env、.env.local 已变动，已自动重启").first().waitFor({ timeout: 4000 });
+    ok(true, "a toast says what changed and that it restarted");
+    await pick(pg, "image-api", "api");
+    const chip = toolbar(pg).getByTestId("svc-auto-restart");
+    ok((await chip.getAttribute("data-paused")) === "false" && /上次自动重启：刚刚（\.env、\.env\.local）/.test((await chip.getAttribute("data-tip")) ?? ""), "the tooltip has the last automatic restart and its files");
+    await tab(pg, "日志");
+    ok(/\[Kovra\] \.env、\.env\.local 已变动，重启服务/.test(await body(pg)), "the log has the [Kovra] line");
+
+    const pz = await open("env=684-refund&svc=image-api/api&autorestart=1");
+    const pc = toolbar(pz).getByTestId("svc-auto-restart");
+    await pc.waitFor();
+    ok((await pc.getAttribute("data-paused")) === "true" && /已暂停/.test(await text(pc)), "paused: the chip says 已暂停");
+    ok(/已暂停。手动启动服务后恢复/.test((await pc.getAttribute("data-tip")) ?? ""), "its tooltip says a manual start resumes it");
+    ok(/text-warn/.test((await pc.getAttribute("class")) ?? ""), "and it is not muted any more");
+    await home(pz);
+    ok(/已暂停/.test(await text(svcRow(pz, "image-api", "api").getByTestId("row-auto-restart"))), "the row says 已暂停 too");
+    await pick(pz, "image-api", "api");
+    await toolbar(pz).getByRole("button", { name: /^启动/ }).click();
+    await pz.waitForTimeout(600);
+    ok((await toolbar(pz).getByTestId("svc-auto-restart").getAttribute("data-paused")) === "false", "a manual start ends the pause");
+
+    // English
+    const en = await open("env=main&svc=image-api/api&autorestart=1&lang=en");
+    const ec = toolbar(en).getByTestId("svc-auto-restart");
+    await ec.waitFor();
+    ok((await text(ec)).trim() === "Auto-restart on change" && /^Restarts when these files change: \.env, \.env\.\*/.test((await ec.getAttribute("data-tip")) ?? ""), "in English: Auto-restart on change, with the patterns in the tooltip");
+  });
+
   // ---- where requests actually go: a chip per link on the row, the warning when it reaches another environment's copy --------
   await section(async () => {
     /** the colour a CSS variable resolves to, as getComputedStyle writes colours */
@@ -7602,6 +7701,7 @@ try {
   });
 
 } finally {
+
   await browser.close();
   await server.close();
 }

@@ -113,6 +113,10 @@ pub struct ServiceDef {
     pub ready_log: Option<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub links: Vec<Link>,
+    /// "配置文件变动时自动重启": `None` off; `Some(patterns)` restart the running service when a file matching one of
+    /// these patterns (relative to its working folder, `cfgwatch`) changes.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub restart_on_change: Option<Vec<String>>,
 }
 
 impl ServiceDef {

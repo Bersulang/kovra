@@ -54,6 +54,15 @@ pub struct TermExit {
     pub code: Option<i32>,
 }
 
+/// Kovra restarted a service because its configuration files changed (`files`), or paused doing so after it crashed
+/// twice right after such restarts (`paused`). The window shows a toast.
+#[derive(Debug, Clone, Serialize)]
+pub struct AutoRestartEvent {
+    pub key: String,
+    pub files: Vec<String>,
+    pub paused: bool,
+}
+
 #[derive(Debug, Clone)]
 pub enum Event {
     ServiceStatus(ServiceStatusEvent),
@@ -64,6 +73,7 @@ pub enum Event {
     ExternalChanged(ExternalList),
     GitChanged(GitChanged),
     GitProgress(GitProgress),
+    AutoRestart(AutoRestartEvent),
 }
 
 impl Event {
@@ -78,6 +88,7 @@ impl Event {
             Event::ExternalChanged(_) => "external-changed",
             Event::GitChanged(_) => "git-changed",
             Event::GitProgress(_) => "git-progress",
+            Event::AutoRestart(_) => "service-auto-restart",
         }
     }
 
@@ -91,6 +102,7 @@ impl Event {
             Event::ExternalChanged(e) => serde_json::to_value(e),
             Event::GitChanged(e) => serde_json::to_value(e),
             Event::GitProgress(e) => serde_json::to_value(e),
+            Event::AutoRestart(e) => serde_json::to_value(e),
         }
         .unwrap_or(serde_json::Value::Null)
     }
