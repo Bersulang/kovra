@@ -197,6 +197,8 @@ export const enUi = {
   "已安装": "Installed",
   "已加入 PATH，新打开的终端里可以直接运行 kovra": "On PATH: a newly opened terminal can run kovra directly",
   "不在 PATH 中，可以用上面的完整路径运行": "Not on PATH: run it by the full path above",
+  "加入 PATH": "Add to PATH",
+  "已加入 PATH：重新打开终端或 AI 编程工具后生效": "Added to PATH: reopen your terminal or AI coding tool to use it",
   "这个版本没有附带命令行（开发版）": "This build has no command line (development build)",
   "macOS 版暂时还没有附带命令行": "The macOS build doesn't include the command line yet",
   "本地接口": "Local API",

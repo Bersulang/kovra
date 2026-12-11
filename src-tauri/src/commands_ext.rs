@@ -192,48 +192,129 @@ pub fn cli_info(app: AppHandle) -> CliInfo {
     let api_port = app.try_state::<crate::agentapi::ApiServer>().map(|api| api.port());
     #[cfg(windows)]
     {
-        let exe = app.path().resource_dir().ok().map(|d| d.join("bin").join("kovra.exe"));
-        // the dev build carries an empty placeholder in its place
-        let exe = exe.filter(|p| std::fs::metadata(p).is_ok_and(|m| m.is_file() && m.len() > 0));
-        let on_path = exe.as_ref().and_then(|p| p.parent()).is_some_and(|dir| {
+        let exe = installed_cli(&app);
+        let on_path = exe.as_ref().and_then(|p| std::path::Path::new(p).parent().map(|d| d.to_string_lossy().into_owned())).is_some_and(|dir| {
             let user_path = crate::appinfo::reg::read_string(crate::appinfo::reg::HKCU, "Environment", "Path").ok().flatten().unwrap_or_default();
-            path_has_dir(&user_path, &dir.to_string_lossy())
+            path_has_dir(&user_path, &dir, &|name| std::env::var(name).ok())
         });
-        CliInfo { path: exe.map(|p| p.to_string_lossy().into_owned()), on_path, api_port }
+        CliInfo { path: exe, on_path, api_port }
     }
     #[cfg(not(windows))]
     CliInfo { path: None, on_path: false, api_port }
 }
 
-/// Whether the `;`-separated `path_var` lists `dir`: case-insensitive, a trailing `\` or `/` and surrounding quotes and
-/// spaces ignored.
+/// The installed `kovra.exe`, as a plain path (the dev build carries an empty placeholder in its place: none).
+#[cfg(windows)]
+fn installed_cli(app: &AppHandle) -> Option<String> {
+    let exe = app.path().resource_dir().ok()?.join("bin").join("kovra.exe");
+    std::fs::metadata(&exe).ok().filter(|m| m.is_file() && m.len() > 0)?;
+    Some(plain_path(&exe.to_string_lossy()))
+}
+
+/// Put the folder of the installed `kovra` on the user's Path (what the installer does): `kovra __path add`, which keeps
+/// every other entry as it is. For an install whose entry was removed by hand.
+#[tauri::command]
+pub async fn cli_add_to_path(app: AppHandle) -> Result<CliInfo, String> {
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        let exe = installed_cli(&app).ok_or_else(|| tr!("这个版本没有附带命令行", "This build has no command line").to_string())?;
+        let out = tauri::async_runtime::spawn_blocking(move || std::process::Command::new(&exe).args(["__path", "add"]).creation_flags(CREATE_NO_WINDOW).output())
+            .await
+            .map_err(|e| e.to_string())?
+            .map_err(|e| trf!("没能运行 kovra：{e}", "Couldn't run kovra: {e}"))?;
+        if !out.status.success() {
+            let why = String::from_utf8_lossy(&out.stderr).trim().to_string();
+            return Err(trf!("没能加入 PATH：{why}", "Couldn't add it to the PATH: {why}"));
+        }
+        Ok(cli_info(app))
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = app;
+        Err(tr!("只在 Windows 上可用", "Only on Windows").to_string())
+    }
+}
+
+/// `\\?\C:\x` → `C:\x`, `\\?\UNC\srv\x` → `\\srv\x`: Tauri's resource folder is canonicalised to the verbatim form, which
+/// neither a Path entry nor a person writes.
 #[cfg_attr(not(windows), allow(dead_code))]
-fn path_has_dir(path_var: &str, dir: &str) -> bool {
-    let norm = |s: &str| s.trim().trim_matches('"').trim().trim_end_matches(['\\', '/']).to_lowercase();
+fn plain_path(p: &str) -> String {
+    if let Some(rest) = p.strip_prefix(r"\\?\UNC\") {
+        format!(r"\\{rest}")
+    } else {
+        p.strip_prefix(r"\\?\").unwrap_or(p).to_string()
+    }
+}
+
+/// Whether the `;`-separated `path_var` lists `dir`: case-insensitive, `%VAR%` expanded (the user Path is REG_EXPAND_SZ),
+/// the verbatim prefix, a trailing `\` or `/` and surrounding quotes and spaces ignored.
+#[cfg_attr(not(windows), allow(dead_code))]
+fn path_has_dir(path_var: &str, dir: &str, var: &dyn Fn(&str) -> Option<String>) -> bool {
+    let expand = |s: &str| -> String {
+        let mut out = String::new();
+        let mut rest = s;
+        while let Some(i) = rest.find('%') {
+            let after = &rest[i + 1..];
+            match after.find('%').map(|j| (&after[..j], j)) {
+                Some((name, j)) if !name.is_empty() => {
+                    out.push_str(&rest[..i]);
+                    out.push_str(&var(name).unwrap_or_else(|| format!("%{name}%")));
+                    rest = &after[j + 1..];
+                }
+                _ => break,
+            }
+        }
+        out.push_str(rest);
+        out
+    };
+    let norm = |s: &str| plain_path(&expand(s.trim().trim_matches('"').trim())).trim_end_matches(['\\', '/']).to_lowercase();
     let want = norm(dir);
     !want.is_empty() && path_var.split(';').any(|e| norm(e) == want)
 }
 
 #[cfg(test)]
 mod tests {
-    use super::path_has_dir;
+    use super::{path_has_dir, plain_path};
+
+    fn has(path_var: &str, dir: &str) -> bool {
+        path_has_dir(path_var, dir, &|name| (name == "LOCALAPPDATA").then(|| r"C:\Users\me\AppData\Local".to_string()))
+    }
 
     #[test]
     fn a_path_entry_matches_whatever_its_case_and_trailing_slash() {
         let dir = r"C:\Users\me\AppData\Local\Kovra\bin";
-        assert!(path_has_dir(r"C:\Windows;C:\Users\me\AppData\Local\Kovra\bin", dir));
-        assert!(path_has_dir(r"c:\users\ME\appdata\local\kovra\BIN\;C:\Windows", dir));
-        assert!(path_has_dir(r#"C:\Windows; "C:\Users\me\AppData\Local\Kovra\bin" ;"#, dir));
-        assert!(path_has_dir(r"C:\Windows", &format!(r"{}\", r"C:\Windows")));
+        assert!(has(r"C:\Windows;C:\Users\me\AppData\Local\Kovra\bin", dir));
+        assert!(has(r"c:\users\ME\appdata\local\kovra\BIN\;C:\Windows", dir));
+        assert!(has(r#"C:\Windows; "C:\Users\me\AppData\Local\Kovra\bin" ;"#, dir));
+        assert!(has(r"C:\Windows", &format!(r"{}\", r"C:\Windows")));
     }
 
     #[test]
     fn other_folders_and_empty_entries_do_not_match() {
         let dir = r"C:\Users\me\AppData\Local\Kovra\bin";
-        assert!(!path_has_dir("", dir));
-        assert!(!path_has_dir(r"C:\Users\me\AppData\Local\Kovra;C:\Windows", dir));
-        assert!(!path_has_dir(r"C:\Users\me\AppData\Local\Kovra\bin2", dir));
-        assert!(!path_has_dir(r"C:\Users\me\AppData\Local\Kovra\bin\sub", dir));
-        assert!(!path_has_dir(";;", ""));
+        assert!(!has("", dir));
+        assert!(!has(r"C:\Users\me\AppData\Local\Kovra;C:\Windows", dir));
+        assert!(!has(r"C:\Users\me\AppData\Local\Kovra\bin2", dir));
+        assert!(!has(r"C:\Users\me\AppData\Local\Kovra\bin\sub", dir));
+        assert!(!has(";;", ""));
+    }
+
+    #[test]
+    fn the_verbatim_form_of_the_install_folder_still_matches() {
+        // Tauri's resource folder comes as \\?\C:\...: the real 1.2.0 install said 「不在 PATH 中」 because of it
+        assert!(has(r"C:\Windows;C:\Users\me\AppData\Local\Kovra\bin", r"\\?\C:\Users\me\AppData\Local\Kovra\bin"));
+        assert_eq!(plain_path(r"\\?\C:\Users\me\AppData\Local\Kovra\bin\kovra.exe"), r"C:\Users\me\AppData\Local\Kovra\bin\kovra.exe");
+        assert_eq!(plain_path(r"\\?\UNC\srv\share\kovra.exe"), r"\\srv\share\kovra.exe");
+        assert_eq!(plain_path(r"C:\x"), r"C:\x");
+    }
+
+    #[test]
+    fn variables_in_path_entries_are_expanded() {
+        let dir = r"C:\Users\me\AppData\Local\Kovra\bin";
+        assert!(has(r"C:\Windows;%LOCALAPPDATA%\Kovra\bin", dir));
+        assert!(!has(r"%NOPE%\Kovra\bin", dir));
+        assert!(!has(r"100%;C:\Windows", dir));
     }
 }

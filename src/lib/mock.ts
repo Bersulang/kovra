@@ -2054,6 +2054,8 @@ async function handle(cmd: string, a: Record<string, unknown>): Promise<unknown>
       return q.get("cli") === "none"
         ? { path: null, on_path: false, api_port: null }
         : { path: "C:\\Users\\demo\\AppData\\Local\\Kovra\\bin\\kovra.exe", on_path: q.get("cli") !== "offpath", api_port: 51234 };
+    case "cli_add_to_path":
+      return { path: "C:\\Users\\demo\\AppData\\Local\\Kovra\\bin\\kovra.exe", on_path: true, api_port: 51234 };
     case "get_autostart":
       return { ...mockAutostart };
     case "set_autostart":
