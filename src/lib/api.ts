@@ -16,6 +16,7 @@ import type {
   GitPatchApplyOutcome,
   GitChangesOutcome,
   GitVersionsOutcome,
+  GitWriteOutcome,
   GitMessageEntry,
   BranchList,
   CloseChoice,
@@ -217,8 +218,8 @@ export const api = {
   gitStatus: (projectId: string, path: string, showIgnored = false) => call<GitStatus>("git_status", { projectId, path, showIgnored }),
   /** HEAD version and the worktree version of a file (of the old path for a rename). */
   gitFileDiff: (projectId: string, path: string, file: string, from?: string | null) => call<GitFileDiff>("git_file_diff", { projectId, path, file, from: from ?? null }),
-  /** Save the worktree side of a diff. */
-  gitWriteFile: (projectId: string, path: string, file: string, content: string) => call<null>("git_write_file", { projectId, path, file, content }),
+  /** Save the worktree side of a diff. `base`: the text the edit started from; a file with another content by now is left alone (`changed`). */
+  gitWriteFile: (projectId: string, path: string, file: string, content: string, base?: string | null) => call<GitWriteOutcome>("git_write_file", { projectId, path, file, content, base: base ?? null }),
   /** `repo/service` running in the directory: asked before an operation that changes its files. */
   gitRunning: (projectId: string, path: string) => call<string[]>("git_running", { projectId, path }),
   /** Roll files back to HEAD (the services of the directory restart around it). */
@@ -324,7 +325,8 @@ export const api = {
   gitSaveText: (dest: string, text: string) => call<null>("git_save_text", { dest, text }),
   gitPatchCheck: (projectId: string, path: string, text: string) => call<GitPatchCheck>("git_patch_check", { projectId, path, text }),
   gitPatchApply: (projectId: string, path: string, request: GitPatchApplyRequest) => call<GitFlow<GitPatchApplyOutcome>>("git_patch_apply", { projectId, path, request }),
-  gitApplyChanges: (projectId: string, path: string, rev: string, files: string[], mode: "pick" | "revert") => call<GitChangesOutcome>("git_apply_changes", { projectId, path, request: { rev, files, mode } }),
+  /** What commit `rev` did to the files; with `from` (the oldest) what the commits `from`..=`rev`, which follow each other, did together. */
+  gitApplyChanges: (projectId: string, path: string, rev: string, files: string[], mode: "pick" | "revert", from?: string | null) => call<GitChangesOutcome>("git_apply_changes", { projectId, path, request: { rev, from: from ?? null, files, mode } }),
   gitGetVersions: (projectId: string, path: string, rev: string, files: { file: string; rev_path: string }[]) => call<GitVersionsOutcome>("git_get_versions", { projectId, path, rev, files }),
   gitUndoApply: (projectId: string, path: string, id: string) => call<number>("git_undo_apply", { projectId, path, id }),
   gitMessageHistory: (projectId: string, path: string) => call<GitMessageEntry[]>("git_message_history", { projectId, path }),

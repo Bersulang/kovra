@@ -4,8 +4,8 @@
 //! rebase in progress (state bar, merge tool, 继续 / 跳过 / 中止) — but git never asks anybody for anything:
 //! - the todo list is Kovra's own file; `GIT_SEQUENCE_EDITOR` is `cp '<file>'`, which copies it over the list git generated (a command
 //!   made of `sh` and `cp` only, both of which Git for Windows brings, no helper exe, no quoting of the editor of the user);
-//! - `reword` and `squash` are written as `pick` / `fixup` followed by `exec git commit --amend --cleanup=verbatim -F <file>` with the
-//!   message in a file of Kovra: no message editor opens (it would be `GIT_EDITOR`, which is `:` anyway) and `commit.cleanup`,
+//! - `reword` and `squash` are written as `pick` / `fixup` followed by `exec … git commit --amend --cleanup=verbatim -F <file>` with the
+//!   message in a file of Kovra (only when the pick happened: after a skipped or dropped one HEAD is somebody else's commit): no message editor opens (it would be `GIT_EDITOR`, which is `:` anyway) and `commit.cleanup`,
 //!   `core.commentChar`, `#` lines and line endings of a message cannot change what is written;
 //! - `rebase.autoSquash`, `rebase.updateRefs`, `rebase.missingCommitsCheck` are switched off for this one command.
 
@@ -270,17 +270,35 @@ fn write_todo(req: &RebaseRequest, plan: &RebasePlan, work: &std::path::Path) ->
     for g in groups(&req.items)? {
         let subject = |h: &str| plan.commits.iter().find(|c| c.hash == h).map(|c| c.subject.replace(['\r', '\n'], " ")).unwrap_or_default();
         let verb = if g.head.action == "edit" { "edit" } else { "pick" };
+        let message = group_message(&g, &original);
+        // HEAD before the group: when its first commit is skipped, or dropped because the new base has it already, HEAD stays there, and
+        // the commit under it must not get the message or the commits of the group
+        n += 1;
+        let start = sh_quote(&work.join(format!("start-{n}")));
+        let hollow = sh_quote(&work.join(format!("hollow-{n}")));
+        let moved = format!("test \"$(git rev-parse HEAD)\" != \"$(cat {start})\"");
+        let guarded = message.is_some() || !g.squashed.is_empty();
+        if guarded {
+            todo.push_str(&format!("exec git rev-parse HEAD >{start}\n"));
+        }
         todo.push_str(&format!("{verb} {} {}\n", g.head.hash, subject(&g.head.hash)));
+        if !g.squashed.is_empty() {
+            // (an empty commit in the place of the first one, for the others to be folded into)
+            todo.push_str(&format!("exec {moved} || {{ git commit -q --allow-empty --no-verify --cleanup=verbatim -C {} && : >{hollow}; }}\n", g.head.hash));
+        }
         for s in &g.squashed {
             todo.push_str(&format!("fixup {} {}\n", s.hash, subject(&s.hash)));
         }
-        if let Some(m) = group_message(&g, &original) {
-            n += 1;
+        if !g.squashed.is_empty() {
+            // (all of them were skipped: the place stays empty)
+            todo.push_str(&format!("exec if test -e {hollow} && git diff --quiet \"$(cat {start})\" HEAD; then git reset -q --soft \"$(cat {start})\"; fi\n"));
+        }
+        if let Some(m) = message {
             let f = work.join(format!("message-{n}.txt"));
             let mut body = m.trim_end_matches(['\n', '\r']).to_string();
             body.push('\n');
             std::fs::write(&f, body.as_bytes()).map_err(|e| trf!("无法写入新的消息：{e}", "Couldn't write the new message: {e}"))?;
-            todo.push_str(&format!("exec git commit --amend --no-verify --allow-empty --cleanup=verbatim -F {}\n", sh_quote(&f)));
+            todo.push_str(&format!("exec if {moved}; then git commit --amend --no-verify --allow-empty --cleanup=verbatim -F {}; fi\n", sh_quote(&f)));
         }
     }
     let f = work.join("todo.txt");
@@ -299,6 +317,9 @@ pub struct RebaseOutcome {
     pub stashed: bool,
     /// Applying the autostash again conflicted: the stash is kept.
     pub stash_conflict: bool,
+    /// The local changes are in the stash list. (While the rebase waits for the user they are not: git holds them and puts them back at
+    /// the end, also after an abort.)
+    pub stash_kept: bool,
     pub branch: Option<String>,
     /// HEAD before and after (the 撤销 goes back to `orig` when HEAD is still `head`).
     pub orig: String,
@@ -309,11 +330,12 @@ pub struct RebaseOutcome {
 
 impl From<RebaseOutcome> for IntegrateOutcome {
     fn from(o: RebaseOutcome) -> Self {
-        IntegrateOutcome { status: o.status, files: o.files, output: o.output, stashed: o.stashed, stash_conflict: o.stash_conflict, stash_kept: false, branch: o.branch, pending_commit: false, message: None }
+        IntegrateOutcome { status: o.status, files: o.files, output: o.output, stashed: o.stashed, stash_conflict: o.stash_conflict, stash_kept: o.stash_kept, stash_sha: None, branch: o.branch, pending_commit: false, message: None }
     }
 }
 
-/// Run the interactive rebase. The result of a conflict is an ordinary rebase in progress.
+/// Run the interactive rebase. The result of a conflict is an ordinary rebase in progress. A cancelled one is never killed (see
+/// `Opts::op`): git runs up to its end or its next stop, and what is still in progress then is aborted.
 pub fn rebase(dir: &str, req: &RebaseRequest, op: Option<Arc<Op>>) -> Result<RebaseOutcome, String> {
     let p = check(dir, req)?;
     let lock = gitops::dir_lock(dir);
@@ -352,10 +374,15 @@ pub fn rebase(dir: &str, req: &RebaseRequest, op: Option<Arc<Op>>) -> Result<Reb
         Some(b) => args.push(b),
         None => args.push("--root"),
     }
-    let o = exec(dir, &args, &Opts { op, env: vec![("GIT_SEQUENCE_EDITOR".into(), editor)], ..Default::default() })?;
+    let cancelled = || op.as_ref().is_some_and(|op| op.is_cancelled());
+    if cancelled() {
+        cleanup(dir);
+        return Err(tr!("已取消变基", "Rebase cancelled").into());
+    }
+    let o = exec(dir, &args, &Opts { env: vec![("GIT_SEQUENCE_EDITOR".into(), editor)], ..Default::default() })?;
     let text = o.text();
     let in_progress = operation_of(dir).is_some();
-    let stash_conflict = text.contains("Applying autostash resulted in conflicts") || text.contains("autostash") && text.contains("conflicts");
+    let stash_conflict = crate::gitbranch::autostash_kept(&text) || text.contains("autostash") && text.contains("conflicts");
     let stashed = dirty && (text.contains("autostash") || text.contains("Created autostash"));
     let result = |status: &str, files: Vec<String>| RebaseOutcome {
         status: status.into(),
@@ -364,18 +391,18 @@ pub fn rebase(dir: &str, req: &RebaseRequest, op: Option<Arc<Op>>) -> Result<Reb
         output: text.clone(),
         stashed,
         stash_conflict,
+        stash_kept: stash_conflict,
         branch: current_branch(dir),
         orig: p.head.clone(),
         head: head_of(dir),
         before: p.commits.len() as u32,
         after: groups(&req.items).map(|g| g.len() as u32).unwrap_or(0),
     };
-    if o.cancelled {
-        if in_progress {
-            let _ = exec(dir, &["rebase", "--abort"], &Opts::default());
-        }
+    if cancelled() && in_progress {
+        let a = exec(dir, &["rebase", "--abort"], &Opts::default())?;
         cleanup(dir);
-        return Err(tr!("已取消变基", "Rebase cancelled").into());
+        let kept = !a.ok() || crate::gitbranch::autostash_kept(&a.text());
+        return Err(if kept { format!("{}\n{}", tr!("已取消变基", "Rebase cancelled"), a.text()) } else { tr!("已取消变基", "Rebase cancelled").into() });
     }
     if in_progress {
         let files = crate::gitbranch::unmerged_files(dir);

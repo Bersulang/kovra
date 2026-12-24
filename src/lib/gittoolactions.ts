@@ -186,21 +186,22 @@ function undoAction(path: string, id: string | null, what: string) {
               .gitUndoApply(pid, path, id)
               .then(() => st().notify(t("已撤销{what}", { what })))
               .catch((e) => st().notify(msg(e), "error"))
-              .finally(refreshAll);
+              // (what came from the shelf is there again)
+              .finally(() => (ui().bumpStash(), refreshAll()));
           },
         },
       ]
     : undefined;
 }
 
-/** 优选 / 还原所选更改: what commit `rev` did to the files is applied to / taken from the worktree; nothing is committed. */
-export async function applyChanges(path: string, rev: string, files: string[], mode: "pick" | "revert"): Promise<boolean> {
+/** 优选 / 还原所选更改: what commit `rev` (or the commits `from`..=`rev`) did to the files is applied to / taken from the worktree; nothing is committed. */
+export async function applyChanges(path: string, rev: string, files: string[], mode: "pick" | "revert", from: string | null = null): Promise<boolean> {
   const pid = st().projectId;
   if (!pid) return false;
   const s = st();
   const word = mode === "pick" ? t("优选") : t("还原");
   try {
-    const o = await api.gitApplyChanges(pid, path, rev, files, mode);
+    const o = await api.gitApplyChanges(pid, path, rev, files, mode, from);
     if (o.status === "conflict") {
       s.notify(t("{word}所选更改：{conflictedCount} 个文件有冲突，冲突标记在文件里。在更改列表里解决", { word, conflictedCount: o.conflicted.length }), "error", undefined, { output: o.output, life: 12_000, actions: [...(undoAction(path, o.undo_id, word) ?? []), { label: t("查看更改"), fn: () => s.openGit("commit", undefined, path) }] });
     } else {
@@ -321,6 +322,9 @@ export async function runShelve(path: string, name: string, paths: string[]): Pr
     return item;
   } catch (e) {
     s.notify(msg(e), "error");
+    // (the item can be there all the same: files in use that could not be taken out of the worktree)
+    ui().bumpStash();
+    refreshAll();
     return null;
   }
 }

@@ -98,6 +98,8 @@ export function GitDiff({ projectId, path, entry, reloadKey, sel, onSel, jump, o
   const [cur, setCur] = useState<number | null>(null);
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState("");
+  /** the text of the file when the edit started: what is saved replaces this and nothing newer */
+  const base = useRef("");
   const [saving, setSaving] = useState(false);
   const [width, setWidth] = useState(900);
   const [view, setView] = useState({ top: 0, height: 400 });
@@ -278,9 +280,10 @@ export function GitDiff({ projectId, path, entry, reloadKey, sel, onSel, jump, o
     const ok = await ask({ title: t("还原这一块？"), body: t("这一块的更改会从 {path} 里撤销，文件直接被改写，不能撤销。", { path: entry.path }), confirmLabel: t("还原"), danger: true });
     if (!ok) return;
     try {
-      await api.gitWriteFile(projectId, path, entry.path, revertBlock(exact, id));
+      const o = await api.gitWriteFile(projectId, path, entry.path, revertBlock(exact, id), data.new_text);
       await reload();
       onChanged();
+      if (o.status === "changed") notify(t("{name} 刚刚被别的程序改过，这一块没有还原。差异已经刷新，请再看一遍", { name: splitPath(entry.path).name }), "error");
     } catch (e) {
       notify(msg(e), "error");
       setLoading(false);
@@ -288,6 +291,7 @@ export function GitDiff({ projectId, path, entry, reloadKey, sel, onSel, jump, o
   };
   const startEdit = () => {
     if (!data) return;
+    base.current = data.new_text;
     setDraft(data.eol_new === "crlf" ? data.new_text.replace(/\r\n/g, "\n") : data.new_text);
     setEditing(true);
   };
@@ -296,7 +300,13 @@ export function GitDiff({ projectId, path, entry, reloadKey, sel, onSel, jump, o
     if (!data || saving) return;
     setSaving(true);
     try {
-      await api.gitWriteFile(projectId, path, entry.path, data.eol_new === "crlf" ? draft.replace(/\n/g, "\r\n") : draft);
+      const text = data.eol_new === "crlf" ? draft.replace(/\n/g, "\r\n") : draft;
+      const o = await api.gitWriteFile(projectId, path, entry.path, text, base.current);
+      if (o.status === "changed") {
+        notify(t("{name} 在编辑期间被别的程序改过，没有保存，以免盖掉那些更改。先复制你写的内容，放弃修改，再在新的内容上改一次", { name: splitPath(entry.path).name }), "error", undefined, { life: 12_000 });
+        return;
+      }
+      base.current = text;
       await reload();
       onChanged();
       notify(t("已保存 {name}", { name: splitPath(entry.path).name }));

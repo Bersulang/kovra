@@ -4151,10 +4151,21 @@ try {
     await dd.getByRole("button", { name: "继续编辑" }).click();
     await pg.waitForTimeout(200);
     ok((await pg.getByTestId("diff-editor").count()) === 1 && (await pg.evaluate(() => document.activeElement?.tagName === "TEXTAREA")), "Esc with unsaved text asks; 继续编辑 stays in the editor, in the text");
+    // another program saves the file meanwhile: nothing is written over it, and the text stays in the editor
+    await pg.evaluate(() => window.__mockGitWrite("src/views/Order.vue", "written elsewhere\n"));
+    await pg.keyboard.press("Control+s");
+    await pg.waitForTimeout(500);
+    ok(/Order\.vue 在编辑期间被别的程序改过，没有保存/.test(await toastText(pg)) && (await pg.getByTestId("diff-editor").locator("textarea").inputValue()) === "changed", "saving a file that changed on the disk since the edit started: refused, the text is still there");
     await pg.keyboard.press("Escape");
     await dlg(pg, "放弃未保存的修改？").getByRole("button", { name: "放弃修改" }).click();
     await pg.getByTestId("diff-side").waitFor();
     ok(true, "放弃修改 leaves it");
+    // the same while 「还原这一块？」 is open: nothing is reverted and the diff shows the new content
+    await pg.evaluate(() => window.__mockGitWrite("src/views/Order.vue", "written elsewhere again\n"));
+    await pg.getByTestId("hunk-revert").first().click({ force: true });
+    await dlg(pg, "还原这一块？").getByRole("button", { name: "还原" }).click();
+    await pg.waitForTimeout(500);
+    ok(/这一块没有还原/.test(await toastText(pg)) && /written elsewhere again/.test(await text(pg.getByTestId("diff-right"))), "还原这一块 on a file that changed meanwhile: refused, the diff is read again");
   });
 
   // new, deleted, binary, large, mode, line endings, rename, conflict
@@ -7040,6 +7051,19 @@ try {
     ok((await undoBtn.count()) === 1, "with 撤销");
     await undoBtn.click();
     ok(await says6(pg, /已撤销优选/), "撤销 puts the files back");
+    // for several commits it is what all of them did
+    await pg.locator('[data-testid="gg-row"]').nth(1).click();
+    await pg.locator('[data-testid="gg-row"]').nth(2).click({ modifiers: ["Shift"] });
+    const both = pg.getByTestId("gg-selection-files").getByTestId("gg-file").first();
+    await both.waitFor();
+    const hashes = await pg.getByTestId("gg-selection").locator("li span:first-child").allInnerTexts();
+    await both.click({ button: "right" });
+    await pg.getByRole("menuitem", { name: /还原所选更改/ }).click();
+    ok(await says6(pg, /已反向应用到工作区/), "还原所选更改 for two commits");
+    const ran = (await pg.evaluate(() => window.__mockGitConsole())).filter((c) => c.includes("| git apply"));
+    ok(ran.some((c) => c.startsWith(`git diff ${hashes[0]} ${hashes[1]}^ -- `)), `…covers both of them: ${ran.join(" ; ")}`);
+    await pg.locator('[data-testid="gg-row"]').nth(1).click();
+    await pg.getByTestId("gg-file").nth(1).waitFor();
     // 获取这个版本 asks first
     await pg.getByTestId("gg-file").nth(1).click({ button: "right" });
     await pg.getByRole("menuitem", { name: /获取这个版本/ }).click();
@@ -7119,6 +7143,13 @@ try {
     ok(await says6(pg, /已从「请求重试的实验」恢复/), "restoring some files says which item");
     await pg.waitForTimeout(500);
     ok((await pg.getByTestId("shelf-file").count()) === 1 && (await pg.getByTestId("shelf-row").count()) === 2, "the item keeps the file that was left out");
+    await pg.getByTestId("toasts").getByRole("button", { name: "撤销" }).last().click();
+    ok(await says6(pg, /已撤销恢复/), "撤销 of a restore");
+    await pg.waitForTimeout(500);
+    ok((await pg.getByTestId("shelf-file").count()) === 2, "…and the file is back in the item");
+    // (the other file is still unticked)
+    await pg.getByTestId("shelf-restore").click();
+    await pg.waitForTimeout(500);
     await pg.getByTestId("git-tab-commit").click();
     await pg.waitForTimeout(500);
     ok(Number((await pg.getByTestId("git-tab-commit").innerText()).replace(/\D/g, "")) >= 17, "the restored file is in the changes list (the number on 提交 went up)");

@@ -346,12 +346,31 @@ fn getting_a_version_across_a_rename_and_with_line_endings() {
 }
 
 #[test]
+fn a_version_is_found_by_the_name_of_a_branch_a_remote_branch_or_a_tag_too() {
+    let Some(r) = repo() else { return };
+    let p = r.path();
+    let dir = d(p);
+    let h1 = commit_as(p, "a.txt", "v1\n", "v1", "Alice", "2024-01-01T10:00:00");
+    assert!(g(p, &["checkout", "-q", "-b", "feature/x"]));
+    commit_as(p, "a.txt", "v2\n", "v2", "Alice", "2024-01-02T10:00:00");
+    assert!(g(p, &["update-ref", "refs/remotes/origin/topic", "HEAD"]));
+    assert!(g(p, &["tag", "-a", "v1.0", "-m", "one", &h1]));
+    // a branch that is called like a hash is the branch
+    assert!(g(p, &["branch", "abcdef1", "HEAD"]));
+    assert!(g(p, &["checkout", "-q", "main"]));
+    for (rev, want) in [("feature/x", "v2\n"), ("v1.0", "v1\n"), ("origin/topic", "v2\n"), (h1.as_str(), "v1\n"), ("abcdef1", "v2\n"), ("main", "v1\n")] {
+        restore_version(&dir, "a.txt", rev, "a.txt").unwrap();
+        assert_eq!(std::fs::read_to_string(p.join("a.txt")).unwrap(), want, "{rev}");
+    }
+}
+
+#[test]
 fn getting_a_version_refuses_what_it_cannot_do() {
     let Some(r) = repo() else { return };
     let p = r.path();
     let dir = d(p);
     let h1 = commit_as(p, "a.txt", "v1\n", "v1", "Alice", "2024-01-01T10:00:00");
-    for bad in ["--help", "HEAD", "main", "zz", "", "abc"] {
+    for bad in ["--help", "zz", "", "a b", "main:a.txt", "HEAD~9"] {
         assert!(restore_version(&dir, "a.txt", bad, "a.txt").is_err(), "{bad}");
     }
     assert!(restore_version(&dir, "../a.txt", &h1, "a.txt").is_err());

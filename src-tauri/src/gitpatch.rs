@@ -3,8 +3,12 @@
 //!
 //! The one way a patch reaches the worktree is `apply`: `git apply` exactly, then with a little fuzz (`-C1`: a neighbour change moved the
 //! context), then `--3way` (conflicts end up in the files and the index like those of a merge, so the conflict list takes over).
+//!
+//! A patch is bytes, not text: git writes the lines of a file as they are, and a file in GBK or Latin-1 is a text file for it. Where a
+//! patch travels to the window and back as a string (`to_text`, `to_bytes`) nothing of it is lost.
 
 use crate::gitops::{self, exec, read, safe_rel, Opts};
+use crate::gitshelf::Taken;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::path::Path;
@@ -26,7 +30,43 @@ pub struct Section {
     pub path: String,
     pub from: Option<String>,
     /// The text of the section (header included), ending with a line break.
-    pub text: String,
+    pub text: Vec<u8>,
+}
+
+/// The first private-use character of the 128 that stand for the bytes 0x80..=0xFF of a patch that are not UTF-8.
+const RAW: u32 = 0x10_FE00;
+
+/// A patch as a string for the window: a byte that is not UTF-8 becomes one private-use character, `to_bytes` turns it back.
+pub fn to_text(patch: &[u8]) -> String {
+    let raw = |b: &u8| char::from_u32(RAW + (*b as u32 - 0x80)).unwrap_or('\u{fffd}');
+    let mut out = String::with_capacity(patch.len());
+    for c in patch.utf8_chunks() {
+        for ch in c.valid().chars() {
+            // (one of these characters in the file itself is not mistaken for a byte)
+            if (RAW..RAW + 0x80).contains(&(ch as u32)) {
+                out.extend(ch.encode_utf8(&mut [0; 4]).as_bytes().iter().map(raw));
+            } else {
+                out.push(ch);
+            }
+        }
+        out.extend(c.invalid().iter().map(raw));
+    }
+    out
+}
+
+pub fn to_bytes(text: &str) -> Vec<u8> {
+    let mut out = Vec::with_capacity(text.len());
+    for ch in text.chars() {
+        match (ch as u32).checked_sub(RAW) {
+            Some(n) if n < 0x80 => out.push(0x80 + n as u8),
+            _ => out.extend_from_slice(ch.encode_utf8(&mut [0; 4]).as_bytes()),
+        }
+    }
+    out
+}
+
+pub(crate) fn contains(hay: &[u8], needle: &[u8]) -> bool {
+    hay.windows(needle.len()).any(|w| w == needle)
 }
 
 /// A path as git prints it: plain, or in double quotes with C escapes (octal bytes for non-ASCII when `core.quotepath` is on).
@@ -71,15 +111,15 @@ fn strip_ab(p: &str) -> String {
 }
 
 /// The path of a section from its lines (`rename to`, `+++ b/…`, `--- a/…`, or the symmetric `diff --git a/P b/P` of a binary file).
-fn section_paths(sec: &str) -> Option<(String, Option<String>)> {
+fn section_paths(sec: &[u8]) -> Option<(String, Option<String>)> {
+    // only the header is read, and git writes it in UTF-8 (`core.quotepath=off`)
+    let head_len = sec.split_inclusive(|&b| b == b'\n').take_while(|l| !l.starts_with(b"@@") && !l.starts_with(b"GIT binary patch")).map(<[u8]>::len).sum();
+    let sec = &*String::from_utf8_lossy(&sec[..head_len]);
     let mut rename_from = None;
     let mut rename_to = None;
     let mut minus = None;
     let mut plus = None;
     for l in sec.lines().skip(1) {
-        if l.starts_with("@@") || l.starts_with("GIT binary patch") {
-            break;
-        }
         if let Some(r) = l.strip_prefix("rename from ") {
             rename_from = Some(unquote_c(r));
         } else if let Some(r) = l.strip_prefix("rename to ") {
@@ -117,11 +157,11 @@ fn section_paths(sec: &str) -> Option<(String, Option<String>)> {
 }
 
 /// The files of a `git diff` text (anything before the first `diff --git` is dropped).
-pub fn split_patch(text: &str) -> Vec<Section> {
+pub fn split_patch(text: &[u8]) -> Vec<Section> {
     let mut starts: Vec<usize> = vec![];
     let mut pos = 0;
-    for line in text.split_inclusive('\n') {
-        if line.starts_with("diff --git ") {
+    for line in text.split_inclusive(|&b| b == b'\n') {
+        if line.starts_with(b"diff --git ") {
             starts.push(pos);
         }
         pos += line.len();
@@ -129,9 +169,9 @@ pub fn split_patch(text: &str) -> Vec<Section> {
     let mut out = vec![];
     for (i, &s) in starts.iter().enumerate() {
         let e = starts.get(i + 1).copied().unwrap_or(text.len());
-        let mut sec = text[s..e].to_string();
-        if !sec.ends_with('\n') {
-            sec.push('\n');
+        let mut sec = text[s..e].to_vec();
+        if !sec.ends_with(b"\n") {
+            sec.push(b'\n');
         }
         if let Some((path, from)) = section_paths(&sec) {
             out.push(Section { path, from, text: sec });
@@ -163,7 +203,7 @@ pub struct ApplyOutcome {
     pub output: String,
 }
 
-fn apply_exec(dir: &str, patch: &str, extra: &[&str], o: &ApplyOpts, check: bool) -> Result<gitops::Output, String> {
+fn apply_exec(dir: &str, patch: &[u8], extra: &[&str], o: &ApplyOpts, check: bool) -> Result<gitops::Output, String> {
     let mut args: Vec<&str> = vec!["apply", "--whitespace=nowarn"];
     if o.reverse {
         args.push("-R");
@@ -173,12 +213,12 @@ fn apply_exec(dir: &str, patch: &str, extra: &[&str], o: &ApplyOpts, check: bool
     }
     args.extend_from_slice(extra);
     args.push("-");
-    exec(dir, &args, &Opts { stdin: Some(patch.as_bytes().to_vec()), ..Default::default() })
+    exec(dir, &args, &Opts { stdin: Some(patch.to_vec()), ..Default::default() })
 }
 
 /// Apply `patch` to the worktree of `dir`.
-pub fn apply(dir: &str, patch: &str, o: &ApplyOpts) -> Result<ApplyOutcome, String> {
-    if patch.trim().is_empty() {
+pub fn apply(dir: &str, patch: &[u8], o: &ApplyOpts) -> Result<ApplyOutcome, String> {
+    if patch.trim_ascii().is_empty() {
         return Err(tr!("补丁是空的", "The patch is empty").into());
     }
     let idx: Vec<&str> = if o.index { vec!["--index"] } else { vec![] };
@@ -200,26 +240,17 @@ pub fn apply(dir: &str, patch: &str, o: &ApplyOpts) -> Result<ApplyOutcome, Stri
         }
         return Err(r.text());
     }
-    if o.three_way && !o.reverse {
-        let r = apply_exec(dir, patch, &["--3way"], o, false)?;
-        let conflicted = unmerged(dir);
-        if r.ok() && conflicted.is_empty() {
-            return Ok(ApplyOutcome { status: "ok".into(), method: "3way".into(), conflicted, output: r.text() });
-        }
-        if !conflicted.is_empty() {
-            return Ok(ApplyOutcome { status: "conflict".into(), method: "3way".into(), conflicted, output: r.text() });
-        }
-        return Err(clean_error(&r.text()));
-    }
     if o.three_way {
-        // a reverse patch: `git apply -R --3way` is accepted by git too
+        // files that were in conflict before say nothing about this patch
+        let before = unmerged(dir);
+        // (a reverse patch: `git apply -R --3way` is accepted by git too)
         let r = apply_exec(dir, patch, &["--3way"], o, false)?;
-        let conflicted = unmerged(dir);
-        if r.ok() && conflicted.is_empty() {
-            return Ok(ApplyOutcome { status: "ok".into(), method: "3way".into(), conflicted, output: r.text() });
-        }
+        let conflicted: Vec<String> = unmerged(dir).into_iter().filter(|f| !before.contains(f)).collect();
         if !conflicted.is_empty() {
             return Ok(ApplyOutcome { status: "conflict".into(), method: "3way".into(), conflicted, output: r.text() });
+        }
+        if r.ok() {
+            return Ok(ApplyOutcome { status: "ok".into(), method: "3way".into(), conflicted, output: r.text() });
         }
         return Err(clean_error(&r.text()));
     }
@@ -251,6 +282,8 @@ struct Snapshot {
     files: Vec<FileSnap>,
     /// The index entries of the files before (`mode sha stage\tpath`), per file.
     index: Vec<(String, Vec<String>)>,
+    /// The changes came from the shelf and left it: the undo puts them back there.
+    shelf: Option<Taken>,
 }
 
 static SNAPS: Mutex<Option<HashMap<String, Snapshot>>> = Mutex::new(None);
@@ -310,8 +343,15 @@ pub fn snapshot_commit(b: Before) -> Option<String> {
             m.remove(&k);
         }
     }
-    m.insert(id.clone(), Snapshot { dir, files, index });
+    m.insert(id.clone(), Snapshot { dir, files, index, shelf: None });
     Some(id)
+}
+
+/// The undo `id` also brings back what the action took off the shelf.
+pub(crate) fn snapshot_shelf(id: &str, taken: Taken) {
+    if let Some(s) = SNAPS.lock().unwrap().as_mut().and_then(|m| m.get_mut(id)) {
+        s.shelf = Some(taken);
+    }
 }
 
 /// Put the files back as they were before the action, unless one of them changed since.
@@ -323,7 +363,7 @@ pub fn undo(dir: &str, id: &str) -> Result<usize, String> {
         if gitops::safe_rel(dir, "x").is_err() || crate::paths::norm_path(&s.dir) != crate::paths::norm_path(dir) {
             return Err(tr!("这次操作不属于这个工作树", "This operation doesn't belong to this worktree").into());
         }
-        Snapshot { dir: s.dir.clone(), files: s.files.iter().map(|f| FileSnap { path: f.path.clone(), before: f.before.clone(), after: f.after.clone() }).collect(), index: s.index.clone() }
+        Snapshot { dir: s.dir.clone(), files: s.files.iter().map(|f| FileSnap { path: f.path.clone(), before: f.before.clone(), after: f.after.clone() }).collect(), index: s.index.clone(), shelf: s.shelf.clone() }
     };
     let lock = gitops::dir_lock(dir);
     let _g = lock.lock().unwrap();
@@ -333,6 +373,10 @@ pub fn undo(dir: &str, id: &str) -> Result<usize, String> {
         if now != f.after {
             return Err(trf!("{} 在这次操作之后又改过了，不能撤销（会覆盖你的更改）", "{} changed after this operation; it can't be undone (that would overwrite your changes)", f.path));
         }
+    }
+    // (before the files change: they hold the only other copy)
+    if let Some(t) = &snap.shelf {
+        crate::gitshelf::put_back(dir, t)?;
     }
     let mut n = 0;
     for f in &snap.files {
@@ -377,6 +421,9 @@ pub fn undo(dir: &str, id: &str) -> Result<usize, String> {
 #[derive(Debug, Clone, Deserialize)]
 pub struct ChangesRequest {
     pub rev: String,
+    /// The changes of several commits that follow each other, as one: the oldest of them (`rev` is the newest). Absent: `rev` alone.
+    #[serde(default)]
+    pub from: Option<String>,
     pub files: Vec<String>,
     /// `pick` (apply them) or `revert` (take them away).
     pub mode: String,
@@ -411,8 +458,16 @@ fn literal(files: &[String]) -> Vec<String> {
     files.iter().map(|f| format!(":(literal){f}")).collect()
 }
 
+/// What a request comes down to: the two sides of the diff and the paths in it.
+#[derive(Debug)]
+pub struct Changes {
+    from: String,
+    to: String,
+    paths: Vec<String>,
+}
+
 /// The refusal before anything happens: a merge / rebase in progress, an unknown commit, files the commit did not touch.
-pub fn check_changes(dir: &str, req: &ChangesRequest) -> Result<(String, String), String> {
+pub fn check_changes(dir: &str, req: &ChangesRequest) -> Result<Changes, String> {
     if !matches!(req.mode.as_str(), "pick" | "revert") {
         return Err(trf!("未知的操作：{}", "Unknown operation: {}", req.mode));
     }
@@ -420,37 +475,60 @@ pub fn check_changes(dir: &str, req: &ChangesRequest) -> Result<(String, String)
     if let Some(why) = gitops::busy_refusal(dir, if req.mode == "pick" { tr!("优选更改", "cherry-pick changes") } else { tr!("还原更改", "revert changes") }) {
         return Err(why);
     }
-    let rev = crate::gitbranch::safe_ref(&req.rev)?;
-    let full = read(dir, &["rev-parse", "--verify", "--quiet", &format!("{rev}^{{commit}}")]).map_err(|_| trf!("找不到提交 {rev}", "Commit {rev} not found"))?.trim().to_string();
-    let parent = parent_or_empty(dir, &full);
-    let spec = literal(&req.files);
-    let mut args = vec!["diff", "--name-only", "--no-renames", &parent, &full, "--"];
-    args.extend(spec.iter().map(String::as_str));
-    let changed: Vec<String> = read(dir, &args)?.lines().map(str::to_string).collect();
-    let missing: Vec<&String> = req.files.iter().filter(|f| !changed.iter().any(|c| c == *f)).collect();
-    if !missing.is_empty() {
-        return Err(trf!("这个提交没有更改 {}", "This commit doesn't change {}", missing.iter().take(3).map(|s| s.as_str()).collect::<Vec<_>>().join(tr!("、", ", "))));
+    let find = |rev: &str| -> Result<String, String> {
+        let rev = crate::gitbranch::safe_ref(rev)?;
+        crate::gitbranch::commit_of(dir, &rev).ok_or_else(|| trf!("找不到提交 {rev}", "Commit {rev} not found"))
+    };
+    let to = find(&req.rev)?;
+    let oldest = match &req.from {
+        Some(f) => find(f)?,
+        None => to.clone(),
+    };
+    // what a merge brought in counts as a change of the merge, so the line that is followed is the one of the first parents
+    if oldest != to {
+        let o = exec(dir, &["rev-list", "--first-parent", &to], &Opts { read: true, ..Default::default() })?;
+        if !o.out().lines().any(|l| l == oldest) {
+            return Err(tr!("所选的提交不在一条线上，它们的更改不能合起来应用：请单选一个提交", "The selected commits aren't on one line of history, so their changes can't be applied as one: select a single commit").into());
+        }
     }
-    Ok((full, parent))
+    let from = parent_or_empty(dir, &oldest);
+    // the old name of a renamed file is a part of its change (the list shows it as one file)
+    let mut paths = req.files.clone();
+    let renames = read(dir, &["diff", "--name-status", "-M", "--diff-filter=R", "-z", &from, &to])?;
+    let mut it = renames.split('\0');
+    while let (Some(_), Some(old), Some(new)) = (it.next(), it.next(), it.next()) {
+        if req.files.iter().any(|f| f == new) && !paths.iter().any(|p| p == old) {
+            paths.push(old.to_string());
+        }
+    }
+    let spec = literal(&paths);
+    let mut args = vec!["diff", "--name-only", "--no-renames", "-z", &from, &to, "--"];
+    args.extend(spec.iter().map(String::as_str));
+    let changed = read(dir, &args)?;
+    let missing: Vec<&String> = req.files.iter().filter(|f| !changed.split('\0').any(|c| c == *f)).collect();
+    if !missing.is_empty() {
+        let names = missing.iter().take(3).map(|s| s.as_str()).collect::<Vec<_>>().join(tr!("、", ", "));
+        return Err(if oldest == to { trf!("这个提交没有更改 {names}", "This commit doesn't change {names}") } else { trf!("所选的提交合起来没有更改 {names}", "The selected commits together don't change {names}") });
+    }
+    Ok(Changes { from, to, paths })
 }
 
-/// Apply (`pick`) or take away (`revert`) what commit `rev` did to `files`, in the worktree; nothing is committed.
+/// Apply (`pick`) or take away (`revert`) what commit `rev` (the commits `from`..=`rev`) did to `files`, in the worktree; nothing is committed.
 pub fn apply_changes(dir: &str, req: &ChangesRequest) -> Result<ChangesOutcome, String> {
-    let (full, parent) = check_changes(dir, req)?;
+    let c = check_changes(dir, req)?;
     let lock = gitops::dir_lock(dir);
     let _g = lock.lock().unwrap();
-    let spec = literal(&req.files);
-    let (a, b) = if req.mode == "pick" { (parent.as_str(), full.as_str()) } else { (full.as_str(), parent.as_str()) };
+    let (a, b) = if req.mode == "pick" { (&c.from, &c.to) } else { (&c.to, &c.from) };
     // (a revert goes from the commit to its parent: with an empty-tree parent that deletes the files)
-    let mut args = vec!["diff", "--binary", "--full-index", "--no-renames", "--no-ext-diff", a, b, "--"];
-    args.extend(spec.iter().map(String::as_str));
+    let mut args = diff_args(&[a, b, "--"]);
+    args.extend(literal(&c.paths));
+    let args: Vec<&str> = args.iter().map(String::as_str).collect();
     let patch = exec(dir, &args, &Opts { read: true, ..Default::default() })?;
     if !patch.ok() {
         return Err(patch.text());
     }
-    let text = patch.out();
-    let before = snapshot_before(dir, &req.files);
-    let o = apply(dir, &text, &ApplyOpts { three_way: true, ..Default::default() })?;
+    let before = snapshot_before(dir, &c.paths);
+    let o = apply(dir, &patch.stdout, &ApplyOpts { three_way: true, ..Default::default() })?;
     let undo_id = before.and_then(snapshot_commit);
     Ok(ChangesOutcome { status: o.status, applied: req.files.len(), conflicted: o.conflicted, output: o.output, undo_id, method: o.method })
 }
@@ -486,12 +564,13 @@ pub fn check_versions(dir: &str, rev: &str, files: &[VersionFile]) -> Result<Str
 
 /// Write the version of `rev` into each file (the worktree only; nothing is staged or committed).
 pub fn get_versions(dir: &str, rev: &str, files: &[VersionFile]) -> Result<VersionsOutcome, String> {
-    check_versions(dir, rev, files)?;
+    // (resolved once: a branch can move between two files)
+    let full = check_versions(dir, rev, files)?;
     let names: Vec<String> = files.iter().map(|f| f.file.clone()).collect();
     let before = snapshot_before(dir, &names);
     let mut were_dirty = vec![];
     for f in files {
-        let o = crate::gitfile::restore_version(dir, &f.file, rev, &f.rev_path)?;
+        let o = crate::gitfile::restore_version(dir, &f.file, &full, &f.rev_path)?;
         if o.was_dirty {
             were_dirty.push(f.file.clone());
         }
@@ -522,25 +601,46 @@ pub struct PatchText {
     pub binary: usize,
 }
 
+/// The options of a `git diff` whose output is a patch for `git apply`, whatever the user's configuration says about how a diff looks
+/// (`diff.noprefix`, `diff.mnemonicPrefix`, `diff.context`, `color.ui`, `textconv` and external drivers).
+const PATCH_FLAGS: [&str; 10] = ["--binary", "--full-index", "--no-renames", "--no-ext-diff", "--no-textconv", "--no-color", "--src-prefix=a/", "--dst-prefix=b/", "-U3", "--submodule=short"];
+
+fn diff_args(rest: &[&str]) -> Vec<String> {
+    std::iter::once("diff").chain(PATCH_FLAGS).chain(rest.iter().copied()).map(String::from).collect()
+}
+
+/// The blocks chosen in the window come back as text: in a file that is not UTF-8 they are not the bytes of the file any more.
+pub(crate) fn check_blocks(dir: &str, path: &str) -> Result<(), String> {
+    let abs = safe_rel(dir, path)?;
+    let head = gitops::blob_at(dir, &format!("HEAD:{path}")).ok().flatten();
+    if [std::fs::read(&abs).ok(), head].into_iter().flatten().any(|b| std::str::from_utf8(&b).is_err()) {
+        return Err(trf!("{path} 不是 UTF-8 文本，不能只处理其中的一部分块：请勾选整个文件", "{path} isn't UTF-8 text, so single hunks of it can't be used: select the whole file"));
+    }
+    Ok(())
+}
+
 /// The diff of the file `path` in the worktree against HEAD (all of it: staged and not) as a patch that `git apply` takes.
-pub fn file_patch(dir: &str, sel: &PatchSel) -> Result<String, String> {
+pub fn file_patch(dir: &str, sel: &PatchSel) -> Result<Vec<u8>, String> {
     safe_rel(dir, &sel.path)?;
     if let Some(f) = &sel.from {
         safe_rel(dir, f)?;
     }
     if let Some(p) = &sel.patch {
-        return Ok(p.clone());
+        check_blocks(dir, &sel.path)?;
+        return Ok(p.clone().into_bytes());
     }
     if sel.untracked {
-        let o = exec(dir, &["diff", "--no-index", "--binary", "--full-index", "--no-ext-diff", "--", "/dev/null", &sel.path], &Opts { read: true, ..Default::default() })?;
+        let args = diff_args(&["--no-index", "--", "/dev/null", &sel.path]);
+        let refs: Vec<&str> = args.iter().map(String::as_str).collect();
+        let o = exec(dir, &refs, &Opts { read: true, ..Default::default() })?;
         // (exit code 1: there is a difference)
         if o.code != Some(1) && !o.ok() {
             return Err(o.text());
         }
-        return Ok(o.out());
+        return Ok(o.stdout);
     }
     let base = if gitops::has_head(dir) { "HEAD" } else { EMPTY_TREE };
-    let mut args: Vec<String> = ["diff", "--binary", "--full-index", "--no-renames", "--no-ext-diff", base, "--"].map(String::from).to_vec();
+    let mut args = diff_args(&[base, "--"]);
     args.push(format!(":(literal){}", sel.path));
     if let Some(f) = &sel.from {
         args.push(format!(":(literal){f}"));
@@ -550,7 +650,7 @@ pub fn file_patch(dir: &str, sel: &PatchSel) -> Result<String, String> {
     if !o.ok() {
         return Err(o.text());
     }
-    Ok(o.out())
+    Ok(o.stdout)
 }
 
 /// One patch with the files (the blocks) the changes list has selected.
@@ -558,27 +658,27 @@ pub fn create_patch(dir: &str, files: &[PatchSel]) -> Result<PatchText, String> 
     if files.is_empty() {
         return Err(tr!("没有选中要导出的文件", "No files selected to export").into());
     }
-    let mut text = String::new();
+    let mut text: Vec<u8> = vec![];
     let mut n = 0;
     let mut binary = 0;
     for f in files {
         let mut p = file_patch(dir, f)?;
-        if p.trim().is_empty() {
+        if p.trim_ascii().is_empty() {
             continue;
         }
-        if !p.ends_with('\n') {
-            p.push('\n');
+        if !p.ends_with(b"\n") {
+            p.push(b'\n');
         }
-        if p.contains("\nGIT binary patch\n") {
+        if contains(&p, b"\nGIT binary patch\n") {
             binary += 1;
         }
-        text.push_str(&p);
+        text.extend(p);
         n += 1;
     }
     if n == 0 {
         return Err(tr!("选中的文件没有可导出的更改", "The selected files have no changes to export").into());
     }
-    Ok(PatchText { text, files: n, binary })
+    Ok(PatchText { text: to_text(&text), files: n, binary })
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -608,12 +708,12 @@ pub fn commit_patches(dir: &str, hashes: &[String]) -> Result<Vec<PatchFile>, St
     let mut out = vec![];
     for (i, h) in hashes.iter().enumerate() {
         let full = crate::gitlogops::full_hash(dir, h)?;
-        let o = exec(dir, &["format-patch", "--stdout", "--binary", "--full-index", "-1", "--no-signature", &full], &Opts { read: true, ..Default::default() })?;
+        let o = exec(dir, &["format-patch", "--stdout", "--binary", "--full-index", "--no-ext-diff", "--no-textconv", "--no-color", "--src-prefix=a/", "--dst-prefix=b/", "-U3", "-1", "--no-signature", &full], &Opts { read: true, ..Default::default() })?;
         if !o.ok() {
             return Err(o.text());
         }
         let subject = read(dir, &["log", "-1", "--format=%s", &full]).unwrap_or_default();
-        out.push(PatchFile { name: format!("{:04}-{}.patch", i + 1, slug(subject.trim())), text: o.out() });
+        out.push(PatchFile { name: format!("{:04}-{}.patch", i + 1, slug(subject.trim())), text: to_text(&o.stdout) });
     }
     Ok(out)
 }
@@ -634,10 +734,10 @@ pub fn save_text(dest: &str, text: &str) -> Result<(), String> {
         Some(par) if par.is_dir() => {}
         _ => return Err(tr!("目标文件夹不存在", "The target folder does not exist").into()),
     }
-    std::fs::write(p, text.as_bytes()).map_err(|e| trf!("无法写入 {dest}：{e}", "Couldn't write {dest}: {e}"))
+    std::fs::write(p, to_bytes(text)).map_err(|e| trf!("无法写入 {dest}：{e}", "Couldn't write {dest}: {e}"))
 }
 
-/// A patch file the user chose in the open dialog (at most 8 MB, as text).
+/// A patch file the user chose in the open dialog (at most 8 MB, as `to_text`).
 pub fn read_text(src: &str) -> Result<String, String> {
     let p = Path::new(src);
     if !p.is_absolute() {
@@ -651,7 +751,7 @@ pub fn read_text(src: &str) -> Result<String, String> {
         return Err(tr!("文件超过 8 MB，不像是一个补丁", "The file is over 8 MB; it doesn't look like a patch").into());
     }
     let b = std::fs::read(p).map_err(|e| trf!("无法读取 {src}：{e}", "Couldn't read {src}: {e}"))?;
-    Ok(String::from_utf8_lossy(&b).into_owned())
+    Ok(to_text(&b))
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -719,7 +819,7 @@ pub fn check_patch(dir: &str, text: &str) -> Result<PatchCheck, String> {
         let mut a = vec!["apply", "--whitespace=nowarn"];
         a.extend_from_slice(extra);
         a.push("-");
-        exec(dir, &a, &Opts { stdin: Some(text.as_bytes().to_vec()), read: true, ..Default::default() })
+        exec(dir, &a, &Opts { stdin: Some(to_bytes(text)), read: true, ..Default::default() })
     };
     let num = run(&["--numstat", "--summary", "-z"])?;
     if !num.ok() {
@@ -750,7 +850,7 @@ pub fn check_patch(dir: &str, text: &str) -> Result<PatchCheck, String> {
         }
     }
     // renames (their old names) are read from the patch itself
-    for sec in split_patch(text) {
+    for sec in split_patch(&to_bytes(text)) {
         if let (Some(from), Some(f)) = (sec.from.clone(), files.iter_mut().find(|f| f.path == sec.path)) {
             f.kind = "renamed".into();
             f.from = Some(from);
@@ -825,7 +925,7 @@ pub fn apply_patch(dir: &str, req: &PatchApplyRequest) -> Result<PatchApplyOutco
     let lock = gitops::dir_lock(dir);
     let _g = lock.lock().unwrap();
     if req.as_commits {
-        let o = exec(dir, &["am", "--3way", "--keep-cr", "--no-gpg-sign"], &Opts { stdin: Some(req.text.as_bytes().to_vec()), ..Default::default() })?;
+        let o = exec(dir, &["am", "--3way", "--keep-cr", "--no-gpg-sign"], &Opts { stdin: Some(to_bytes(&req.text)), ..Default::default() })?;
         let text = o.text();
         if o.ok() {
             return Ok(PatchApplyOutcome { status: "ok".into(), conflicted: vec![], output: text, files: c.files.len(), commits: c.subjects.len().max(1), undo_id: None, method: "am".into() });
@@ -837,7 +937,7 @@ pub fn apply_patch(dir: &str, req: &PatchApplyRequest) -> Result<PatchApplyOutco
     }
     let paths: Vec<String> = c.files.iter().flat_map(|f| std::iter::once(f.path.clone()).chain(f.from.clone())).collect();
     let before = snapshot_before(dir, &paths);
-    let o = apply(dir, &req.text, &ApplyOpts { three_way: req.three_way, index: req.index, reverse: false })?;
+    let o = apply(dir, &to_bytes(&req.text), &ApplyOpts { three_way: req.three_way, index: req.index, reverse: false })?;
     let undo_id = before.and_then(snapshot_commit);
     Ok(PatchApplyOutcome { status: o.status, conflicted: o.conflicted, output: o.output, files: c.files.len(), commits: 0, undo_id, method: o.method })
 }

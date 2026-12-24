@@ -241,7 +241,7 @@ function checkout(ctx: GitWorkCtx, h: BranchHooks, r: GitCheckoutRequest): GitFl
   if (from) st.reflog = [from, ...st.reflog.filter((n) => n !== from)];
   h.changed();
   return {
-    outcome: { ...base, branch: end, detached: detach, stashed, stash_conflict: conflict, ff, output: detach ? `HEAD is now at ${sha(r.target).slice(0, 7)}` : `Switched to branch '${end}'` },
+    outcome: { ...base, branch: end, detached: detach, stashed, stash_conflict: conflict, stash_kept: conflict, ff, output: detach ? `HEAD is now at ${sha(r.target).slice(0, 7)}` : `Switched to branch '${end}'` },
     restarted: ctx.running(),
     deps: r.target.includes("pay") || r.target === "release/2.3" ? [{ service: `${h.repo}/${h.repo === "web" ? "web" : "api"}`, files: ["package.json", "package-lock.json"], install: h.repo === "web" ? "npm install" : null }] : [],
   };
@@ -477,7 +477,7 @@ export async function mockGitBranch(cmd: string, ctx: GitWorkCtx, h: BranchHooks
       const output = n ? `Updating 4be1c7a..e02d9f1\nFast-forward\n src/views/Order.vue | 4 ++--\n 1 file changed, 2 insertions(+), 2 deletions(-)` : "Already up to date.";
       logGit(ctx.path, command, output);
       h.changed();
-      return flow({ ...base, sync: { ok: true, cancelled: false, auth: false, output, set_upstream: false, command }, stash_conflict: stashed && SCENARIO === "popconflict", commits: n, files: n ? 3 : 0, up_to_date: n === 0 } satisfies GitUpdateOutcome, ctx, { restarted: n ? ctx.running() : [], deps: n ? [{ service: "web/web", files: ["package.json", "pnpm-lock.yaml"], install: "pnpm install" }] : [] });
+      return flow({ ...base, sync: { ok: true, cancelled: false, auth: false, output, set_upstream: false, command }, stash_conflict: stashed && SCENARIO === "popconflict", stash_kept: stashed && SCENARIO === "popconflict", commits: n, files: n ? 3 : 0, up_to_date: n === 0 } satisfies GitUpdateOutcome, ctx, { restarted: n ? ctx.running() : [], deps: n ? [{ service: "web/web", files: ["package.json", "pnpm-lock.yaml"], install: "pnpm install" }] : [] });
     }
     case "git_integrate":
       await mockSleep(500);

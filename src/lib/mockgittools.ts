@@ -65,6 +65,8 @@ interface Snap {
   path: string;
   files: Record<string, { head: string | null; index: string | null; wt: string | null; conflict?: boolean; renameFrom?: string } | undefined>;
   after: Record<string, string | null>;
+  /** what a restore took off the shelf */
+  shelf?: ShelfStored;
 }
 const snaps = new Map<string, Snap>();
 let snapSeq = 1;
@@ -99,6 +101,15 @@ function undo(path: string, id: string): number {
   for (const [p, f] of Object.entries(s.files)) {
     if (f) w.files[p] = { ...f };
     else delete w.files[p];
+  }
+  if (s.shelf) {
+    const taken = s.shelf;
+    const cur = listOf(path).find((x) => x.item.id === taken.item.id);
+    if (cur) {
+      cur.item.files.push(...taken.item.files.filter((f) => !cur.data[f.path]));
+      cur.data = { ...taken.data, ...cur.data };
+    } else listOf(path).unshift(taken);
+    trash.set(norm(path), trashOf(path).filter((x) => x.item.id !== taken.item.id));
   }
   snaps.delete(id);
   return Object.keys(s.files).length;
@@ -263,6 +274,7 @@ function shelfRestore(ctx: GitWorkCtx, id: string, pick: string[] | null, keep: 
   const all = paths.length === st.item.files.length;
   let deleted = false;
   if (!keep) {
+    snap.shelf = { item: { ...st.item, files: st.item.files.filter((f) => paths.includes(f.path)) }, data: Object.fromEntries(paths.map((p) => [p, st.data[p]])) };
     if (all) {
       listOf(ctx.path).splice(listOf(ctx.path).indexOf(st), 1);
       trashOf(ctx.path).unshift(st);
@@ -486,20 +498,22 @@ export async function mockGitTools(cmd: string, ctx: GitWorkCtx, a: Record<strin
       return applyText(ctx, a.request as { text: string; three_way: boolean; index: boolean; as_commits: boolean });
     case "git_apply_changes": {
       await sleep(80);
-      const r = a.request as { rev: string; files: string[]; mode: "pick" | "revert" };
+      const r = a.request as { rev: string; from: string | null; files: string[]; mode: "pick" | "revert" };
       if (w.op) throw ZE(`正在进行${w.op.kind === "merge" ? "合并" : "变基"}，现在不能${r.mode === "pick" ? "优选" : "还原"}更改：先在页顶的状态条里继续或中止它`, `A ${w.op.kind === "merge" ? "merge" : "rebase"} is in progress, so you can't ${r.mode === "pick" ? "cherry-pick" : "revert"} changes now: continue or abort it from the bar at the top first`);
       const snap = snapBefore(ctx.path, r.files);
       const conflicted: string[] = [];
+      const what = r.from && r.from !== r.rev ? `${short(r.from)}..${short(r.rev)}` : short(r.rev);
       r.files.forEach((p, i) => {
         const x = w.files[p] ?? (w.files[p] = { head: null, index: null, wt: "" });
-        const mark = r.mode === "pick" ? ZE(`// 优选自 ${short(r.rev)}\n`, `// cherry-picked from ${short(r.rev)}\n`) : ZE(`// 还原了 ${short(r.rev)} 的更改\n`, `// reverted the changes of ${short(r.rev)}\n`);
+        const mark = r.mode === "pick" ? ZE(`// 优选自 ${what}\n`, `// cherry-picked from ${what}\n`) : ZE(`// 还原了 ${what} 的更改\n`, `// reverted the changes of ${what}\n`);
         if (SCENARIO === "pickconflict" && i === 0) {
           x.wt = ZE(`<<<<<<< 现在的文件\n${x.wt ?? ""}=======\n${mark}>>>>>>> ${short(r.rev)}\n`, `<<<<<<< current file\n${x.wt ?? ""}=======\n${mark}>>>>>>> ${short(r.rev)}\n`);
           x.conflict = true;
           conflicted.push(p);
         } else x.wt = `${x.wt ?? ""}${mark}`;
       });
-      logGit(ctx.path, `git diff ${r.mode === "pick" ? `${short(r.rev)}^ ${short(r.rev)}` : `${short(r.rev)} ${short(r.rev)}^`} -- ${r.files.join(" ")} | git apply --3way`, "", { code: conflicted.length ? 1 : 0 });
+      const [older, newer] = [`${short(r.from ?? r.rev)}^`, short(r.rev)];
+      logGit(ctx.path, `git diff ${r.mode === "pick" ? `${older} ${newer}` : `${newer} ${older}`} -- ${r.files.join(" ")} | git apply --3way`, "", { code: conflicted.length ? 1 : 0 });
       return { status: conflicted.length ? "conflict" : "ok", applied: r.files.length, conflicted, output: conflicted.length ? "Applied patch with conflicts." : "", undo_id: snapCommit(snap), method: conflicted.length ? "3way" : "exact" } satisfies GitChangesOutcome;
     }
     case "git_get_versions": {
