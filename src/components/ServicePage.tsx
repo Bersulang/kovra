@@ -52,35 +52,52 @@ export function ServicePage({ env, s }: { env: EnvironmentInfo; s: ServiceInfo }
   const { svcTerms, ensureServiceTerm, tabs, termTab, terms, showTerm, setTab, blocked, openVarsModal, openTerminal, closeTerminal, clearLogs, termLabels, termColors, setTermLabel, setTermColor } = useStore();
   const [editingTab, setEditingTab] = useState<string | null>(null);
   const tabMenu = useMenu(t("终端标签"));
-  const termId = s.term ?? svcTerms[s.key] ?? null;
+  // a service page opens on its terminal (the service's shell: what it prints, live, and where to type); 日志 is one click away
+  const tab: ServiceTab = tabs[s.key] ?? "terminal";
+  // the extra terminals of this service, and the one shown (the service's own when none is chosen)
+  const extra = useMemo(() => terms.filter((term) => term.service === s.key), [terms, s.key]);
+  const shown = extra.find((term) => term.info.id === termTab[s.key]);
+  const ownShown = tab === "terminal" && !shown;
+  const termId = (s.term && !termhub.hasEnded(s.term) ? s.term : null) ?? svcTerms[s.key] ?? null;
   const shellName = useStore((st) => (termId ? st.shellNames[termId] : undefined));
   const shellId = useStore((st) => (termId ? st.shellIds[termId] : undefined));
   // until the service's shell has answered, its tab is named after the shell it will get (the default one): no 「终端」 that turns into 「bash」
   const plannedShell = useStore((st) => defaultShellId(st.shells, st.settings));
-  // a shell exists as soon as the service is looked at (and again after an `exit`): what is shown is a prompt, not a black screen
+  // a shell exists as soon as the service is looked at: what is shown is a prompt, not a black screen
   useEffect(() => {
     if ((!termId || !shellName) && !s.error) void ensureServiceTerm(s.key);
   }, [s.key, termId, shellName, s.error, ensureServiceTerm]);
-  const handle = useMemo(() => (termId ? termhub.termFor(termId, "service", s.worktree) : null), [termId]); // eslint-disable-line react-hooks/exhaustive-deps
+  // after an `exit` the terminal stays as it is while it is looked at (Enter opens a new shell: termhub); left and opened again, it
+  // is a new one. (Not at once: a shell that cannot run would be started over and over.)
+  const lastTerm = useRef(termId);
+  lastTerm.current = termId;
+  useEffect(() => {
+    if (!ownShown) return;
+    if (lastTerm.current && termhub.hasEnded(lastTerm.current) && !s.error) void ensureServiceTerm(s.key);
+    return () => {
+      if (lastTerm.current && termhub.hasEnded(lastTerm.current)) termhub.disposeTerm(lastTerm.current);
+    };
+  }, [s.key, ownShown]); // eslint-disable-line react-hooks/exhaustive-deps
+  const handle = useMemo(
+    () => (termId && (!termhub.hasEnded(termId) || (ownShown && termhub.getHandle(termId))) ? termhub.termFor(termId, "service", s.worktree) : null),
+    [termId, ownShown], // eslint-disable-line react-hooks/exhaustive-deps
+  );
   if (handle) {
     handle.cwd = s.worktree;
+    handle.shell = shellId ?? null;
     handle.startHint = s.status === "running" || s.status === "starting" ? s.started_at_ms : null;
   }
   // what Kovra knows about how the last run ended: stopped (not crashed) says that a non-zero exit code was Ctrl+C
   useEffect(() => {
     if (handle && s.status === "stopped") termhub.markStopped(handle);
   }, [handle, s.status, s.exited_at_ms]);
-  // a service page opens on its terminal (the service's shell: what it prints, live, and where to type); 日志 is one click away
-  const tab: ServiceTab = tabs[s.key] ?? "terminal";
-  // the extra terminals of this service, and the one shown (the service's own when none is chosen)
-  const extra = useMemo(() => terms.filter((term) => term.service === s.key), [terms, s.key]);
   // every terminal tab is named after its shell, the service's own first: bash, bash 2, …
   const [ownTitle, ...titles] = termTitles([shellShort(shellId ?? plannedShell ?? "") || t("终端"), ...extra.map((term) => term.base)]);
-  const shown = extra.find((term) => term.info.id === termTab[s.key]);
   const shownHandle = useMemo(
     () => (shown ? termhub.termFor(shown.info.id, "shell", shown.info.cwd, { cols: shown.info.cols, rows: shown.info.rows }) : handle),
     [shown?.info.id, handle], // eslint-disable-line react-hooks/exhaustive-deps
   );
+  if (shown && shownHandle) shownHandle.shell = shown.info.shell;
   const { cfg } = useEffective(env, s.key);
   const search = useSearch(shownHandle);
   const errs = useErrors(shownHandle);

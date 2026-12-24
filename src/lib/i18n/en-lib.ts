@@ -563,4 +563,5 @@ export const enLib = {
   // termhub
   "\r\n{ESC}[2m[进程已退出{p1}]{RESET}\r\n": "\r\n{ESC}[2m[process exited{p1}]{RESET}\r\n",
   "，退出码 {code}": ", exit code {code}",
+  "按 Enter 打开新的终端": "Press Enter to open a new terminal",
 } satisfies Dict;

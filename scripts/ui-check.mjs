@@ -7814,6 +7814,131 @@ try {
     ok((await lineNos.count()) === 0 && (await fl.getByTestId("history-copy-ai").isDisabled()), "a file that cannot be read shows the error and no lines of another file");
   });
 
+  // ---- pasting into a terminal ------------------------------------------------------------------------------------
+  await section(async () => {
+    const ctx = await mkctx({ viewport: { width: 1200, height: 760 }, locale: "zh-CN", permissions: ["clipboard-read", "clipboard-write"] });
+    const pg = await ctx.newPage();
+    pg.setDefaultTimeout(Number(process.env.UI_TIMEOUT ?? 15000));
+    pg.on("pageerror", (e) => console.log("PAGEERROR", e.message));
+    await pg.goto(`${base}/?env=pay-page&svc=web/web&platform=windows&renderer=dom`);
+    await sleep(pg, 900);
+    const clip = (s) => pg.evaluate((x) => navigator.clipboard.writeText(x), s);
+    const sent = () => pg.evaluate(() => window.__mockTyped.splice(0));
+    const paste = async (key) => {
+      await term(pg).click();
+      await sent();
+      await pg.keyboard.press(key);
+      await sleep(pg, 250);
+      return sent();
+    };
+    const openShell = async (name) => {
+      await pg.getByTestId("new-term-menu").click();
+      await pg.getByRole("menuitem", { name }).click();
+      await sleep(pg, 400);
+    };
+    const same = (a, ...b) => a.length === b.length && a.every((x, i) => x === b[i]);
+    for (const [name, first] of [["cmd", /cmd/], ["Git Bash", /Git Bash/], ["PowerShell", /PowerShell 7/]]) {
+      await openShell(first);
+      await clip(`echo from-${name.replace(" ", "")}`);
+      const got = await paste("Control+v");
+      ok(same(got, `echo from-${name.replace(" ", "")}`), `${name}: Ctrl+V pastes, once (${JSON.stringify(got)})`);
+      ok((await T(pg)).split(`from-${name.replace(" ", "")}`).length === 2, "and the text is in the terminal once");
+      ok(same(await paste("Control+Shift+V"), `echo from-${name.replace(" ", "")}`), `${name}: Ctrl+Shift+V does the same`);
+      await pg.keyboard.press("Control+c");
+    }
+    // several lines: PowerShell's line editor has a paste of its own that keeps them together; at the prompt it gets the key
+    await clip("echo one\r\necho two");
+    ok(same(await paste("Control+v"), "\x16"), "PowerShell at its prompt: several lines are left to PSReadLine's own paste (^V and nothing else)");
+    // while a program runs in it, the program gets the text
+    await pg.keyboard.type("ping -t 127.0.0.1");
+    await pg.keyboard.press("Enter");
+    await waitText(pg, /TTL=128 \(1\)/);
+    ok(same(await paste("Control+v"), "echo one\recho two"), "while a program runs in PowerShell it gets the text itself");
+    await pg.keyboard.press("Control+c");
+    // a shell that asked for bracketed paste gets the brackets
+    await openShell(/Git Bash/);
+    ok(same(await paste("Control+v"), "echo one\recho two"), "bash without bracketed paste: the lines");
+    await pg.locator('[role="tab"][data-tab="terminal"]').click();
+    await pg.evaluate(() => window.__mockRaw("demo::pay-page::web/web", "\x1b[?2004h"));
+    await sleep(pg, 200);
+    ok(same(await paste("Control+v"), "\x1b[200~echo one\recho two\x1b[201~"), "a shell in bracketed paste mode gets one bracketed text");
+    // the menu
+    await clip("echo menu");
+    await sent();
+    await term(pg).click({ button: "right" });
+    await pg.getByRole("menuitem", { name: "粘贴" }).click();
+    await sleep(pg, 250);
+    ok(same(await sent(), "\x1b[200~echo menu\x1b[201~"), "粘贴 in the menu still works");
+    // Ctrl+C with nothing selected is the interrupt, as before
+    ok(same(await paste("Control+c"), "\x03"), "Ctrl+C is still sent");
+    // macOS: Cmd+V pastes, Ctrl+V is the shell's
+    await pg.goto(`${base}/?env=pay-page&svc=web/web&platform=mac&renderer=dom`);
+    await sleep(pg, 900);
+    ok(same(await paste("Control+v"), "\x16"), "macOS: Ctrl+V goes to the shell");
+    await term(pg).click();
+    ok(await pg.evaluate(() => {
+      const ev = new KeyboardEvent("keydown", { key: "v", code: "KeyV", keyCode: 86, metaKey: true, bubbles: true, cancelable: true });
+      document.activeElement.dispatchEvent(ev);
+      return !ev.defaultPrevented;
+    }), "macOS: Cmd+V is left to the browser, which pastes");
+  });
+
+  // ---- `exit` in the terminal of a service; what xterm knows about ConPTY ------------------------------------------
+  await section(async () => {
+    const pg = await open("env=main&renderer=dom");
+    await pick(pg, "web");
+    await waitText(pg, /PS C:\\Users\\demo\\code\\web>/);
+    const id = () => pg.evaluate(() => window.__kovraTerm.id());
+    const hosts = () => pg.evaluate(() => document.querySelectorAll(".xterm-host").length);
+    const exit = async () => {
+      await term(pg).click();
+      await pg.keyboard.type("exit");
+      await pg.keyboard.press("Enter");
+      await waitText(pg, /进程已退出/);
+    };
+    const first = await id();
+    await exit();
+    await sleep(pg, 500);
+    ok(/按 Enter 打开新的终端/.test(await T(pg)) && (await id()) === first, "after `exit` the terminal stays, and says how to get a new one");
+    await pg.keyboard.type("x");
+    await pg.keyboard.press("Enter");
+    await pg.waitForFunction((old) => window.__kovraTerm.id() !== old, first);
+    await waitText(pg, /PS C:\\Users\\demo\\code\\web>/);
+    ok(!/进程已退出/.test(await T(pg)) && (await hosts()) === 1, "Enter opens a new shell in its place");
+    await pg.keyboard.type("npm -v");
+    await pg.keyboard.press("Enter");
+    await waitText(pg, /10\.9\.2/);
+    ok(true, "with the focus in it: it can be typed into at once");
+    // left and opened again
+    const second = await id();
+    await exit();
+    await pg.locator('[role="tab"][data-tab="logs"]').click();
+    await sleep(pg, 200);
+    await pg.locator('[role="tab"][data-tab="terminal"]').click();
+    await pg.waitForFunction((old) => window.__kovraTerm.id() !== old, second);
+    await waitText(pg, /PS C:\\Users\\demo\\code\\web>/);
+    ok(!/进程已退出/.test(await T(pg)), "coming back from 日志: a new shell");
+    const third = await id();
+    await exit();
+    await pick(pg, "auth");
+    await pick(pg, "web");
+    await pg.waitForFunction((old) => window.__kovraTerm.id() !== old, third);
+    await waitText(pg, /PS C:\\Users\\demo\\code\\web>/);
+    ok((await hosts()) === 1 && !/进程已退出/.test(await T(pg)), "coming back from another page: a new shell");
+    // 启动 in the header with the dead terminal on screen
+    const fourth = await id();
+    await exit();
+    await toolbar(pg).getByRole("button", { name: /^启动 web/ }).click();
+    await pg.waitForFunction((old) => window.__kovraTerm.id() !== old, fourth);
+    await waitText(pg, /VITE v5/);
+    ok(true, "启动 runs in a new shell, and that one is shown");
+    // Windows 10's ConPTY needs the wrapping rules of xterm (they depend on the build), macOS none
+    ok(JSON.stringify(await pg.evaluate(() => window.__kovraTerm.windowsPty())) === '{"backend":"conpty","buildNumber":19045}', "Windows: the terminal knows ConPTY and its build");
+    await pg.goto(`${base}/?env=main&svc=web/web&platform=mac&renderer=dom`);
+    await waitText(pg, /PS C:/);
+    ok(JSON.stringify(await pg.evaluate(() => window.__kovraTerm.windowsPty())) === "{}", "macOS: nothing of it is set");
+  });
+
 } finally {
 
   await browser.close();

@@ -9,10 +9,11 @@ import { SearchAddon } from "@xterm/addon-search";
 import { Unicode11Addon } from "@xterm/addon-unicode11";
 import { WebLinksAddon } from "@xterm/addon-web-links";
 import { WebglAddon } from "@xterm/addon-webgl";
-import { Terminal, type IBufferLine, type IDecoration, type IDisposable, type ILink, type IMarker } from "@xterm/xterm";
+import { Terminal, type IBufferLine, type IDecoration, type IDisposable, type ILink, type IMarker, type ITerminalOptions } from "@xterm/xterm";
 import "@xterm/xterm/css/xterm.css";
 import { api } from "./api";
 import { copyText } from "./clipboard";
+import { platformInfo } from "./format";
 import { linkify, resolveFile } from "./linkify";
 import { classify, LOG_CAP, type Level } from "./logmodel";
 import { runLabel, runState } from "./runs";
@@ -51,6 +52,8 @@ export interface Handle {
   el: HTMLDivElement;
   /** directory `file:line` links of a service are resolved against */
   cwd: string;
+  /** id of its shell (`pwsh`, `git-bash`, ...), once it is known */
+  shell: string | null;
   errors: IMarker[];
   /** the whole-line red background of each error line (redrawn when the theme changes) */
   errDecos: Map<IMarker, IDecoration>;
@@ -93,7 +96,32 @@ export const hub = {
   onSearchKey: null as null | ((h: Handle) => void),
   /** called for `file:line` links */
   onOpenFile: null as null | ((file: string, line: number, col: number | undefined) => void),
+  /** called when Enter is pressed in a service's terminal whose shell has ended: it wants a new one */
+  onReopen: null as null | ((id: string) => void),
+  /** the next terminal that is shown takes the focus (it replaces one that had it) */
+  focusNext: false,
 };
+
+const { isMac, label: OS } = platformInfo();
+
+/**
+ * What xterm.js has to know about the pseudo terminal on Windows. Before build 21376 ConPTY wraps long lines itself and paints
+ * the screen again after a resize: xterm must then not reflow (it would do the same work twice and leave duplicated or torn
+ * lines) and has to guess which rows are wrapped. It only does so when it is told the build. Elsewhere nothing is set: with a
+ * `backend` it would also keep the scrollback from coming back when the terminal grows.
+ */
+let ptyInfo: ITerminalOptions["windowsPty"] = OS === "Windows" ? { backend: "conpty" } : undefined;
+
+/** The build number of this Windows (from the backend, a moment after the start). */
+export function setWindowsBuild(build: number | null | undefined) {
+  if (OS !== "Windows" || !build) return;
+  ptyInfo = { backend: "conpty", buildNumber: build };
+  for (const h of handles.values()) h.term.options.windowsPty = ptyInfo;
+}
+
+/** Terminals whose shell has ended (a service gets a new one when its terminal is opened again). */
+const ended = new Set<string>();
+export const hasEnded = (id: string) => ended.has(id);
 
 const handles = new Map<string, Handle>();
 
@@ -184,7 +212,7 @@ function create(id: string, kind: TermKind, cols: number, rows: number): Handle 
     macOptionIsMeta: false,
     cols: Math.max(20, cols),
     rows: Math.max(4, rows),
-    windowsPty: { backend: "conpty" },
+    windowsPty: ptyInfo,
   });
   const fit = new FitAddon();
   const search = new SearchAddon();
@@ -196,7 +224,7 @@ function create(id: string, kind: TermKind, cols: number, rows: number): Handle 
   const el = document.createElement("div");
   el.className = "xterm-host";
   el.dataset.term = id;
-  const h: Handle = { id, kind, term, fit, search, el, cwd: "", errors: [], errDecos: new Map(), errRows: new Map(), errIdx: -1, runs: [], pendingCmd: null, replaying: false, cCount: 0, dCount: 0, startHint: null, stoppedAt: 0, prevLevel: null, opened: false, webgl: false, disposables: [], onChange: new Set(), synced: false, queue: [], muted: false };
+  const h: Handle = { id, kind, term, fit, search, el, cwd: "", shell: null, errors: [], errDecos: new Map(), errRows: new Map(), errIdx: -1, runs: [], pendingCmd: null, replaying: false, cCount: 0, dCount: 0, startHint: null, stoppedAt: 0, prevLevel: null, opened: false, webgl: false, disposables: [], onChange: new Set(), synced: false, queue: [], muted: false };
 
   // `file:line[:col]` of stack traces and compiler messages (addresses are the web links addon's). A long line that
   // the terminal wrapped is one logical line: the link may start on one row and end on the next.
@@ -254,10 +282,22 @@ function create(id: string, kind: TermKind, cols: number, rows: number): Handle 
       term.clearSelection();
       return false;
     }
+    // Ctrl+V (Windows, Linux): left to the browser, which answers with a `paste` event on xterm's text area (see pasteEvent). xterm
+    // itself would send ^V and cancel the event. macOS pastes with Cmd+V, which xterm leaves alone; Ctrl+V is the shell's there
+    if (!isMac && ev.ctrlKey && !ev.metaKey && !ev.altKey && k === "v") return false;
     return true;
   });
+  const onPaste = (ev: ClipboardEvent) => pasteEvent(h, ev);
+  el.addEventListener("paste", onPaste, true);
+  h.disposables.push({ dispose: () => el.removeEventListener("paste", onPaste, true) });
 
-  h.disposables.push(term.onData((d) => !h.muted && void api.writeTerminal(id, d).catch(() => undefined)));
+  h.disposables.push(
+    term.onData((d) => {
+      if (h.muted) return;
+      if (!ended.has(id)) void api.writeTerminal(id, d).catch(() => undefined);
+      else if (d === "\r") hub.onReopen?.(id);
+    }),
+  );
   h.disposables.push(term.onResize(({ cols, rows }) => void api.resizeTerminal(id, cols, rows).catch(() => undefined)));
   // a line that was just finished: an error (or its continuation) gets a mark on the scroll bar and a red background
   h.disposables.push(term.onLineFeed(() => markLine(h)));
@@ -305,6 +345,22 @@ function create(id: string, kind: TermKind, cols: number, rows: number): Handle 
     }),
   );
   return h;
+}
+
+/**
+ * A paste (Ctrl+V, Ctrl+Shift+V, Cmd+V). The browser fires it on xterm's text area, where xterm sends the text to the shell, with
+ * the brackets of the bracketed paste mode when the shell asked for them: that is what every program gets, and nothing is done
+ * here. PowerShell on Windows never asks: at its prompt every line of the text would run as soon as it arrives. Its line
+ * editor has a paste of its own (^V) that puts the text on the command line as one block, so there it gets the key instead.
+ */
+function pasteEvent(h: Handle, ev: ClipboardEvent) {
+  if (OS !== "Windows" || (h.shell !== "pwsh" && h.shell !== "powershell") || h.term.modes.bracketedPasteMode) return;
+  if (h.runs.some((r) => !r.end) || h.term.buffer.active.type !== "normal") return;
+  const text = ev.clipboardData?.getData("text/plain") ?? "";
+  if (!/[\r\n]/.test(text)) return;
+  ev.preventDefault();
+  ev.stopPropagation();
+  h.term.input("\x16", true);
 }
 
 /** Text of a buffer line and the first cell of every character in it (`keepTail`: the row goes on, so spaces at its end count). */
@@ -574,20 +630,25 @@ export function attach(h: Handle, container: HTMLElement) {
     h.term.open(h.el);
     h.opened = true;
     // ?renderer=dom (checks and screenshots of the demo): software GL of a headless browser is slow, the default renderer is enough there
-    if (new URLSearchParams(window.location.search).get("renderer") === "dom") return refit(h);
-    try {
-      const gl = new WebglAddon();
-      gl.onContextLoss(() => {
-        gl.dispose();
-        h.webgl = false;
-      });
-      h.term.loadAddon(gl);
-      h.webgl = true;
-    } catch {
-      h.webgl = false; // the default renderer
-    }
+    const domOnly = new URLSearchParams(window.location.search).get("renderer") === "dom";
+    if (!domOnly)
+      try {
+        const gl = new WebglAddon();
+        gl.onContextLoss(() => {
+          gl.dispose();
+          h.webgl = false;
+        });
+        h.term.loadAddon(gl);
+        h.webgl = true;
+      } catch {
+        h.webgl = false; // the default renderer
+      }
   }
   refit(h);
+  if (hub.focusNext) {
+    hub.focusNext = false;
+    h.term.focus();
+  }
 }
 
 export function detachAll(container: HTMLElement) {
@@ -693,11 +754,14 @@ export function feed(id: string, data: string, end: number) {
 
 /** The shell of a terminal ended. */
 export function exited(id: string, code: number | null) {
+  ended.add(id);
   const h = handles.get(id);
   if (!h) return;
   const msg = t("\r\n{ESC}[2m[进程已退出{p1}]{RESET}\r\n", { ESC, p1: code != null ? t("，退出码 {code}", { code }) : "", RESET });
-  if (h.synced) h.term.write(msg);
-  else h.queue.push({ data: msg, end: Number.MAX_SAFE_INTEGER });
+  // an extra terminal goes away by itself; the one of a service stays with what it printed
+  const hint = h.kind === "service" ? `${ESC}[2m${t("按 Enter 打开新的终端")}${RESET}\r\n` : "";
+  if (h.synced) h.term.write(msg + hint);
+  else h.queue.push({ data: msg + hint, end: Number.MAX_SAFE_INTEGER });
 }
 
 /** Lines of the errors still in the scrollback, top to bottom. */
@@ -770,6 +834,7 @@ export function allText(h: Handle): string {
   id: () => hub.current?.id ?? null,
   font: () => hub.current?.term.options.fontFamily ?? "",
   scrollToLine: (n: number) => hub.current?.term.scrollToLine(n),
+  windowsPty: () => hub.current?.term.options.windowsPty ?? null,
   size: () => (hub.current ? { cols: hub.current.term.cols, rows: hub.current.term.rows } : null),
   /** scroll position: `top` is the first visible line, `base` the first line of the bottom page */
   scroll: () => (hub.current ? { top: hub.current.term.buffer.active.viewportY, base: hub.current.term.buffer.active.baseY, length: hub.current.term.buffer.active.length } : null),

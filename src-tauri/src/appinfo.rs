@@ -43,11 +43,24 @@ pub fn app_info(version: &str, home: &Path) -> AppInfo {
 }
 
 #[cfg(windows)]
+const WINDOWS_KEY: &str = r"SOFTWARE\Microsoft\Windows NT\CurrentVersion";
+
+/// The build number of Windows (19045, 26100, ...); `None` elsewhere. The terminals need it: how ConPTY wraps and repaints depends on it.
+#[cfg(windows)]
+pub fn windows_build() -> Option<u32> {
+    reg::read_string(reg::HKLM, WINDOWS_KEY, "CurrentBuild").ok().flatten()?.trim().parse().ok()
+}
+
+#[cfg(not(windows))]
+pub fn windows_build() -> Option<u32> {
+    None
+}
+
+#[cfg(windows)]
 fn os_line() -> String {
-    let key = r"SOFTWARE\Microsoft\Windows NT\CurrentVersion";
-    let build = reg::read_string(reg::HKLM, key, "CurrentBuild").ok().flatten();
-    let ubr = reg::read_dword(reg::HKLM, key, "UBR").ok().flatten();
-    let name = match build.as_deref().and_then(|b| b.parse::<u32>().ok()) {
+    let build = windows_build();
+    let ubr = reg::read_dword(reg::HKLM, WINDOWS_KEY, "UBR").ok().flatten();
+    let name = match build {
         Some(b) if b >= 22000 => "Windows 11",
         Some(_) => "Windows 10",
         None => "Windows",
@@ -377,6 +390,16 @@ mod tests {
         assert_eq!(parse_command_line(&command_line(exe, true)), (exe.to_string(), true));
         assert_eq!(parse_command_line(r"C:\t\kovra.exe --hidden"), (r"C:\t\kovra.exe".to_string(), true));
         assert_eq!(parse_command_line("\"C:\\t\\kovra.exe"), (r"C:\t\kovra.exe".to_string(), false));
+    }
+
+    #[test]
+    fn the_windows_build_is_known_on_windows_only() {
+        let b = windows_build();
+        assert_eq!(b.is_some(), cfg!(windows));
+        if let Some(b) = b {
+            assert!(b >= 10240, "Windows 10 or later: {b}");
+            assert!(os_line().contains(&b.to_string()));
+        }
     }
 
     #[test]

@@ -463,6 +463,9 @@ function patchView(view: EnvironmentsView, ev: ServiceStatusEvent): Environments
 
 const msg = (e: unknown) => String(e instanceof Error ? e.message : e);
 
+/** The terminals of services that are being asked for: a second request waits for the first one instead of opening another shell. */
+const ensuring = new Map<string, Promise<string | null>>();
+
 /** The last port followed per service key, so switching back to a previously used port still follows. */
 const followed = new Map<string, number>();
 
@@ -760,8 +763,11 @@ export const useStore = create<State>((set, get) => {
             }
             usage.record(ev.key, ev.cpu_pct, ev.mem_bytes);
             if (ev.listening_elsewhere?.length) void followProgramPort(ev.key, ev.listening_elsewhere);
-            if (ev.term) set((st) => (st.svcTerms[ev.key] === ev.term ? st : { svcTerms: { ...st.svcTerms, [ev.key]: ev.term! } }));
+            const old = get().svcTerms[ev.key];
+            if (ev.term && ev.term !== old) set((st) => ({ svcTerms: { ...st.svcTerms, [ev.key]: ev.term! } }));
             if (v) set({ view: patchView(v, ev) });
+            // the service has another shell: the terminal of the last one goes
+            if (ev.term && old && ev.term !== old) termhub.disposeTerm(old);
             if (ev.status === "crashed" && was && was !== "crashed") announceCrash(ev.key);
           });
           await api.on("log-batch", (b) => logStore.append(b.key, b.lines));
@@ -786,7 +792,17 @@ export const useStore = create<State>((set, get) => {
             termhub.exited(x.id, x.code);
             // an extra terminal whose shell ended (`exit`) is gone: its tab goes away by itself
             if (get().terms.some((term) => term.info.id === x.id)) void get().closeTerminal(x.id);
+            // the one of a service stays while it is on screen (the page gets a new shell when it is opened again, or on Enter)
+            else if (!termhub.getHandle(x.id)?.el.isConnected) termhub.disposeTerm(x.id);
           });
+          termhub.hub.onReopen = (id) => {
+            const key = Object.entries(get().svcTerms).find(([, term]) => term === id)?.[0];
+            if (!key) return;
+            termhub.hub.focusNext = true;
+            void get()
+              .ensureServiceTerm(key)
+              .then((term) => !term && (termhub.hub.focusNext = false));
+          };
           await api.on("envs-changed", (e) => {
             if (e.project_id === get().projectId) void get().refresh();
             void get().reloadProjects();
@@ -821,7 +837,10 @@ export const useStore = create<State>((set, get) => {
           () => undefined,
         );
         void api.listShells().then(
-          (shells) => set({ shells }),
+          (shells) => {
+            termhub.setWindowsBuild(shells.windows_build);
+            set({ shells });
+          },
           () => set({ shells: { shells: [], default: null } }),
         );
         void api.toolsInfo().then(
@@ -1297,19 +1316,31 @@ export const useStore = create<State>((set, get) => {
         });
       });
     },
-    ensureServiceTerm: async (key) => {
-      try {
-        const term = await api.ensureServiceTerminal(key, termhub.hub.size.cols, termhub.hub.size.rows);
-        set((st) =>
-          st.svcTerms[key] === term.id && st.shellNames[term.id] === term.shell_name && st.shellIds[term.id] === term.shell
-            ? st
-            : { svcTerms: { ...st.svcTerms, [key]: term.id }, shellNames: { ...st.shellNames, [term.id]: term.shell_name }, shellIds: { ...st.shellIds, [term.id]: term.shell } },
-        );
-        return term.id;
-      } catch (e) {
-        get().notify(msg(e), "error");
-        return null;
-      }
+    ensureServiceTerm: (key) => {
+      const asked = ensuring.get(key);
+      if (asked) return asked;
+      const ask = async (): Promise<string | null> => {
+        const before = get().svcTerms[key];
+        try {
+          const term = await api.ensureServiceTerminal(key, termhub.hub.size.cols, termhub.hub.size.rows);
+          const old = get().svcTerms[key];
+          // an event has named a newer one while the answer was on its way (the service was started in a shell of its own)
+          if (old && old !== before && old !== term.id && !termhub.hasEnded(old)) return ask();
+          set((st) =>
+            st.svcTerms[key] === term.id && st.shellNames[term.id] === term.shell_name && st.shellIds[term.id] === term.shell
+              ? st
+              : { svcTerms: { ...st.svcTerms, [key]: term.id }, shellNames: { ...st.shellNames, [term.id]: term.shell_name }, shellIds: { ...st.shellIds, [term.id]: term.shell } },
+          );
+          if (old && old !== term.id) termhub.disposeTerm(old);
+          return term.id;
+        } catch (e) {
+          get().notify(msg(e), "error");
+          return null;
+        }
+      };
+      const going = ask().finally(() => ensuring.delete(key));
+      ensuring.set(key, going);
+      return going;
     },
     resetCommand: async (key) => {
       await run(async () => {
