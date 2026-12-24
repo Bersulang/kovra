@@ -497,3 +497,97 @@ test("accepting all matches git checkout --ours / --theirs in a real merge", () 
   const rebuilt = readFileSync(join(repo, "f.txt"), "utf8");
   assert.equal((rebuilt.match(/^<<<<<<< /gm) ?? []).length, conflictCount(s));
 });
+
+test("a common line taken in by an edit comes back when a side is accepted", () => {
+  const base = T("import a", "import b", "x = 1", "end");
+  const s0 = build(base, base.replace("x = 1", "x = 2"), base.replace("x = 1", "x = 3"));
+  const joined = edit(s0, T("import a", "import bx = 1", "end"));
+  assert.equal(textOf(accept(joined, 0, "ours")), T("import a", "import b", "x = 2", "end"), "Backspace at the start of the block, then a side");
+  assert.equal(textOf(resetChunk(joined, 0)), base);
+  const back = edit(joined, base);
+  assert.deepEqual([back.chunks, back.lines], [s0.chunks, s0.lines], "typed back: as if nothing had happened, also the conflict is open again");
+  assert.equal(textOf(accept(back, 0, "theirs")), T("import a", "import b", "x = 3", "end"));
+  // the other edge, and a selection over both neighbours
+  assert.equal(textOf(accept(edit(s0, T("import a", "import b", "x = 1end")), 0, "ours")), T("import a", "import b", "x = 2", "end"));
+  const over = edit(s0, T("import a", "typed", ""));
+  assert.equal(textOf(over), T("import a", "typed", ""), "what was typed stays until a side is taken");
+  assert.equal(textOf(accept(over, 0, "ours")), T("import a", "import b", "x = 2", "end"));
+  // a neighbour that was changed on its own before keeps that change
+  const own = edit(edit(s0, base.replace("import b", "import c")), T("import a", "import cx = 1", "end"));
+  assert.equal(textOf(accept(own, 0, "ours")), T("import a", "import c", "x = 2", "end"));
+});
+
+test("an edit at two places at once leaves the lines between them alone", () => {
+  const base = nine();
+  const s = build(base, nine({ 2: "o2", 5: "o5", 8: "o8" }), nine({ 2: "t2", 5: "t5", 8: "t8" }));
+  const e = edit(s, nine({ 1: "L1", 2: "typed", 8: "typed8" }));
+  check(e);
+  assert.deepEqual(e.chunks.map((c) => c.manual), [true, false, true]);
+  assert.equal(textOf(accept(accept(e, 1, "ours"), 2, "theirs")), nine({ 1: "L1", 2: "typed", 5: "o5", 8: "t8" }));
+});
+
+test("text outside the blocks survives any sequence of edits and actions", () => {
+  let seed = 7;
+  const rnd = () => ((seed = (seed * 1103515245 + 12345) & 0x7fffffff) / 0x7fffffff);
+  const int = (n) => Math.floor(rnd() * n);
+  let undone = 0;
+  let spanning = 0;
+  for (let round = 0; round < 1500; round++) {
+    const n = 6 + int(14);
+    const base = Array.from({ length: n }, (_, i) => `c${i}`);
+    const side = (tag) => base.flatMap((l, i) => (rnd() < 0.25 ? (rnd() < 0.3 ? [] : rnd() < 0.5 ? [`${tag}${i}`] : [`${tag}${i}`, `${tag}${i}b`]) : [l])).join("\n") + "\n";
+    let s = build(base.join("\n") + "\n", side("o"), side("t"), { autoApply: rnd() < 0.5 ? "all" : "none" });
+    // every line of the text between the blocks, by name; one the user replaces is no longer counted
+    const inside = new Set(s.chunks.flatMap((c) => base.slice(c.base[0], c.base[1])));
+    const kept = base.filter((l) => !inside.has(l));
+    const changed = new Set();
+    let before = null;
+    for (let step = 0; step < 14; step++) {
+      const r = rnd();
+      const id = int(Math.max(1, s.chunks.length));
+      const what = rnd() < 0.5 ? "ours" : "theirs";
+      const from = s;
+      if (r < 0.5) {
+        // replace a run of lines, join two, split one, or type a line
+        const l = s.lines;
+        const p = int(l.length);
+        const k = int(5);
+        let next;
+        if (rnd() < 0.4 && p + 1 < l.length) next = [...l.slice(0, p), l[p] + l[p + 1], ...l.slice(p + 2)];
+        else next = [...l.slice(0, p), ...Array.from({ length: int(3) }, (_, i) => `u${round}_${step}_${i}`), ...l.slice(Math.min(l.length - 1, p + k))];
+        s = edit(s, next.join("\n"));
+        const now = new Map();
+        for (const x of next) now.set(x, (now.get(x) ?? 0) + 1);
+        let hit = false;
+        for (const x of kept) if (l.includes(x) && !now.has(x)) (changed.add(x), (hit = true));
+        if (hit) spanning++;
+        before = from;
+      } else if (r < 0.65 && before) {
+        const text = textOf(before);
+        s = edit(s, text);
+        assert.equal(textOf(s), text);
+        assert.deepEqual(s.chunks, before.chunks, `round ${round}: typing back gives the blocks back`);
+        for (const x of kept) if (before.lines.includes(x)) changed.delete(x);
+        before = null;
+        undone++;
+      } else {
+        before = null;
+        if (!s.chunks.length) continue;
+        if (r < 0.8) s = accept(s, id, what);
+        else if (r < 0.87) s = ignore(s, id, what);
+        else if (r < 0.94) s = resetChunk(s, id);
+        else s = applyNonConflicting(s, "both");
+      }
+      check(s);
+      const must = kept.filter((x) => !changed.has(x));
+      assert.deepEqual(s.lines.filter((x) => must.includes(x)), must, `round ${round}, step ${step}`);
+      // and what is outside the blocks now, plus what the blocks hold for later, is all of it in order: nothing is forgotten or doubled
+      if (s.chunks.every((c) => !c.manual)) for (const x of kept) assert.ok(s.lines.filter((y) => y === x).length <= 1, `${x} twice in round ${round}`);
+    }
+    // every block taken from a side: all common lines that an edit next to a block had taken in are back, in order
+    for (const c of s.chunks) s = c.s.ours === "none" ? accept(s, c.id, "theirs") : accept(s, c.id, "ours");
+    const left = s.lines.filter((x) => kept.includes(x));
+    assert.deepEqual(left, kept.filter((x) => left.includes(x)), `round ${round}: order and no doubles at the end`);
+  }
+  assert.ok(undone > 300 && spanning > 300, `${undone} undone, ${spanning} over a neighbour`);
+});

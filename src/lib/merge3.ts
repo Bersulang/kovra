@@ -33,6 +33,9 @@ export interface Chunk {
   order: Side[];
   /** the user typed in the block: it counts as settled */
   manual: boolean;
+  /** common lines next to the block that an edit took into it, as they were: they go back into the text when the block gets a side's lines */
+  before?: string[];
+  after?: string[];
 }
 
 export interface Docs {
@@ -46,6 +49,8 @@ export interface MergeState {
   chunks: Chunk[];
   /** the result */
   lines: string[];
+  /** the blocks as they were before each edit since the last action, with the fingerprint of their text: an edit that is undone gives them back */
+  trail?: { sig: string; chunks: Chunk[] }[];
 }
 
 export const splitText = (text: string): string[] => text.split("\n");
@@ -207,18 +212,19 @@ export function navigation(s: MergeState): number[] {
 
 const other = (side: Side): Side => (side === "ours" ? "theirs" : "ours");
 
-/** Put `lines` in place of the result lines of block `id`, moving the blocks after it. */
+/** Put `lines` in place of the result lines of block `id` (and the common lines an edit had taken in back around them), moving the blocks after it. */
 function setResult(s: MergeState, id: number, lines: string[]): MergeState {
-  const c = s.chunks[id];
+  const { before = [], after = [], ...c } = s.chunks[id];
   const [rs, re] = c.result;
-  const d = lines.length - (re - rs);
-  const next = [...s.lines.slice(0, rs), ...lines, ...s.lines.slice(re)];
-  const chunks = s.chunks.map((x) => (x.id === id ? { ...x, result: [rs, rs + lines.length] as Range } : x.id > id ? { ...x, result: [x.result[0] + d, x.result[1] + d] as Range } : x));
+  const start = rs + before.length;
+  const d = before.length + lines.length + after.length - (re - rs);
+  const next = [...s.lines.slice(0, rs), ...before, ...lines, ...after, ...s.lines.slice(re)];
+  const chunks = s.chunks.map((x) => (x.id === id ? { ...c, result: [start, start + lines.length] as Range } : x.id > id ? { ...x, result: [x.result[0] + d, x.result[1] + d] as Range } : x));
   return { docs: s.docs, chunks, lines: next };
 }
 
 function patch(s: MergeState, id: number, p: Partial<Chunk>): MergeState {
-  return { ...s, chunks: s.chunks.map((c) => (c.id === id ? { ...c, ...p } : c)) };
+  return { docs: s.docs, lines: s.lines, chunks: s.chunks.map((c) => (c.id === id ? { ...c, ...p } : c)) };
 }
 
 const linesOf = (s: MergeState, c: Chunk, side: Side) => slice(s.docs[side], c[side]);
@@ -282,7 +288,7 @@ export function applyNonConflicting(s: MergeState, which: "ours" | "theirs" | "b
 /** `全部接受我的 / 他们的`: the result is that version, whole. Every change of the other side is ignored. */
 export function acceptAll(s: MergeState, side: Side): MergeState {
   const o = other(side);
-  const chunks = s.chunks.map((c): Chunk => ({
+  const chunks = s.chunks.map(({ before: _b, after: _a, ...c }): Chunk => ({
     ...c,
     result: [...c[side]] as Range,
     manual: false,
@@ -296,14 +302,78 @@ export function acceptAll(s: MergeState, side: Side): MergeState {
 // typing in the result
 // ---------------------------------------------------------------------------------------------
 
+/** Edits that can be taken back one by one. */
+const TRAIL = 200;
+
+/** A fingerprint of a text (two independent 32-bit hashes and the length). */
+function textSig(text: string): string {
+  let a = 0x811c9dc5;
+  let b = 5381;
+  for (let i = 0; i < text.length; i++) {
+    const c = text.charCodeAt(i);
+    a = Math.imul(a ^ c, 0x01000193);
+    b = (Math.imul(b, 33) + c) | 0;
+  }
+  return `${text.length}:${a >>> 0}:${b >>> 0}`;
+}
+
+/** Common lines a block had taken in and that stand at its edge again belong to the text around it again. */
+function release(c: Chunk, lines: string[]): Chunk {
+  const before = c.before ?? [];
+  const after = c.after ?? [];
+  let [rs, re] = c.result;
+  let i = 0;
+  while (i < before.length && rs < re && lines[rs] === before[i]) (i++, rs++);
+  let k = 0;
+  while (k < after.length && rs < re && lines[re - 1] === after[after.length - 1 - k]) (k++, re--);
+  if (!i && !k) return c;
+  const { before: _b, after: _a, ...rest } = c;
+  const b = before.slice(i);
+  const a = after.slice(0, after.length - k);
+  return { ...rest, result: [rs, re], ...(b.length ? { before: b } : {}), ...(a.length ? { after: a } : {}) };
+}
+
+/** Lines [p, e) became `put`. The first block the edit touches grows over all of it; the common lines between and next to the blocks it touches are kept with them. */
+function replaceLines(chunks: Chunk[], lines: string[], p: number, e: number, put: string[]): Chunk[] {
+  const n = p + put.length;
+  const d = n - e;
+  const touched = chunks.filter((c) => {
+    const [rs, re] = c.result;
+    if (rs < re ? p < re && rs < e : p < rs && rs < e) return true;
+    // (lines typed where a block has taken in its neighbours are typed in the block)
+    return p === e && ((p === re && !!c.after) || (p === rs && !!c.before));
+  });
+  const at = new Map(touched.map((c, i) => [c.id, i]));
+  const next = [...lines.slice(0, p), ...put, ...lines.slice(e)];
+  return chunks.map((c) => {
+    const [rs, re] = c.result;
+    const i = at.get(c.id);
+    if (i === undefined) return re <= p && !(touched.length && c.id > touched[0].id) ? c : { ...c, result: [rs + d, re + d] };
+    // the first one takes the new lines, the others keep what lay after the edit
+    const result: Range = [i === 0 ? Math.min(rs, p) : Math.max(rs, e) + d, Math.max(re, e) + d];
+    const gap = i === 0 ? lines.slice(p, rs) : [];
+    const until = touched[i + 1]?.result[0] ?? e;
+    const tail = lines.slice(re, Math.max(re, Math.min(e, until)));
+    const before = [...gap, ...(c.before ?? [])];
+    const after = [...(c.after ?? []), ...tail];
+    return release({ ...c, result, manual: true, ...(before.length ? { before } : {}), ...(after.length ? { after } : {}) }, next);
+  });
+}
+
 /**
- * The result was edited (the new lines come from the text box). The edit is found as what lies between the common start and end of the old
- * and new lines; blocks it touches grow to cover it and count as settled by hand, blocks after it move, the others stay.
+ * The result was edited (the new lines come from the text box). What changed is found by a line diff between the common start and end of the
+ * old and new lines; blocks a change touches grow to cover it and count as settled by hand, blocks after it move, the others stay. When a
+ * change goes over the edge of a block, the common lines it replaced are remembered with the block: taking a side (or the base) for the
+ * block puts them back as they were. A text that was there before gives the blocks of that time back.
  */
 export function edit(s: MergeState, text: string): MergeState {
   const now = splitText(text);
   const old = s.lines;
   if (now.length === old.length && now.every((l, i) => l === old[i])) return s;
+  const trail = s.trail ?? [];
+  const sig = textSig(text);
+  const seen = trail.map((x) => x.sig).lastIndexOf(sig);
+  if (seen >= 0) return { docs: s.docs, chunks: trail[seen].chunks, lines: now, ...(seen ? { trail: trail.slice(0, seen) } : {}) };
   let p = 0;
   while (p < old.length && p < now.length && old[p] === now[p]) p++;
   let q = 0;
@@ -311,21 +381,32 @@ export function edit(s: MergeState, text: string): MergeState {
   // the replaced region: old [p, e) became new [p, n)
   const e = old.length - q;
   const n = now.length - q;
-  const d = n - e;
-  let first = true;
-  const chunks = s.chunks.map((c): Chunk => {
-    const [rs, re] = c.result;
-    // a block is touched when the edit overlaps its lines (an empty block: when the edit replaced the place it is at)
-    const touched = rs < re ? p < re && rs < e : p < rs && rs < e;
-    if (touched) {
-      // the first block it touches takes the new lines; the others keep what lay after the edit
-      const mine = first;
-      first = false;
-      return { ...c, result: [mine ? Math.min(rs, p) : Math.max(rs, e) + d, Math.max(re, e) + d], manual: true };
+  const hunks = p === e || p === n ? null : diffArrays(old.slice(p, e), now.slice(p, n), { timeout: 1000 });
+  let chunks = s.chunks;
+  let lines = old;
+  // from the last change to the first: the places of those before it stay right
+  let oi = e;
+  let ni = n;
+  let from = { o: e, n };
+  const put = () => {
+    if (from.o === oi && from.n === ni) return;
+    chunks = replaceLines(chunks, lines, oi, from.o, now.slice(ni, from.n));
+    lines = [...lines.slice(0, oi), ...now.slice(ni, from.n), ...lines.slice(from.o)];
+  };
+  for (const h of [...(hunks ?? [])].reverse()) {
+    const k = h.count ?? h.value.length;
+    if (h.added) ni -= k;
+    else if (h.removed) oi -= k;
+    else {
+      put();
+      oi -= k;
+      ni -= k;
+      from = { o: oi, n: ni };
     }
-    return re <= p ? c : { ...c, result: [rs + d, re + d] };
-  });
-  return { docs: s.docs, chunks, lines: now };
+  }
+  if (!hunks) (oi = p), (ni = p);
+  put();
+  return { docs: s.docs, chunks, lines: now, trail: [...trail.slice(1 - TRAIL), { sig: textSig(textOf(s)), chunks: s.chunks }] };
 }
 
 // ---------------------------------------------------------------------------------------------
