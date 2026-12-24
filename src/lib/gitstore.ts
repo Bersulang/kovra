@@ -91,7 +91,7 @@ export type GitDialog =
   | { kind: "reword"; path: string; hash: string; message: string; above: number }
   | { kind: "tag"; path: string; hash: string }
   | { kind: "revert"; path: string; hash: string; parents: { hash: string; subject: string }[] }
-  | { kind: "stash"; path: string }
+  | { kind: "stash"; path: string; /** only these files */ files?: string[] }
   | { kind: "unstash"; path: string; sha: string; pop?: boolean }
   | { kind: "stashBranch"; path: string; sha: string; message: string }
   | { kind: "stashRefused"; path: string; sha: string; message: string; files: string[]; output: string }

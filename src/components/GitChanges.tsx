@@ -241,7 +241,7 @@ export function GitChanges({ projectId, path, status, rev, reload, onLog, focusT
         { id: "delete", label: t("删除…"), icon: <Trash2 size={14} />, kbd: "Delete", hidden: e.kind !== "untracked", danger: true, onSelect: () => void remove([e]) },
         { id: "merge", label: t("解决冲突…"), icon: <GitMerge size={14} />, hidden: e.kind !== "conflicted", onSelect: () => openConflicts(path) },
         { id: "resolve", label: t("标记为已解决"), hidden: e.kind !== "conflicted", onSelect: () => void resolve([e]) },
-        { id: "stash", label: t("储藏这些更改…"), icon: <Layers size={14} />, hidden: !isTracked || e.kind === "conflicted", onSelect: () => openStash(path) },
+        { id: "stash", label: t("储藏这些更改…"), icon: <Layers size={14} />, hidden: !isTracked || e.kind === "conflicted", onSelect: () => openStash(path, [e.path]) },
         { id: "shelve", label: t("搁置…"), icon: <Archive size={14} />, hidden: e.kind === "ignored" || e.kind === "conflicted" || e.path.endsWith("/"), onSelect: () => openShelve(path, [e.path]) },
         { id: "patch", label: t("创建补丁…"), icon: <FileDown size={14} />, hidden: e.kind === "ignored" || e.kind === "conflicted" || e.path.endsWith("/"), onSelect: () => openPatchCreate(path, { kind: "changes", files: [e.path] }) },
         { id: "branch-cmp", label: t("与分支比较…"), icon: <GitCompareArrows size={14} />, hidden: !isTracked || e.kind === "added", onSelect: () => openBranchFiles(path, [e.path], "compare") },
@@ -263,7 +263,7 @@ export function GitChanges({ projectId, path, status, rev, reload, onLog, focusT
     return [
       { id: "check", label: t("勾选全部"), onSelect: () => tick(r, true), hidden: files.every((e) => !checkable(e)) },
       { id: "uncheck", label: t("取消勾选全部"), onSelect: () => tick(r, false), hidden: files.every((e) => !checkable(e)) },
-      { id: "stash", label: t("储藏这些更改…"), icon: <Layers size={14} />, hidden: !files.some((e) => checkable(e)), onSelect: () => openStash(path) },
+      { id: "stash", label: t("储藏这些更改…"), icon: <Layers size={14} />, hidden: !files.some((e) => checkable(e)), onSelect: () => openStash(path, files.filter((e) => checkable(e)).map((e) => e.path)) },
       { id: "shelve", label: t("搁置这些更改…"), icon: <Archive size={14} />, hidden: !files.some((e) => checkable(e)), onSelect: () => openShelve(path, files.filter((e) => checkable(e)).map((e) => e.path)) },
       { id: "patch", label: t("为这些更改创建补丁…"), icon: <FileDown size={14} />, hidden: !files.some((e) => checkable(e)), onSelect: () => openPatchCreate(path, { kind: "changes", files: files.filter((e) => checkable(e)).map((e) => e.path) }) },
       { id: "branch-cmp", label: t("与分支比较…"), icon: <GitCompareArrows size={14} />, hidden: !trk.length, onSelect: () => openBranchFiles(path, trk.filter((e) => e.kind !== "added").map((e) => e.path), "compare") },

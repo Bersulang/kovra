@@ -17,19 +17,19 @@ function after() {
   ui().bumpStash();
 }
 
-/** Open the 储藏更改 dialog (`ticked`: the files ticked in the commit tab, which it can stash alone). */
-export function openStash(path: string) {
-  ui().setDialog({ kind: "stash", path });
+/** Open the 储藏更改 dialog; `files`: only these are stashed (储藏这些更改… on a file or a folder of the list). */
+export function openStash(path: string, files?: string[]) {
+  ui().setDialog({ kind: "stash", path, files });
 }
 
-/** Stash. Resolves true when a stash was made. */
-export async function stashPush(path: string, req: GitStashRequest): Promise<boolean> {
+/** Stash. `count`: how many files the user chose (a rename has two paths). Resolves true when a stash was made. */
+export async function stashPush(path: string, req: GitStashRequest, count?: number): Promise<boolean> {
   const pid = st().projectId;
   if (!pid) return false;
   try {
     const o = await withOp(path, t("正在储藏…"), () => api.gitStashPush(pid, path, req));
     if (!o.created) st().notify(t("没有可储藏的更改") + (req.include_untracked ? "" : t("（未跟踪的文件要勾选「包含未跟踪的文件」才会被储藏）")), "info", undefined, { output: o.output });
-    else st().notify(req.paths ? t("已储藏 {pathsCount} 个文件", { pathsCount: req.paths.length }) : t("已储藏更改"), "info", undefined, { output: o.output, life: 5000, actions: [{ label: t("查看储藏"), fn: () => st().setGitTab("stash") }] });
+    else st().notify(req.paths ? t("已储藏 {pathsCount} 个文件", { pathsCount: count ?? req.paths.length }) : t("已储藏更改"), "info", undefined, { output: o.output, life: 5000, actions: [{ label: t("查看储藏"), fn: () => st().openGit("stash", undefined, path) }] });
     after();
     return o.created;
   } catch (e) {
