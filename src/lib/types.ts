@@ -93,6 +93,7 @@ export interface ServiceRuntime {
   exited_at_ms: number | null;
   exit_code: number | null;
   blocked_by: string | null;
+  /** why it crashed; for a service that is starting: what it waits for before its command runs (another install in its folder) */
   reason: string | null;
   /** the terminal (shell) of the service, once it has one */
   term: string | null;

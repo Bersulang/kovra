@@ -401,7 +401,8 @@ pub struct ServiceRuntime {
     pub exit_code: Option<i32>,
     /// `repo/service` of the upstream whose failure kept this service from starting.
     pub blocked_by: Option<String>,
-    /// Human readable reason for `crashed` (e.g. `ready timeout`).
+    /// Human readable reason for `crashed` (e.g. `ready timeout`), or what a `starting` service waits for before its command runs
+    /// (another service that is installing dependencies in the same folder).
     pub reason: Option<String>,
     /// The terminal (shell) of the service, once it has one.
     pub term: Option<String>,

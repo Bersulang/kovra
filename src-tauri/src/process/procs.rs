@@ -56,6 +56,7 @@ pub fn descendants(root: u32, table: &[ProcInfo], started: &dyn Fn(u32) -> Optio
 #[cfg(windows)]
 mod imp {
     use super::ProcInfo;
+    use std::collections::HashSet;
     use windows_sys::Win32::Foundation::{CloseHandle, FILETIME, INVALID_HANDLE_VALUE};
     use windows_sys::Win32::System::Diagnostics::ToolHelp::{CreateToolhelp32Snapshot, PROCESSENTRY32W, Process32FirstW, Process32NextW, TH32CS_SNAPPROCESS};
     use windows_sys::Win32::System::Threading::{GetProcessTimes, OpenProcess, TerminateProcess, PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_TERMINATE};
@@ -94,6 +95,27 @@ mod imp {
             CloseHandle(h);
             (ok != 0).then(|| (u64::from(c.dwHighDateTime) << 32) | u64::from(c.dwLowDateTime))
         }
+    }
+
+    /// The processes that show a window.
+    pub fn with_windows() -> HashSet<u32> {
+        use windows_sys::Win32::Foundation::{BOOL, HWND, LPARAM};
+        use windows_sys::Win32::UI::WindowsAndMessaging::{EnumWindows, GetWindowThreadProcessId, IsWindowVisible};
+        unsafe extern "system" fn each(w: HWND, out: LPARAM) -> BOOL {
+            // SAFETY: `out` is the set below, alive for the whole enumeration and used by this thread only.
+            unsafe {
+                if IsWindowVisible(w) != 0 {
+                    let mut pid = 0u32;
+                    GetWindowThreadProcessId(w, &mut pid);
+                    (*(out as *mut HashSet<u32>)).insert(pid);
+                }
+            }
+            1
+        }
+        let mut out = HashSet::new();
+        // SAFETY: the callback only runs during the call.
+        unsafe { EnumWindows(Some(each), &mut out as *mut HashSet<u32> as LPARAM) };
+        out
     }
 
     pub fn kill(pid: u32) {
@@ -163,6 +185,14 @@ mod imp {
 }
 
 pub use imp::{kill, snapshot, start_time};
+#[cfg(windows)]
+pub use imp::with_windows;
+
+/// The processes that show a window. Elsewhere a program with windows is started by the system and is below no shell.
+#[cfg(not(windows))]
+pub fn with_windows() -> HashSet<u32> {
+    HashSet::new()
+}
 
 /// Descendants of `root` right now, as (pid, start time) pairs.
 pub fn tree_of(root: u32) -> Vec<Seen> {

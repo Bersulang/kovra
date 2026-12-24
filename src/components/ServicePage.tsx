@@ -443,7 +443,7 @@ function StateChip({ s, op }: { s: ServiceInfo; op: PendingOp | undefined }) {
   const tone = shown.status === "crashed" ? "bad" : shown.status === "external" ? "ext" : shown.status === "running" ? "ok" : shown.status === "starting" || shown.status === "stopping" || shown.status === "restarting" ? "warn" : undefined;
   const running = s.status === "running" && !op && s.started_at_ms;
   const last = s.status === "crashed" ? logStore.lastError(s.key)?.text.trim() : undefined;
-  const tip = s.status === "crashed" ? [s.reason, last, s.blocked_by ? t("{blocked_by} 在等它", { blocked_by: s.blocked_by }) : null].filter(Boolean).join("\n") || undefined : undefined;
+  const tip = s.status === "crashed" ? [s.reason, last, s.blocked_by ? t("{blocked_by} 在等它", { blocked_by: s.blocked_by }) : null].filter(Boolean).join("\n") || undefined : s.status === "starting" ? (s.reason ?? undefined) : undefined;
   return (
     <span className="chip" data-tone={tone} data-testid="state" data-status={shown.status} data-tip={tip}>
       {tone && <span className="dot" style={{ background: "currentColor", animation: tone === "warn" ? "dot-ping 1.2s infinite" : undefined }} />}

@@ -16,12 +16,12 @@ use crate::external::{ExtRef, ExternalBlock, ExternalChoice, ExternalProc};
 use crate::git;
 use crate::model::*;
 use crate::paths::norm_path;
-use crate::prepare;
+use crate::prepare::{self, Installs, PrepareStep};
 use crate::process::logbuf::LogLine;
 use crate::process::ready;
 use crate::shells;
 use crate::store::Store;
-use crate::svcrun::{Entry, Outcome, Usage};
+use crate::svcrun::{Entry, Install, Outcome, Start, Usage};
 use crate::terminals::TerminalManager;
 use serde::Serialize;
 use std::collections::HashMap;
@@ -179,6 +179,14 @@ pub fn aggregate_status(own: &[ServiceRuntime]) -> EnvStatus {
 // internals
 // ---------------------------------------------------------------------------------------------
 
+/// A directory that dependencies are installed into: one install at a time.
+#[derive(Default)]
+struct InstallTurn {
+    lock: Arc<tokio::sync::Mutex<()>>,
+    /// `repo/service` whose start has the turn.
+    by: Mutex<String>,
+}
+
 struct Job {
     entry: Arc<Entry>,
     svc: PlannedService,
@@ -199,6 +207,8 @@ pub(crate) struct Inner {
     entries: Mutex<HashMap<String, Arc<Entry>>>,
     /// Serialises batch construction so concurrent starts never double-start a service.
     start_lock: Mutex<()>,
+    /// Who installs dependencies where, by normalised directory.
+    installing: Mutex<HashMap<String, Arc<InstallTurn>>>,
     /// Planning allocates and persists ports, and environment operations change worktrees: one at a time.
     pub(crate) plan_lock: Mutex<()>,
     /// Normalised directories whose branch Kovra is switching at the moment.
@@ -275,23 +285,76 @@ fn pick_shell(store: &Store) -> Option<shells::Shell> {
     shells::pick(&all, chosen.as_deref()).cloned()
 }
 
+/// The start was stopped before its command ran.
+fn stopped_early(entry: &Entry, outcome_tx: &watch::Sender<Outcome>, short: String) {
+    entry.update(|r| {
+        r.status = ServiceStatus::Stopped;
+        r.reason = None;
+        r.pid = None;
+        r.started_at_ms = None;
+        r.exited_at_ms = Some(now_ms());
+    });
+    outcome_tx.send_replace(Outcome::Failed(short));
+}
+
+/// Resolves when the start with this epoch was stopped.
+async fn until_stopped(entry: &Entry, epoch: u64) {
+    let mut rx = entry.epoch_tx.subscribe();
+    let _ = rx.wait_for(|e| *e != epoch).await;
+}
+
+/// What has to be installed before the service starts, with the turn of every directory it is installed into: services (also of
+/// other environments) that share a directory install into it one after the other. Whoever had to wait looks again, and
+/// usually there is nothing left to do. The turns are held by the returned value, so they are free again however the start
+/// or the run ends. `None`: stopped while waiting.
+async fn take_install_turn(inner: &Arc<Inner>, entry: &Arc<Entry>, eff: &EffectiveService, short: &str, epoch: u64) -> Option<Option<Install>> {
+    let memory = Installs::at(inner.store.home().join("installs"));
+    let (cwd, worktree) = (std::path::PathBuf::from(&eff.cwd), std::path::PathBuf::from(&eff.worktree));
+    let mut held: Vec<(String, tokio::sync::OwnedMutexGuard<()>)> = vec![];
+    loop {
+        let (c, w, m) = (cwd.clone(), worktree.clone(), memory.clone());
+        let steps: Vec<PrepareStep> = tokio::task::spawn_blocking(move || prepare::prepare_steps(&c, &w, &m)).await.unwrap_or_default();
+        if steps.is_empty() {
+            return Some(None);
+        }
+        let mut dirs: Vec<(String, String)> = steps.iter().map(|s| (norm_path(&s.dir.to_string_lossy()), s.dir.display().to_string())).collect();
+        dirs.sort();
+        dirs.dedup_by(|a, b| a.0 == b.0);
+        if dirs.iter().all(|(d, _)| held.iter().any(|(h, _)| h == d)) {
+            return Some(Some(Install { steps, cwd, worktree, memory, _turns: held.into_iter().map(|(_, g)| g).collect() }));
+        }
+        // all of them anew and in the same order as everybody else: two starts never wait for each other
+        held.clear();
+        for (d, shown) in dirs {
+            let turn = inner.installing.lock().unwrap().entry(d.clone()).or_default().clone();
+            let guard = match turn.lock.clone().try_lock_owned() {
+                Ok(g) => g,
+                Err(_) => {
+                    let by = turn.by.lock().unwrap().clone();
+                    let msg = trf!("{by} 正在 {shown} 里安装依赖，等它装完再启动", "{by} is installing dependencies in {shown}; this service starts when that is done");
+                    entry.logs.push(format!("[Kovra] {msg}"));
+                    entry.update(|r| r.reason = Some(msg));
+                    let got = tokio::select! {
+                        g = turn.lock.clone().lock_owned() => Some(g),
+                        _ = until_stopped(entry, epoch) => None,
+                    };
+                    entry.update(|r| r.reason = None);
+                    got?
+                }
+            };
+            *turn.by.lock().unwrap() = short.to_string();
+            held.push((d, guard));
+        }
+    }
+}
+
 async fn run_job(inner: Arc<Inner>, job: Job) {
     let Job { entry, svc, eff, deps, outcome_tx, epoch, log_path, auto_prepare } = job;
     let short = svc.short();
 
     // ---- 1. wait for the services this one was told to wait for (cancellable by stop) ----
     {
-        let mut erx2 = entry.epoch_tx.subscribe();
-        let cancelled = async {
-            loop {
-                if *erx2.borrow_and_update() != epoch {
-                    return;
-                }
-                if erx2.changed().await.is_err() {
-                    return;
-                }
-            }
-        };
+        let cancelled = until_stopped(&entry, epoch);
         let wait_deps = async {
             for d in &deps {
                 await_dep(d).await?;
@@ -337,6 +400,8 @@ async fn run_job(inner: Arc<Inner>, job: Job) {
         crash_early(&entry, &outcome_tx, &short, msg);
         return;
     }
+    // what the last run left running (it would hold the port)
+    entry.clear_the_way().await;
     // the port must really be free right now (a stop that has just finished may need a moment);
     // skipped when Kovra does not manage the port (`change_port == Some(false)`).
     if let Some(p) = eff.port
@@ -348,7 +413,13 @@ async fn run_job(inner: Arc<Inner>, job: Job) {
                 busy = false;
                 break;
             }
-            tokio::time::sleep(Duration::from_millis(250)).await;
+            tokio::select! {
+                _ = tokio::time::sleep(Duration::from_millis(250)) => {}
+                _ = until_stopped(&entry, epoch) => return stopped_early(&entry, &outcome_tx, short),
+            }
+        }
+        if *entry.epoch_tx.borrow() != epoch {
+            return stopped_early(&entry, &outcome_tx, short);
         }
         if busy {
             let msg = trf!("端口 {p} 已被其它程序占用，无法启动。请关掉占用它的程序，或在服务设置里改默认端口。", "Port {p} is used by another program, so the service can't start. Close that program, or change the default port in the service settings.");
@@ -369,30 +440,40 @@ async fn run_job(inner: Arc<Inner>, job: Job) {
         return;
     };
     if let Err(e) = entry.ensure_shell(&inner.terms, &eff, &shell, log_path, true, inner.ready_timeout).await {
+        if *entry.epoch_tx.borrow() != epoch {
+            return stopped_early(&entry, &outcome_tx, short);
+        }
         entry.logs.push(e.clone());
         entry.logs.flush();
         crash_early(&entry, &outcome_tx, &short, e);
         return;
     }
     if *entry.epoch_tx.borrow() != epoch {
-        entry.update(|r| {
-            r.status = ServiceStatus::Stopped;
-            r.pid = None;
-            r.started_at_ms = None;
-            r.exited_at_ms = Some(now_ms());
-        });
-        outcome_tx.send_replace(Outcome::Failed(short));
-        return;
+        return stopped_early(&entry, &outcome_tx, short);
     }
 
     // ---- 4. dependencies that are missing are installed first (in the same line), then the command is typed ----
-    let steps = if auto_prepare { prepare::prepare_steps(Path::new(&eff.cwd), Path::new(&eff.worktree)) } else { vec![] };
+    let install = if auto_prepare {
+        match take_install_turn(&inner, &entry, &eff, &short, epoch).await {
+            Some(i) => i,
+            None => return stopped_early(&entry, &outcome_tx, short),
+        }
+    } else {
+        None
+    };
     let usage = Usage { env: svc.env.clone(), worktree: norm_path(&svc.worktree), short: short.clone() };
-    if let Err(e) = entry.launch(&inner.terms, &eff.cmd, &steps, &eff.cwd, outcome_tx.clone(), usage).await {
-        entry.logs.push(e.clone());
-        entry.logs.flush();
-        crash_early(&entry, &outcome_tx, &short, e);
-        return;
+    let cancelled = || *entry.epoch_tx.borrow() != epoch;
+    let start = Start { cmd: &eff.cmd, cwd: &eff.cwd, install, outcome_tx: outcome_tx.clone(), usage, port_unchecked: svc.def.change_port == Some(false), cancelled: &cancelled };
+    match entry.launch(&inner.terms, start).await {
+        Ok(true) => {}
+        Ok(false) => return stopped_early(&entry, &outcome_tx, short),
+        Err(_) if cancelled() => return stopped_early(&entry, &outcome_tx, short),
+        Err(e) => {
+            entry.logs.push(e.clone());
+            entry.logs.flush();
+            crash_early(&entry, &outcome_tx, &short, e);
+            return;
+        }
     }
     // a stop that raced with the typing
     if *entry.epoch_tx.borrow() != epoch {
@@ -466,6 +547,7 @@ impl Supervisor {
                 terms,
                 entries: Mutex::new(HashMap::new()),
                 start_lock: Mutex::new(()),
+                installing: Mutex::new(HashMap::new()),
                 plan_lock: Mutex::new(()),
                 switching: Mutex::new(Default::default()),
                 git_busy: Mutex::new(Default::default()),
@@ -762,6 +844,8 @@ impl Supervisor {
         // a service that is up (or on its way) gets Ctrl+C in its terminal; the shell stays
         if entry.status().is_active() && entry.has_run() {
             entry.stop_run(&self.inner.terms).await?;
+        } else if !entry.is_active() {
+            entry.clear_the_way().await;
         }
         wait_inactive(&entry, STOP_WAIT).await
     }

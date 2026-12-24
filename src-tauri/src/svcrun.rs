@@ -14,7 +14,7 @@
 use crate::envs::EffectiveService;
 use crate::events::{Event, ServiceStatusEvent, SharedSink};
 use crate::model::{ServiceRuntime, ServiceStatus};
-use crate::prepare::PrepareStep;
+use crate::prepare::{Installs, PrepareStep};
 use crate::process::logbuf::{LogSink, LOG_CAP};
 use crate::process::osc::Osc;
 use crate::process::procs::{self, Seen};
@@ -33,6 +33,8 @@ use tokio::sync::{mpsc, oneshot, watch};
 
 /// How long Ctrl+C gets before the process tree below the shell is ended.
 pub const STOP_GRACE: Duration = Duration::from_secs(5);
+/// A start that prints nothing but computes (a compiler or a linker at one big piece) is given this many times the ready timeout.
+const BUSY_FACTOR: u32 = 10;
 /// The exit code of the `else` branch of a command line that installs first: the install failed.
 pub const INSTALL_FAILED: i32 = 97;
 /// How long a command that the user ran by hand (in a service without a port) has to run before it counts as the service.
@@ -55,6 +57,31 @@ pub(crate) struct Usage {
     pub short: String,
 }
 
+/// The dependencies that are installed in the same line before the service starts.
+pub(crate) struct Install {
+    pub steps: Vec<PrepareStep>,
+    pub cwd: PathBuf,
+    pub worktree: PathBuf,
+    pub memory: Installs,
+    /// The turns of the directories that are installed into: nobody else installs there until this value is dropped, which
+    /// happens when the install has finished and also however else the run ends.
+    pub _turns: Vec<tokio::sync::OwnedMutexGuard<()>>,
+}
+
+/// What `launch` types and what belongs to that run.
+pub(crate) struct Start<'a> {
+    /// The command Kovra assembled.
+    pub cmd: &'a str,
+    pub cwd: &'a str,
+    pub install: Option<Install>,
+    pub outcome_tx: watch::Sender<Outcome>,
+    pub usage: Usage,
+    /// Nobody looked whether the service's port is free (Kovra was told to leave the port alone).
+    pub port_unchecked: bool,
+    /// The start was stopped in the meantime.
+    pub cancelled: &'a (dyn Fn() -> bool + Sync),
+}
+
 /// One command that runs (or is about to run) in the shell of a service.
 pub(crate) struct Run {
     /// Kovra typed it (a start); otherwise the user did.
@@ -66,10 +93,16 @@ pub(crate) struct Run {
     pub confirmed: bool,
     pub ready: bool,
     pub port_seen: bool,
-    pub prepared: bool,
+    /// The dependencies are being installed: the service itself has not begun. The line [`installed_mark`] ends it.
+    pub install: Option<Install>,
+    pub mark: &'static str,
     pub stopping: bool,
     pub timed_out: bool,
+    /// When the service's own command began (after the install).
     pub started: Instant,
+    /// Another program was listening on the service's port before the run began. As long as only that one listens, the service
+    /// is not up.
+    pub port_before: Option<Seen>,
     pub busy_since: Option<Instant>,
     pub ready_rx: Option<oneshot::Receiver<()>>,
     pub outcome_tx: Option<watch::Sender<Outcome>>,
@@ -109,6 +142,19 @@ pub(crate) struct ShState {
     pub pending_cmd: Option<String>,
     /// Everything that ran below the shell during the run (a child whose parent has gone is still part of the service).
     pub known: Vec<Seen>,
+    /// What was below the shell before the run began and is no part of it: the real shell behind Git Bash's `bash.exe`, and what
+    /// the user left running in the background of this terminal.
+    pub before: Vec<Seen>,
+    /// Look once at what is below the shell while its prompt is shown (that is the next `before`).
+    pub survey: bool,
+    /// What the last run of the service left behind when it ended. See [`Entry::end_leftovers`].
+    pub left: Vec<Seen>,
+    /// The command that ended last was the service: what the next look finds was left by it.
+    pub left_open: bool,
+    /// The end of a command whose install has not been reported as finished yet: its mark may still be on the way.
+    pub held_end: Option<Option<i32>>,
+    /// When the processes of the run last used a good part of a processor.
+    pub busy_at: Option<Instant>,
     pub custom: Option<String>,
     pub port: Option<u16>,
     pub ready_re: Option<Regex>,
@@ -130,6 +176,10 @@ pub(crate) struct Entry {
     pub outcome: Mutex<Option<watch::Receiver<Outcome>>>,
     pub usage: Mutex<Option<Usage>>,
     pub sh: Mutex<ShState>,
+    /// One shell is made at a time.
+    making_shell: tokio::sync::Mutex<()>,
+    /// One start or stop works in the shell at a time.
+    turn: tokio::sync::Mutex<()>,
 }
 
 /// What decides the status when a command ends.
@@ -140,7 +190,8 @@ pub(crate) struct ExitFacts {
     pub interrupted: bool,
     pub ready: bool,
     pub port_seen: bool,
-    pub prepared: bool,
+    /// It ended before the dependencies were installed.
+    pub installing: bool,
     pub timed_out: bool,
     /// The shell itself ended.
     pub shell_gone: bool,
@@ -193,7 +244,7 @@ pub(crate) fn verdict(f: ExitFacts) -> Verdict {
     if f.interrupted || f.shell_gone || ctrl_c {
         return Verdict { status: ServiceStatus::Stopped, exit_code: None, reason: None };
     }
-    if f.prepared && code == Some(INSTALL_FAILED) {
+    if f.installing {
         return Verdict { status: ServiceStatus::Crashed, exit_code: code, reason: Some(tr!("依赖安装失败", "Installing dependencies failed").into()) };
     }
     if let Some(c) = code
@@ -299,11 +350,18 @@ fn native_program(family: Family, cwd: &str, cmd: &str) -> String {
     cmd.to_string()
 }
 
+/// The line that says the install is over and the service begins. It is printed by the typed line itself (between the two), so
+/// Kovra knows when without a second command, in every shell.
+pub fn installed_mark() -> &'static str {
+    tr!("[Kovra] 依赖已安装，开始启动服务", "[Kovra] Dependencies installed, starting the service")
+}
+
 /// The line to type for `start`, preceded by what has to be installed (each step only when the one before succeeded).
 ///
 /// * PowerShell 5 has no `&&`: `npm install; if ($?) { npm run dev } else { cmd /c exit 97 }`
 /// * cmd and bash use `&&`.
 ///
+/// Between the install and the start it prints [`installed_mark`].
 /// A step that runs in another directory than the service (a workspace root) changes there and back.
 pub fn compose_line(shell_id: &str, cwd: &str, steps: &[PrepareStep], start: &str) -> String {
     let start = native_program(shell_family(shell_id), cwd, start.trim());
@@ -312,6 +370,7 @@ pub fn compose_line(shell_id: &str, cwd: &str, steps: &[PrepareStep], start: &st
         Family::PowerShell => {
             let start = ps_args(&start);
             let start = if start.starts_with('"') { format!("& {start}") } else { start };
+            let start = if steps.is_empty() { start } else { format!("{}; {start}", ps_quote(installed_mark())) };
             fn chain(steps: &[PrepareStep], cwd: &str, start: &str, here: &dyn Fn(&std::path::Path) -> bool, at: &str) -> String {
                 let Some((s, rest)) = steps.split_first() else {
                     return if at == cwd { start.to_string() } else { format!("Set-Location -LiteralPath {}; {start}", ps_quote(cwd)) };
@@ -349,6 +408,10 @@ pub fn compose_line(shell_id: &str, cwd: &str, steps: &[PrepareStep], start: &st
             }
             if at != cwd {
                 parts.push(cd(cwd));
+            }
+            if !steps.is_empty() {
+                let quote = if matches!(shell_family(shell_id), Family::Cmd) { "" } else { "'" };
+                parts.push(format!("echo {quote}{}{quote}", installed_mark()));
             }
             parts.push(start);
             parts.join(" && ")
@@ -400,6 +463,8 @@ impl Entry {
             outcome: Mutex::new(None),
             usage: Mutex::new(None),
             sh: Mutex::new(ShState::default()),
+            making_shell: Default::default(),
+            turn: Default::default(),
         })
     }
 
@@ -436,8 +501,9 @@ impl Entry {
         });
     }
 
+    /// A start is on its way: its outcome is open, and there is still someone who will tell it.
     pub fn pending(&self) -> bool {
-        self.outcome.lock().unwrap().as_ref().map(|rx| matches!(&*rx.borrow(), Outcome::Pending)).unwrap_or(false)
+        self.outcome.lock().unwrap().as_ref().is_some_and(|rx| matches!(&*rx.borrow(), Outcome::Pending) && rx.has_changed().is_ok())
     }
 
     /// Running, starting, or queued and waiting for its dependencies.
@@ -485,6 +551,8 @@ impl Entry {
         rebuild_if_stale: bool,
         ready_timeout: Duration,
     ) -> Result<String, String> {
+        // the page of the service and its start may ask at the same moment: the second one gets the shell of the first
+        let _one = self.making_shell.lock().await;
         let sig = env_signature(eff, shell.id);
         let need_stop = {
             let g = self.sh.lock().unwrap();
@@ -511,6 +579,8 @@ impl Entry {
             }
         };
         if let Some(t) = old {
+            // (it ended a moment ago and its monitor has not said so yet: what ran in it is over)
+            self.finish_run(None, true);
             // the old shell goes first; its monitor sees the id is no longer the current one and lets it be
             self.sh.lock().unwrap().term = None;
             terms.close(&t);
@@ -536,7 +606,7 @@ impl Entry {
         self.logs.begin(Some(&log_path), LOG_CAP);
         {
             let mut g = self.sh.lock().unwrap();
-            let (custom, port, ready_re) = (g.custom.take(), g.port, g.ready_re.take());
+            let (custom, port, ready_re, left) = (g.custom.take(), g.port, g.ready_re.take(), std::mem::take(&mut g.left));
             *g = ShState {
                 term: Some(info.id.clone()),
                 shell_id: shell.id.to_string(),
@@ -546,6 +616,7 @@ impl Entry {
                 custom,
                 port,
                 ready_re,
+                left,
                 ready_timeout,
                 ..Default::default()
             };
@@ -560,9 +631,10 @@ impl Entry {
 
     /// Wait for the prompt of a shell that has just started (with the integration: its first prompt; without: output that has
     /// gone quiet). Gives up after `max` and lets the input queue up in the console.
-    pub async fn wait_idle(&self, max: Duration) {
+    /// (`cancelled`: the wait is pointless now.)
+    async fn wait_idle(&self, max: Duration, cancelled: &(dyn Fn() -> bool + Sync)) {
         let end = Instant::now() + max;
-        while Instant::now() < end {
+        while Instant::now() < end && !cancelled() {
             {
                 let g = self.sh.lock().unwrap();
                 if g.term.is_none() {
@@ -639,9 +711,11 @@ impl Entry {
                 // in the terminal (opening the 终端 tab of a service that is not started must not fill 日志 with prompts). Without the
                 // integration a command typed by hand is not seen, so after the first start everything is kept, as before.
                 let mut lines = lines;
+                let installed;
                 {
                     let mut g = self.sh.lock().unwrap();
-                    let keep = g.run.is_some() || (g.ran && !g.integrated);
+                    installed = g.run.as_ref().is_some_and(|r| r.install.is_some() && lines.iter().any(|l| l.trim() == r.mark));
+                    let keep = (g.run.is_some() && g.held_end.is_none()) || (g.ran && !g.integrated);
                     let late = !keep && g.ended_at.is_some_and(|t| t.elapsed() < LATE_OUTPUT);
                     if keep {
                         lines.retain(|l| {
@@ -681,6 +755,9 @@ impl Entry {
                 for l in lines {
                     self.logs.push(l);
                 }
+                if installed {
+                    self.install_finished();
+                }
             }
             TermNote::Input(d) => {
                 if d.contains('\x03') {
@@ -695,6 +772,23 @@ impl Entry {
         }
     }
 
+    /// The dependencies are installed: the time to become ready starts now, and whoever waits to install into the same
+    /// directory goes on.
+    fn install_finished(&self) {
+        let (install, held) = {
+            let mut g = self.sh.lock().unwrap();
+            let Some(r) = g.run.as_mut() else { return };
+            let Some(i) = r.install.take() else { return };
+            r.started = Instant::now();
+            (i, g.held_end.take())
+        };
+        install.memory.finish(&install.steps, &install.cwd, &install.worktree);
+        drop(install);
+        if let Some(code) = held {
+            self.finish_run(code, false);
+        }
+    }
+
     fn on_osc(&self, o: Osc) {
         let mut g = self.sh.lock().unwrap();
         match o {
@@ -706,10 +800,16 @@ impl Entry {
                 }
                 g.integrated = true;
                 g.idle = true;
+                g.survey = true;
             }
             Osc::PromptEnd => {}
             Osc::CommandLine(t) => g.pending_cmd = Some(t),
             Osc::CommandStart => {
+                if let Some(code) = g.held_end.take() {
+                    drop(g);
+                    self.finish_run(code, false);
+                    g = self.sh.lock().unwrap();
+                }
                 g.idle = false;
                 g.ran = true;
                 g.ended_at = None;
@@ -736,7 +836,14 @@ impl Entry {
             }
             Osc::CommandEnd(code) => {
                 g.idle = true;
+                g.survey = true;
                 g.ended_at = Some(Instant::now());
+                // the console draws text later than it hands on this event: a command that failed at once can be over before the
+                // line in front of it says that the install worked. Wait for that line a moment (see `on_tick`).
+                if code != Some(INSTALL_FAILED) && g.run.as_ref().is_some_and(|r| r.install.is_some() && !r.stopping) {
+                    g.held_end = Some(code);
+                    return;
+                }
                 drop(g);
                 self.finish_run(code, false);
             }
@@ -750,13 +857,19 @@ impl Entry {
             let Some(mut run) = g.run.take() else { return };
             let interrupted = run.stopping || g.ctrl_c_at.is_some_and(|t| t.elapsed() < Duration::from_secs(30));
             g.ctrl_c_at = None;
-            g.known.clear();
+            g.held_end = None;
+            let known = std::mem::take(&mut g.known);
+            if run.promoted {
+                let new: Vec<Seen> = known.into_iter().filter(|k| !g.left.contains(k)).collect();
+                g.left.extend(new);
+            }
+            g.left_open = run.promoted;
             g.pending_cmd = None;
             // nothing to wait for (no port, no ready line): it was ready as soon as it ran, however short it ran
-            if run.confirmed && g.port.is_none() && g.ready_re.is_none() {
+            if run.confirmed && g.port.is_none() && g.ready_re.is_none() && run.install.is_none() {
                 run.ready = true;
             }
-            let facts = ExitFacts { code, interrupted, ready: run.ready, port_seen: run.port_seen, prepared: run.prepared, timed_out: run.timed_out, shell_gone };
+            let facts = ExitFacts { code, interrupted, ready: run.ready, port_seen: run.port_seen, installing: run.install.is_some(), timed_out: run.timed_out, shell_gone };
             run.ready_rx = None;
             (run, facts)
         };
@@ -769,6 +882,8 @@ impl Entry {
             return;
         }
         let v = verdict(facts);
+        // (a service without a port that did its work and ended is what the services waiting for it want)
+        let done = run.ready && v.status == ServiceStatus::Stopped && !facts.interrupted && !facts.shell_gone && v.exit_code == code;
         self.update(|r| {
             r.status = v.status;
             r.pid = None;
@@ -777,10 +892,15 @@ impl Entry {
             r.reason = v.reason;
             r.exited_at_ms = Some(crate::supervisor::now_ms());
         });
-        if let Some(tx) = run.outcome_tx.take()
-            && !run.ready
-        {
-            tx.send_replace(Outcome::Failed(crate::envs::short_of(&self.key)));
+        // whoever waits for this start learns that it is over, also when it ended before it was ever seen running
+        if let Some(tx) = run.outcome_tx.take() {
+            tx.send_if_modified(|o| {
+                let open = matches!(o, Outcome::Pending);
+                if open {
+                    *o = if done { Outcome::Ready } else { Outcome::Failed(crate::envs::short_of(&self.key)) };
+                }
+                open
+            });
         }
     }
 
@@ -843,6 +963,10 @@ impl Entry {
             g.sampled = Some(Instant::now());
             g.sampler.feed(Instant::now(), &readings)
         };
+        // half a processor or more: something is being computed, also when nothing is printed
+        if cpu.is_some_and(|c| c / 100.0 * stats::cpus() as f64 >= 0.5) {
+            self.sh.lock().unwrap().busy_at = Some(Instant::now());
+        }
         let cpu = cpu.map(|c| (c * 10.0).round() / 10.0);
         let mem = (!readings.is_empty()).then_some(mem);
         let changed = {
@@ -863,11 +987,33 @@ impl Entry {
         }
         // 1. what runs below the shell. It is the only source of "a command runs" for a shell without the integration,
         //    and it is remembered for the stop (a child whose parent has gone is still part of the service).
-        let need_tree = {
-            let g = self.sh.lock().unwrap();
-            g.run.is_some() || !g.integrated
+        let (need_tree, survey, held) = {
+            let mut g = self.sh.lock().unwrap();
+            // (`mark` of an install that did not come: it did not succeed)
+            let held = g.held_end.filter(|_| g.ended_at.is_none_or(|t| t.elapsed() > LATE_OUTPUT));
+            (g.run.is_some() || !g.integrated, g.run.is_none() && g.idle && std::mem::take(&mut g.survey), held)
         };
-        let kids: Vec<Seen> = if need_tree {
+        if let Some(code) = held {
+            self.finish_run(code, false);
+            return;
+        }
+        if survey {
+            let (t, id) = (terms.clone(), tid.to_string());
+            let now = tokio::task::spawn_blocking(move || t.children(&id)).await.unwrap_or_default();
+            let mut g = self.sh.lock().unwrap();
+            if g.run.is_none() && g.idle && g.term.as_deref() == Some(tid) {
+                // started in the last moment of the run, too late for the look at the tree before
+                if std::mem::take(&mut g.left_open) {
+                    let late: Vec<Seen> = now.iter().filter(|s| !g.before.contains(s) && !g.left.contains(s)).copied().collect();
+                    g.left.extend(late);
+                }
+                g.before = now;
+            } else {
+                g.survey = true;
+            }
+            return;
+        }
+        let mut kids: Vec<Seen> = if need_tree {
             let (t, id) = (terms.clone(), tid.to_string());
             tokio::task::spawn_blocking(move || t.children(&id)).await.unwrap_or_default()
         } else {
@@ -879,6 +1025,7 @@ impl Entry {
         }
         let plain = {
             let mut g = self.sh.lock().unwrap();
+            kids.retain(|k| !g.before.contains(k));
             for k in &kids {
                 if !g.known.contains(k) {
                     g.known.push(*k);
@@ -940,6 +1087,14 @@ impl Entry {
             Some(p) if !asked => ready::port_open(p).await,
             _ => false,
         };
+        // somebody else had the port before the run began (Kovra was told not to change it, so nothing checked): as long as only that
+        // program listens there, it is not this service that is up
+        let before = self.sh.lock().unwrap().run.as_ref().and_then(|r| r.port_before);
+        if listening
+            && let (Some(p), Some(b)) = (port, before)
+        {
+            listening = tokio::task::spawn_blocking(move || crate::process::scan::listeners().into_iter().any(|l| l.port == p && (l.pid != b.pid || !procs::is_same(&b)))).await.unwrap_or(true);
+        }
         // A command the user typed counts as the service only when the listener is its own process (below this shell). Otherwise a
         // short command (the shell's start-up, `git status`) would become the service while another program (a dev server left by
         // VS Code or an AI tool) holds the port, and then "crash" as soon as it ended.
@@ -956,7 +1111,7 @@ impl Entry {
         //     port itself (written into it, or from its own config) is up all the same; that is observed, not guessed from its code.
         let waiting = {
             let g = self.sh.lock().unwrap();
-            g.port.is_some() && g.run.as_ref().is_some_and(|r| r.promoted && !r.ready && r.started.elapsed() > ELSEWHERE_AFTER)
+            g.port.is_some() && g.run.as_ref().is_some_and(|r| r.promoted && !r.ready && r.install.is_none() && r.started.elapsed() > ELSEWHERE_AFTER)
         };
         let mut elsewhere: Vec<u16> = vec![];
         if waiting && !listening && !kids.is_empty() {
@@ -969,6 +1124,8 @@ impl Entry {
             })
             .await
             .unwrap_or_default();
+            // (the configured port, but only on an address of the network and not on this machine's own)
+            listening = elsewhere.iter().any(|p| Some(*p) == port);
             elsewhere.retain(|p| Some(*p) != port);
         }
         // 3. ready, promoted to "the service", timed out
@@ -980,6 +1137,9 @@ impl Entry {
         {
             let mut g = self.sh.lock().unwrap();
             let (has_port, has_log, ready_timeout) = (g.port.is_some(), g.ready_re.is_some(), g.ready_timeout);
+            // the last sign of life: output, or work without output (a compiler at one big piece), the latter not for ever
+            let printed = g.last_output;
+            let alive = [printed, g.busy_at.filter(|_| printed.is_none_or(|t| t.elapsed() < ready_timeout * BUSY_FACTOR))].into_iter().flatten().max();
             let Some(r) = g.run.as_mut() else { return };
             if listening {
                 r.port_seen = true;
@@ -1002,14 +1162,15 @@ impl Entry {
             }
             if r.promoted {
                 if !r.ready {
-                    let ok = if has_log { false } else if has_port { r.port_seen || !elsewhere.is_empty() } else { r.confirmed };
+                    let ok = if has_log { false } else if has_port { r.port_seen || !elsewhere.is_empty() } else { r.confirmed && r.install.is_none() };
                     if ok {
                         r.ready = true;
                     }
                 }
                 // running means something runs below the shell (then its pid is known too)
                 up = r.ready && (!need_tree || have_kids);
-                if !r.ready && r.ours && r.started.elapsed() > ready_timeout {
+                // (never during the install: it takes as long as it takes, and killed half way it leaves half a folder)
+                if !r.ready && r.ours && r.install.is_none() && r.started.elapsed() > ready_timeout && alive.is_none_or(|t| t.elapsed() > ready_timeout) {
                     r.timed_out = true;
                     timed_out = true;
                 }
@@ -1046,40 +1207,95 @@ impl Entry {
                 tx.send_replace(Outcome::Ready);
             }
         }
+        if up {
+            // (its mark was not seen, but what comes after the install is running)
+            self.install_finished();
+        }
         if timed_out {
-            // too long without being ready: end the command, the verdict says "ready timeout"
+            // too long without being ready and without a sign of life: end the command, the verdict says "ready timeout"
             self.kill_below(terms, tid);
         }
     }
 
-    /// End everything that runs below the shell (the shell stays).
+    /// End everything the run started below the shell (the shell stays, and so does what was there before the run).
     pub(crate) fn kill_below(&self, terms: &Arc<TerminalManager>, tid: &str) {
-        let mut all = self.sh.lock().unwrap().known.clone();
+        let (mut all, before) = {
+            let g = self.sh.lock().unwrap();
+            (g.known.clone(), g.before.clone())
+        };
         for k in terms.children(tid) {
-            if !all.contains(&k) {
+            if !all.contains(&k) && !before.contains(&k) {
                 all.push(k);
             }
         }
         procs::kill_all(&all);
     }
 
+    /// End what the service's own last run left running: a child that does not get Ctrl+C (a process group of its own), or one
+    /// whose parent crashed. Without this it would keep the port, and nothing in Kovra could end it.
+    ///
+    /// Only what was started below this shell **during a run of the service** counts. What was there before the run, and what is
+    /// started in this terminal after it, is the user's and stays. So do the programs a run may start that are not part of it:
+    /// one with a window (the browser of `--open`, the editor a dev server opened a file in) and the build daemons other
+    /// services use as well, unless it is one of them that holds the service's port.
+    /// `grace`: how long they may take to end by themselves (right after a stop a child may still be shutting down; it has the
+    /// same time from the Ctrl+C on as everything else).
+    async fn end_leftovers(&self, grace: Duration) {
+        let (left, port) = {
+            let mut g = self.sh.lock().unwrap();
+            if g.run.is_some() {
+                return;
+            }
+            (std::mem::take(&mut g.left), g.port)
+        };
+        if left.is_empty() {
+            return;
+        }
+        let _ = tokio::task::spawn_blocking(move || {
+            let ended = |list: &[Seen], max: Duration| {
+                let end = Instant::now() + max;
+                while list.iter().any(procs::is_same) {
+                    if Instant::now() >= end {
+                        return false;
+                    }
+                    std::thread::sleep(Duration::from_millis(50));
+                }
+                true
+            };
+            let table = procs::snapshot();
+            let below = |s: &Seen| procs::descendants(s.pid, &table, &procs::start_time);
+            let holders: Vec<u32> = port.map(|p| crate::process::scan::listeners().into_iter().filter(|l| l.port == p).map(|l| l.pid).collect()).unwrap_or_default();
+            let windows = procs::with_windows();
+            let mut list: Vec<Seen> = left.into_iter().filter(procs::is_same).collect();
+            let stay: Vec<Seen> = list.iter().filter(|s| !holders.contains(&s.pid) && (windows.contains(&s.pid) || shared_daemon(s.pid, &table))).copied().collect();
+            for s in &stay {
+                // (a daemon runs the service's own program below itself: only the windowed ones keep what is below them)
+                let keep = if windows.contains(&s.pid) { below(s) } else { vec![] };
+                list.retain(|x| x != s && (!keep.contains(x) || holders.contains(&x.pid)));
+            }
+            if ended(&list, grace) {
+                return;
+            }
+            let more: Vec<Seen> = list.iter().flat_map(&below).filter(|x| !list.contains(x) && !stay.contains(x)).collect();
+            list.extend(more);
+            procs::kill_all(&list);
+            ended(&list, Duration::from_secs(2));
+        })
+        .await;
+    }
+
     // ---- start and stop ----
 
-    /// Type the start command into the shell: `steps` (dependencies to install first) and then `default_cmd`, or the
+    /// Type the start command into the shell: what has to be installed first and then `cmd`, or the
     /// command the user made the current one. The monitor takes it from there.
-    pub async fn launch(
-        self: &Arc<Self>,
-        terms: &Arc<TerminalManager>,
-        default_cmd: &str,
-        steps: &[PrepareStep],
-        cwd: &str,
-        outcome_tx: watch::Sender<Outcome>,
-        usage: Usage,
-    ) -> Result<(), String> {
+    /// `Ok(false)`: the start was stopped before anything was typed.
+    pub async fn launch(self: &Arc<Self>, terms: &Arc<TerminalManager>, start: Start<'_>) -> Result<bool, String> {
+        let Start { cmd: default_cmd, cwd, install, outcome_tx, usage, port_unchecked, cancelled } = start;
+        let _turn = self.turn.lock().await;
         let Some(tid) = self.term_id() else { return Err(tr!("终端不存在", "The terminal does not exist").into()) };
         // something the user is running in there: it has to end first
         if self.has_run() {
-            self.stop_run(terms).await?;
+            self.end_run(terms).await?;
         }
         // cmd that still waits for the answer about a batch job: the command would be taken for the answer
         if !self.sh.lock().unwrap().launched_integrated && self.sh.lock().unwrap().tail.contains("(Y/N)") {
@@ -1087,16 +1303,33 @@ impl Entry {
             let _ = terms.write(&tid, "Y\r");
             tokio::time::sleep(Duration::from_millis(500)).await;
         }
-        self.wait_idle(Duration::from_secs(12)).await;
+        self.wait_idle(Duration::from_secs(12), cancelled).await;
+        // what is there now is not part of the run: neither what runs below the shell, nor who listens on the port
+        let (t, id, port) = (terms.clone(), tid.clone(), self.sh.lock().unwrap().port.filter(|_| port_unchecked));
+        let (before, holder) = tokio::task::spawn_blocking(move || {
+            let holder = port.and_then(ready::listener_of).filter(|(_, name)| !forwards_ports(name));
+            (t.children(&id), holder.and_then(|(pid, name)| procs::start_time(pid).map(|started| (Seen { pid, started }, name))))
+        })
+        .await
+        .unwrap_or_default();
         let line = {
             let mut g = self.sh.lock().unwrap();
+            // (checked under the lock: a stop that comes later finds the run)
+            if cancelled() {
+                return Ok(false);
+            }
             if g.term.as_deref() != Some(tid.as_str()) {
                 return Err(tr!("终端已经关闭", "The terminal is closed").into());
             }
             let cmd = g.custom.clone().unwrap_or_else(|| default_cmd.trim().to_string());
-            let line = compose_line(&g.shell_id, cwd, steps, &cmd);
+            let line = compose_line(&g.shell_id, cwd, install.as_ref().map(|i| i.steps.as_slice()).unwrap_or_default(), &cmd);
             let mut run = Run::new(true, cmd.clone());
-            run.prepared = !steps.is_empty();
+            if let Some(i) = &install {
+                i.memory.begin(&i.steps);
+            }
+            run.install = install;
+            run.mark = installed_mark();
+            run.port_before = holder.as_ref().map(|(s, _)| *s);
             run.ready_rx = g.ready_re.clone().map(|re| self.logs.arm_ready(re));
             run.outcome_tx = Some(outcome_tx);
             g.run = Some(run);
@@ -1104,6 +1337,9 @@ impl Entry {
             g.log_blank = true;
             g.idle = false;
             g.known.clear();
+            g.before = before;
+            g.held_end = None;
+            g.busy_at = None;
             g.ctrl_c_at = None;
             g.pending_cmd = None;
             line
@@ -1128,12 +1364,41 @@ impl Entry {
             self.logs.disarm_ready();
             return Err(e);
         }
+        if let (Some(p), Some((s, name))) = (port, holder) {
+            self.logs.push(trf!("[Kovra] 端口 {p} 正被 {name}（PID {}）占用，它不是这个服务。等服务自己监听了才算运行中。", "[Kovra] Port {p} is held by {name} (PID {}), which is not this service. The service counts as running once it listens itself.", s.pid));
+        }
+        Ok(true)
+    }
+
+    /// Stop what runs in the shell, and end what the service left running (also when it is not running any more).
+    pub async fn stop_run(&self, terms: &Arc<TerminalManager>) -> Result<(), String> {
+        let _turn = self.turn.lock().await;
+        let begun = Instant::now();
+        let ours = self.sh.lock().unwrap().run.as_ref().is_some_and(|r| r.promoted);
+        self.end_run(terms).await?;
+        if ours && let Some(tid) = self.term_id() {
+            // what started in the last moment of the run has not been seen yet
+            let (t, id) = (terms.clone(), tid.clone());
+            let now = tokio::task::spawn_blocking(move || t.children(&id)).await.unwrap_or_default();
+            let mut g = self.sh.lock().unwrap();
+            if g.run.is_none() && std::mem::take(&mut g.left_open) {
+                let late: Vec<Seen> = now.iter().filter(|s| !g.before.contains(s) && !g.left.contains(s)).copied().collect();
+                g.left.extend(late);
+            }
+        }
+        self.end_leftovers(if ours { STOP_GRACE.saturating_sub(begun.elapsed()) } else { Duration::ZERO }).await;
         Ok(())
+    }
+
+    /// End what the last run left behind, before the next one looks at its port.
+    pub async fn clear_the_way(&self) {
+        let _turn = self.turn.lock().await;
+        self.end_leftovers(Duration::ZERO).await;
     }
 
     /// Stop what runs in the shell: Ctrl+C, and when it has not ended after the grace period, everything below the shell. The
     /// shell stays, back at its prompt, and the user can type the next command.
-    pub async fn stop_run(&self, terms: &Arc<TerminalManager>) -> Result<(), String> {
+    async fn end_run(&self, terms: &Arc<TerminalManager>) -> Result<(), String> {
         let (tid, integrated) = {
             let mut g = self.sh.lock().unwrap();
             let Some(tid) = g.term.clone() else { return Ok(()) };
@@ -1190,15 +1455,33 @@ impl Run {
             confirmed: false,
             ready: false,
             port_seen: false,
-            prepared: false,
+            install: None,
+            mark: "",
             stopping: false,
             timed_out: false,
             started: Instant::now(),
+            port_before: None,
             busy_since: None,
             ready_rx: None,
             outcome_tx: None,
         }
     }
+}
+
+/// A program that listens on behalf of containers and virtual machines: it has the port of a service that runs in one, and also
+/// had it when the container was up before.
+fn forwards_ports(name: &str) -> bool {
+    let n = name.to_ascii_lowercase();
+    ["docker", "wslrelay", "vpnkit", "podman", "gvproxy", "rancher", "rootlesskit", "colima", "limactl", "orbstack"].iter().any(|p| n.contains(p))
+}
+
+/// A build daemon: started by the first build that needs it, and then used by the builds of other services and of an IDE too.
+fn shared_daemon(pid: u32, table: &[procs::ProcInfo]) -> bool {
+    let name = table.iter().find(|p| p.pid == pid).map(|p| p.name.to_ascii_lowercase()).unwrap_or_default();
+    if ["adb", "watchman"].iter().any(|n| name.trim_end_matches(".exe") == *n) {
+        return true;
+    }
+    name.starts_with("java") && crate::process::scan::detail(pid).cmdline.is_some_and(|c| ["GradleDaemon", "KotlinCompileDaemon"].iter().any(|n| c.contains(n)))
 }
 
 /// Text of an output chunk without escape sequences (only what is needed to see a prompt that has no line break).
