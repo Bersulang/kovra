@@ -1336,7 +1336,7 @@ impl Entry {
             self.end_run(terms).await?;
         }
         // cmd that still waits for the answer about a batch job: the command would be taken for the answer
-        if !self.sh.lock().unwrap().launched_integrated && self.sh.lock().unwrap().tail.contains("(Y/N)") {
+        if !self.sh.lock().unwrap().launched_integrated && asks_yes_no(&self.sh.lock().unwrap().tail) {
             self.sh.lock().unwrap().tail.clear();
             let _ = terms.write(&tid, "Y\r");
             tokio::time::sleep(Duration::from_millis(500)).await;
@@ -1449,27 +1449,41 @@ impl Entry {
         };
         let _ = terms.write(&tid, "\x03");
         let begun = Instant::now();
-        let (mut answered, mut killed) = (false, false);
+        let (mut answered, mut killed) = (None::<Instant>, false);
         loop {
-            if !self.has_run() {
-                // cmd: the program may be gone before the question about the batch job is on the screen
-                if !integrated && !answered && begun.elapsed() < Duration::from_millis(1500) {
-                    if self.sh.lock().unwrap().tail.contains("(Y/N)") {
-                        let _ = terms.write(&tid, "Y\r");
-                        tokio::time::sleep(Duration::from_millis(400)).await;
-                        return Ok(());
+            if !integrated && begun.elapsed() < STOP_GRACE * 2 {
+                let ask = {
+                    let mut g = self.sh.lock().unwrap();
+                    // cmd throws away what was typed before it began to read the answer: without an echo it did not get it
+                    let lost = answered.is_some_and(|t| t.elapsed() > Duration::from_millis(500)) && g.tail.is_empty();
+                    let ask = lost || (answered.is_none() && asks_yes_no(&g.tail));
+                    if ask {
+                        g.tail.clear();
                     }
+                    ask
+                };
+                if ask {
+                    // cmd asks whether to end the batch job (npm is a .cmd file): yes
+                    answered = Some(Instant::now());
+                    let _ = terms.write(&tid, "Y\r");
+                }
+            }
+            if !self.has_run() {
+                // cmd: the program may be gone before the question about the batch job is on the screen, and what is typed before
+                // the prompt is back is taken for the answer or thrown away
+                let back = {
+                    let g = self.sh.lock().unwrap();
+                    // (a prompt of the user's own need not end like the usual one: then it is what stays on the screen)
+                    let other = !g.tail.trim_matches(['^', 'C', ' ']).is_empty() && g.last_output.is_some_and(|t| t.elapsed() > Duration::from_millis(1500));
+                    g.tail.trim_end().ends_with('>') || other
+                };
+                if !integrated && !back && answered.unwrap_or(begun).elapsed() < STOP_GRACE {
                     tokio::time::sleep(Duration::from_millis(60)).await;
                     continue;
                 }
                 return Ok(());
             }
             let el = begun.elapsed();
-            if !integrated && !answered && self.sh.lock().unwrap().tail.contains("(Y/N)") {
-                // cmd asks whether to end the batch job (npm is a .cmd file): yes
-                answered = true;
-                let _ = terms.write(&tid, "Y\r");
-            }
             if el > STOP_GRACE && !killed {
                 killed = true;
                 self.kill_below(terms, &tid);
@@ -1520,6 +1534,11 @@ fn shared_daemon(pid: u32, table: &[procs::ProcInfo]) -> bool {
         return true;
     }
     name.starts_with("java") && crate::process::scan::detail(pid).cmdline.is_some_and(|c| ["GradleDaemon", "KotlinCompileDaemon"].iter().any(|n| c.contains(n)))
+}
+
+/// cmd waits for the answer to "Terminate batch job (Y/N)?". (The text can arrive in pieces, which `tail` keeps apart with a space.)
+fn asks_yes_no(tail: &str) -> bool {
+    tail.replace(' ', "").contains("(Y/N)")
 }
 
 /// Text of an output chunk without escape sequences (only what is needed to see a prompt that has no line break).
