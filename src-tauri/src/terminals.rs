@@ -217,6 +217,10 @@ impl TerminalManager {
             }),
         }
         cmd.cwd(&req.cwd);
+        #[cfg(unix)]
+        for (k, v) in unix_defaults(&|n| std::env::var(n).ok()) {
+            cmd.env(k, v);
+        }
         for (k, v) in &req.env {
             cmd.env(k, v);
         }
@@ -436,6 +440,19 @@ fn kill(t: &Term) {
     let _ = t.killer.lock().unwrap().kill();
 }
 
+/// What a terminal needs to know about itself and an app opened from the Finder does not have: which terminal it is (`clear`,
+/// `less`, `vim` and the line editor of the shell ask), and that text is UTF-8 when no language is set at all.
+#[cfg(unix)]
+fn unix_defaults(sys: &dyn Fn(&str) -> Option<String>) -> Vec<(&'static str, &'static str)> {
+    let set = |n: &str| sys(n).is_some_and(|v| !v.is_empty());
+    // (always these two: they describe Kovra's terminal, whatever Kovra itself was started from)
+    let mut out = vec![("TERM", "xterm-256color"), ("COLORTERM", "truecolor")];
+    if !["LC_ALL", "LC_CTYPE", "LANG"].iter().any(|n| set(n)) {
+        out.push(("LANG", if cfg!(target_os = "macos") { "en_US.UTF-8" } else { "C.UTF-8" }));
+    }
+    out
+}
+
 /// The variables of a service's shell: its final environment (ports, addresses of other services, extra variables, the
 /// encoding and colour defaults).
 pub fn service_env(s: &EffectiveService) -> Vec<(String, String)> {
@@ -470,6 +487,16 @@ mod tests {
         let mut bad = vec![b'a', 0xFF, b'b'];
         assert_eq!(take_utf8(&mut bad), "a\u{FFFD}b");
         assert!(bad.is_empty());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_terminal_says_what_it_is_and_uses_utf8_when_no_language_is_set() {
+        let none = unix_defaults(&|_| None);
+        assert!(none.contains(&("TERM", "xterm-256color")) && none.iter().any(|(k, v)| *k == "LANG" && v.ends_with("UTF-8")), "{none:?}");
+        let chosen = unix_defaults(&|n| (n == "LANG").then(|| "de_DE.UTF-8".to_string()));
+        assert!(!chosen.iter().any(|(k, _)| *k == "LANG"), "the user's own language stays: {chosen:?}");
+        assert!(unix_defaults(&|n| (n == "LANG").then(String::new)).iter().any(|(k, _)| *k == "LANG"), "an empty one is none");
     }
 
     fn svc(repo: &str, service: &str, worktree: &str, env: &[(&str, &str, VarSource)]) -> EffectiveService {
