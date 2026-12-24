@@ -476,6 +476,9 @@ function patchView(view: EnvironmentsView, ev: ServiceStatusEvent): Environments
 
 const msg = (e: unknown) => String(e instanceof Error ? e.message : e);
 
+/** What a read that repeats in the background fails with at the moment, by what is read. */
+const failing = new Map<string, string>();
+
 /** The terminals of services that are being asked for: a second request waits for the first one instead of opening another shell. */
 const ensuring = new Map<string, Promise<string | null>>();
 
@@ -525,6 +528,14 @@ export const useStore = create<State>((set, get) => {
       get().notify(msg(e), "error");
       return false;
     }
+  };
+
+  /** A read in the background failed: the same message is shown once, until the read works again or fails with another one. */
+  const readFailed = (what: string, e: unknown) => {
+    const text = msg(e);
+    const known = [...failing.values()].includes(text);
+    failing.set(what, text);
+    if (!known) get().notify(text, "error");
   };
 
   /** Leave the page on screen, unless `stays` says that it is still the one shown afterwards (nothing is lost then, nothing is asked). */
@@ -670,7 +681,8 @@ export const useStore = create<State>((set, get) => {
       const st = get();
       const hit = allRows().find((r) => r.s.key === key);
       if (!hit || hit.s.status !== "crashed") return;
-      if (st.selectedEnv && st.sel[st.selectedEnv] === `s:${key}`) return;
+      // (a page of Git, the logs or the external processes covers the service's own page: it does not say so then)
+      if (shownPage() === `s:${key}`) return;
       const last = logStore.lastError(key)?.text.trim();
       const blocked = hit.all.filter((d) => d.blocked_by === `${hit.s.repo}/${hit.s.service}`).map((d) => d.key);
       st.notify(t("{serviceLabel} 已崩溃", { serviceLabel: serviceLabel(hit.s, hit.all) }), "crash", { label: t("重启"), fn: () => void get().restartCrashed(key, blocked) }, { detail: last || hit.s.reason || undefined, life: 12_000 });
@@ -903,6 +915,7 @@ export const useStore = create<State>((set, get) => {
     async reloadProjects() {
       try {
         const projects = await api.listProjects();
+        failing.delete("projects");
         set({ projects });
         const cur = get().projectId;
         if (cur && !projects.some((p) => p.id === cur)) {
@@ -910,7 +923,7 @@ export const useStore = create<State>((set, get) => {
           else set({ projectId: null, view: null, selectedEnv: null });
         }
       } catch (e) {
-        get().notify(msg(e), "error");
+        readFailed("projects", e);
       }
     },
 
@@ -926,6 +939,7 @@ export const useStore = create<State>((set, get) => {
       try {
         const view = await api.getEnvironments(id);
         if (get().projectId !== id) return;
+        failing.delete("environments");
         const want = get().selectedEnv ?? params.get("env") ?? lsGet(`kovra.env.${id}`);
         const env = view.environments.find((e) => e.id === want) ?? view.environments[0];
         const cur = get().view;
@@ -938,7 +952,7 @@ export const useStore = create<State>((set, get) => {
         await Promise.all(view.environments.map((e) => syncLogs(e)));
         if (env) ensureSelection(env);
       } catch (e) {
-        get().notify(msg(e), "error");
+        readFailed("environments", e);
       }
     },
 

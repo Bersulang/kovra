@@ -8097,6 +8097,70 @@ try {
     ok((await form.count()) === 0, "放弃修改 opens it");
   });
 
+  // ---- a crash that nobody would see; reads that keep failing; a data file that cannot be read --------------------------
+  await section(async () => {
+    const pg = await open("env=682-login");
+    const toast = pg.locator('[data-testid="toasts"] [data-kind="crash"]');
+    for (const [nav, name] of [["nav-logs", "日志"], ["ext-entry", "外部进程"], ["git-entry", "Git"]]) {
+      await pg.goto(`${base}/?env=682-login&svc=web/web&platform=windows`);
+      await pg.getByTestId("svc-title").waitFor();
+      await sleep(pg, 300);
+      await pg.getByTestId(nav).click();
+      await sleep(pg, 200);
+      await pg.evaluate(() => window.__mockCrash("demo::682-login::web/web"));
+      await toast.waitFor({ timeout: 4000 }).catch(() => undefined);
+      ok((await toast.count()) === 1, `a service whose page is behind ${name} crashes: a toast says so`);
+    }
+    // the poll fails every 5 seconds: one message, until it works again or says something else
+    const errs = pg.locator('[data-testid="toasts"] [data-kind="error"]');
+    const poll = async (n = 3) => {
+      for (let i = 0; i < n; i++) {
+        await pg.evaluate(() => window.dispatchEvent(new Event("focus")));
+        await sleep(pg, 150);
+      }
+    };
+    await pg.goto(`${base}/?env=682-login&platform=windows`);
+    await sleep(pg, 900);
+    await pg.evaluate(() => (window.__mockFail = { get_environments: "解析 demo.yaml 失败：第一种" }));
+    await poll();
+    ok((await errs.count()) === 1, `the same failure is reported once (${await errs.count()})`);
+    await errs.first().getByRole("button", { name: "关闭提示" }).click();
+    await poll();
+    ok((await errs.count()) === 0, "and does not come back after it was closed");
+    await pg.evaluate(() => (window.__mockFail = { get_environments: "解析 demo.yaml 失败：第二种" }));
+    await poll();
+    ok((await errs.count()) === 1 && /第二种/.test(await text(errs)), "another message is news");
+    await pg.evaluate(() => (window.__mockFail = {}));
+    await poll(1);
+    await pg.evaluate(() => (window.__mockFail = { get_environments: "解析 demo.yaml 失败：第二种" }));
+    await poll();
+    ok((await errs.count()) === 2, "after it worked in between, the same one is reported again");
+
+    // at the start: what is wrong, the file, 重试
+    const ctx = await mkctx({ viewport: { width: 1200, height: 760 }, locale: "zh-CN" });
+    await ctx.addInitScript(() => (window.__mockFail = { list_projects: "解析 C:\\Users\\demo\\.kovra\\projects\\demo.yaml 失败：repos: invalid type at line 5 column 3" }));
+    const st = await ctx.newPage();
+    await st.goto(`${base}/?env=main&platform=windows`);
+    const fatal = st.getByTestId("fatal");
+    await fatal.waitFor();
+    ok(/无法读取数据/.test(await text(fatal)) && /demo\.yaml/.test(await text(fatal)), "a project file that cannot be read at the start: the message names it");
+    await fatal.getByRole("button", { name: "打开这个文件" }).click();
+    await st.getByText("已在 VS Code 中打开 demo.yaml:5").waitFor();
+    ok(true, "打开这个文件 opens it at the line of the error");
+    await fatal.getByRole("button", { name: "重试" }).click();
+    await sleep(st, 400);
+    ok((await fatal.count()) === 1, "重试 while it is still broken says so again");
+    await st.evaluate(() => (window.__mockFail = {}));
+    await fatal.getByRole("button", { name: "重试" }).click();
+    await svcRow(st, "web").waitFor();
+    ok((await fatal.count()) === 0, "once it is fixed 重试 starts normally");
+    await st.evaluate(() => (window.__mockFail = { list_projects: "没有权限" }));
+    await ctx.addInitScript(() => (window.__mockFail = { list_projects: "没有权限" }));
+    await st.reload();
+    await fatal.waitFor();
+    ok((await fatal.getByRole("button", { name: "打开这个文件" }).count()) === 0 && (await fatal.getByRole("button", { name: "重试" }).count()) === 1, "an error that names no file has 重试 only");
+  });
+
   // the search belongs to the terminal that is shown
   await section(async () => {
     const se = await open("env=pay-page&svc=web/web&renderer=dom");
