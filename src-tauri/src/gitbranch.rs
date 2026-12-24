@@ -1685,6 +1685,8 @@ pub struct CompareResult {
     /// What the current side is called (branch name or short hash).
     pub cur: String,
     pub x: String,
+    /// The commit the files are compared from (`HEAD...x`: where the two sides parted); `None` when that is `cur` itself.
+    pub base: Option<String>,
     /// Commits of `x` that the current branch lacks.
     pub only_x: Vec<GitCommit>,
     pub count_x: u32,
@@ -1737,6 +1739,7 @@ pub fn compare(dir: &str, x: &str) -> Result<CompareResult, String> {
     let (files, total_files, truncated) = files_of(dir, &[&format!("HEAD...{x}")])?;
     Ok(CompareResult {
         cur: short_label(dir),
+        base: read(dir, &["merge-base", "HEAD", &x]).ok().map(|s| s.trim().to_string()).filter(|s| !s.is_empty()),
         only_x: log_of(dir, &[&only_x_range, "--"]),
         count_x: count(dir, &only_x_range),
         only_cur: log_of(dir, &[&only_cur_range, "--"]),
@@ -1754,7 +1757,7 @@ pub fn compare_commits(dir: &str, a: &str, b: &str) -> Result<CompareResult, Str
     let (Some(ca), Some(cb)) = (commit_of(dir, &a), commit_of(dir, &b)) else { return Err(tr!("找不到所选的提交", "The selected commits can't be found").into()) };
     let (only_x, only_cur) = (format!("{ca}..{cb}"), format!("{cb}..{ca}"));
     let (files, total_files, truncated) = files_of(dir, &[&ca, &cb])?;
-    Ok(CompareResult { cur: short(&ca), x: short(&cb), only_x: log_of(dir, &[&only_x, "--"]), count_x: count(dir, &only_x), only_cur: log_of(dir, &[&only_cur, "--"]), count_cur: count(dir, &only_cur), files, total_files, truncated })
+    Ok(CompareResult { cur: short(&ca), x: short(&cb), base: None, only_x: log_of(dir, &[&only_x, "--"]), count_x: count(dir, &only_x), only_cur: log_of(dir, &[&only_cur, "--"]), count_cur: count(dir, &only_cur), files, total_files, truncated })
 }
 
 /// The files changed between two revisions (`from` `None`: the empty tree, for a root commit).

@@ -1160,6 +1160,8 @@ export interface GitPushOutcome {
 export interface GitCompareResult {
   cur: string;
   x: string;
+  /** the commit the files are compared from (where the two branches parted) */
+  base?: string | null;
   only_x: GitCommit[];
   count_x: number;
   only_cur: GitCommit[];

@@ -180,7 +180,7 @@ test("filters: what goes to git", () => {
   assert.equal(filterRequest({ ...emptyFilter(), preset: "1d" }).filter.since, "1 day ago");
   assert.equal(filterRequest({ ...emptyFilter(), preset: "30d" }).filter.since, "30 days ago");
   const c = filterRequest({ ...emptyFilter(), preset: "custom", from: "2026-11-01", to: "2026-11-05" }).filter;
-  assert.deepEqual([c.since, c.until], ["2026-11-01", "2026-11-05 23:59:59"], "the end date includes its whole day");
+  assert.deepEqual([c.since, c.until], ["2026-11-01 00:00:00", "2026-11-05 23:59:59"], "the first and the last day are whole days");
   assert.deepEqual(filterRequest({ ...emptyFilter(), preset: "custom", from: "2026-11-01" }).filter.until, null);
   assert.deepEqual(filterRequest({ ...emptyFilter(), branches: ["HEAD", "main"] }).filter.branches, ["HEAD", "main"], "HEAD with another ref stays a filter");
   // a custom range with an error is not applied

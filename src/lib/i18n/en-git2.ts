@@ -435,4 +435,6 @@ export const enGit2 = {
   "这个提交已经推送": "This commit was pushed",
   "{short} 的新消息": "New message for {short}",
   "焦点在一行上时：P 保留 · R 改消息 · E 停下来修改 · S 合并 · F 合并并丢掉消息 · D 删除 · Alt+↑/↓ 调整顺序。edit：变基停在那个提交上，改完在页顶的状态条里继续。": "On a row: P pick · R reword · E edit · S squash · F fixup · D drop · Alt+↑/↓ reorder. edit stops the rebase at that commit; continue from the bar at the top when done.",
+  "已复制 {n} 个路径": (v) => `Copied ${plural(v.n, "path")}`,
+  "{file} 的合并结果还没有应用，离开后会丢失。": "The merge result of {file} hasn't been applied; it's lost if you leave.",
 } satisfies Dict;

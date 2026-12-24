@@ -428,4 +428,5 @@ export const enGit1 = {
   "文件内容": "File content",
   "{name} 刚刚被别的程序改过，这一块没有还原。差异已经刷新，请再看一遍": "Another program just changed {name}, so this hunk wasn't reverted. The diff is up to date now; take another look",
   "{name} 在编辑期间被别的程序改过，没有保存，以免盖掉那些更改。先复制你写的内容，放弃修改，再在新的内容上改一次": "Another program changed {name} while you were editing. It wasn't saved, so as not to overwrite those changes. Copy your text, discard the edit, then make it again on the new content",
+  "{short}（{cur} 和 {x} 的共同祖先）": "{short} (common ancestor of {cur} and {x})",
 } satisfies Dict;

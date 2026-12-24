@@ -15,6 +15,8 @@ const msg = (e: unknown) => String(e instanceof Error ? e.message : e);
 
 interface Data {
   cur: string;
+  /** the commit where `<cur>` and `<x>` parted: the old side of the files of `<cur>...<x>` */
+  base?: string | null;
   only_x: GitCommit[];
   count_x: number;
   only_cur: GitCommit[];
@@ -119,7 +121,7 @@ export function GitCompare({ projectId, path, tab }: { projectId: string; path: 
   ];
   const single = worktree || commit;
   const curLabel = worktree ? t("工作区") : data.cur;
-  const left = worktree ? { rev: tab.x, label: xName } : commit ? { rev: `${tab.x}^`, label: `${xName}^` } : tab.kind === "commits" || tab.kind === "refs" ? { rev: tab.y ?? "", label: tab.kind === "refs" ? (tab.y ?? "") : data.cur } : { rev: "HEAD", label: curLabel };
+  const left = worktree ? { rev: tab.x, label: xName } : commit ? { rev: `${tab.x}^`, label: `${xName}^` } : tab.kind === "commits" || tab.kind === "refs" ? { rev: tab.y ?? "", label: tab.kind === "refs" ? (tab.y ?? "") : data.cur } : data.base ? { rev: data.base, label: t("{short}（{cur} 和 {x} 的共同祖先）", { short: data.base.slice(0, 7), cur: data.cur, x: xName }) } : { rev: "HEAD", label: curLabel };
   const right = worktree ? { rev: null as string | null, label: t("工作区") } : { rev: tab.x, label: xName };
   const files = (
     <>

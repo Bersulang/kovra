@@ -84,7 +84,7 @@ export function linearRange(commitsNewestFirst: { hash: string; parents: string[
 // the context menu
 // ---------------------------------------------------------------------------------------------
 
-export const opName = (op: string) => (op === "merge" ? t("合并") : op === "rebase" ? t("变基") : op === "cherry-pick" ? t("优选") : t("还原"));
+export const opName = (op: string) => (op === "merge" ? t("合并") : op === "rebase" ? t("变基") : op === "cherry-pick" ? t("优选") : op === "am" ? t("应用补丁") : t("还原"));
 
 export interface MenuEntry {
   id: string;
@@ -224,7 +224,8 @@ export function filterRequest(s: LogFilterState): { scope: "all" | "head"; filte
   const f: GitLogFilter = {
     branches: headOnly ? [] : e.branches,
     authors: e.authors,
-    since: e.preset === "custom" ? e.from || null : e.preset !== "none" ? `${DAYS[e.preset]} ${DAYS[e.preset] === 1 ? "day" : "days"} ago` : null,
+    // (git takes a date alone for that day at the present time of day)
+    since: e.preset === "custom" ? (e.from ? `${e.from} 00:00:00` : null) : e.preset !== "none" ? `${DAYS[e.preset]} ${DAYS[e.preset] === 1 ? "day" : "days"} ago` : null,
     until: e.preset === "custom" && e.to ? `${e.to} 23:59:59` : null,
     paths: e.paths,
   };

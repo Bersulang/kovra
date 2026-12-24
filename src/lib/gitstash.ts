@@ -35,6 +35,7 @@ export function sideNames(op: string | null, d: Pick<GitOpDetail, "target" | "br
   if (op === "rebase") return { ours: d?.target ?? t("变基的目标"), theirs: d?.applying ?? t("正在应用的提交"), note: t("变基时「我的」是正在变基到的分支，「他们的」是正在应用的提交（和 IDEA 一样，两边是反过来的）") };
   if (op === "cherry-pick") return { ours: cur, theirs: d?.applying ?? d?.target ?? t("被优选的提交"), note: null };
   if (op === "revert") return { ours: cur, theirs: t("还原 {p0}", { p0: d?.applying ?? d?.target ?? t("提交") }), note: null };
+  if (op === "am") return { ours: cur, theirs: d?.applying ?? t("要应用的补丁"), note: null };
   return { ours: cur, theirs: t("储藏"), note: null };
 }
 

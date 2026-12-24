@@ -72,7 +72,8 @@ const HlCtx = createContext<{ l: HlLine[] | null; r: HlLine[] | null }>({ l: nul
 function Text({ cell, tone, side }: { cell: Cell; tone: "add" | "del" | "ctx"; side: "l" | "r" }) {
   const segs = cell.segs;
   const hl = useContext(HlCtx)[side]?.[cell.no - 1];
-  const pieces = hl ? overlay(hl, segs) : null;
+  // (after a refresh the colours are those of the text before for a moment)
+  const pieces = hl && lineText(hl) === cell.text ? overlay(hl, segs) : null;
   const wordCls = tone === "add" ? "dw-add" : "dw-del";
   return (
     <>

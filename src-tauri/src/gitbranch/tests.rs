@@ -982,6 +982,11 @@ fn compare_lists_the_commits_each_side_has_alone_and_the_files() {
     let mut names: Vec<(&str, &str)> = c.files.iter().map(|f| (f.status.as_str(), f.path.as_str())).collect();
     names.sort();
     assert_eq!(names, vec![("A", "x.txt"), ("M", "a.txt")]);
+    // a file both sides changed: its diff starts from where they parted, like the list
+    commit(w.path(), "a.txt", &nine(&[(1, "M1")]), "main changes the same file");
+    let c = compare(&dir, "feature").unwrap();
+    let f = gitops::refs_diff(&dir, "a.txt", None, c.base.as_deref().unwrap(), Some("feature")).unwrap();
+    assert_eq!((f.old_text, f.new_text), (nine(&[]), nine(&[(5, "F5")])));
     assert!(c.files.iter().find(|f| f.path == "x.txt").unwrap().added == Some(1));
     assert!(!c.truncated && c.total_files == 2);
     // detached: the current side is the hash

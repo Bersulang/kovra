@@ -27,6 +27,8 @@ test("the names of the two sides follow the operation", () => {
   assert.match(r.note, /反过来/);
   assert.equal(sideNames("cherry-pick", { target: "abc", branch: "main", applying: "abc fix" }, "main").theirs, "abc fix");
   assert.equal(sideNames("revert", { target: "abc", branch: "main", applying: null }, "main").theirs, "还原 abc");
+  assert.equal(sideNames("am", { target: null, branch: "main", applying: "fix paging" }, "main").theirs, "fix paging");
+  assert.equal(sideNames("am", null, "main").theirs, "要应用的补丁");
   assert.deepEqual(sideNames(null, null, "main"), { ours: "main", theirs: "储藏", note: null });
 });
 

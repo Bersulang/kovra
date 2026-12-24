@@ -26,7 +26,7 @@ export interface FileActions {
   compareLocal: (f: GitFile) => void;
   /** the current version in the editor */
   editor: (f: GitFile) => void;
-  copyPath: (f: GitFile) => void;
+  copyPaths: (files: GitFile[]) => void;
   /**: the file viewer, Annotate, the history of the file */
   view?: (f: GitFile) => void;
   annotate?: (f: GitFile) => void;
@@ -76,7 +76,7 @@ export function DetailFiles({ files, actions }: { files: GitFile[]; actions: Fil
           { id: "history", label: t("显示历史记录"), icon: <History size={14} />, onSelect: () => actions.history?.(f) },
         );
     }
-    out.push({ separator: true }, { id: "copy-path", label: n > 1 ? t("复制路径（每行一个）") : t("复制路径"), icon: <Copy size={14} />, onSelect: () => many.forEach((x) => actions.copyPath(x)) });
+    out.push({ separator: true }, { id: "copy-path", label: n > 1 ? t("复制路径（每行一个）") : t("复制路径"), icon: <Copy size={14} />, onSelect: () => actions.copyPaths(many) });
     return out;
   };
   const cur = Math.max(0, Math.min(at, files.length - 1));
