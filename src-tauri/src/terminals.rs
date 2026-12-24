@@ -14,7 +14,7 @@ use std::collections::HashMap;
 use std::io::{Read, Write};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU64, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{mpsc, Arc, Mutex};
 
 #[derive(Debug, Clone, Serialize)]
 pub struct TermInfo {
@@ -29,6 +29,9 @@ pub struct TermInfo {
     pub exited: bool,
     /// The service whose shell this is (`None`: a terminal the user opened).
     pub owner: Option<String>,
+    /// The project the terminal was opened in (it ends when the project is removed).
+    #[serde(skip)]
+    pub project: Option<String>,
 }
 
 /// What a terminal tells whoever watches it (the supervisor watches the terminals of the services).
@@ -58,11 +61,13 @@ pub struct TermRequest {
     pub observer: Option<Observer>,
     /// The service this is the shell of.
     pub owner: Option<String>,
+    /// The project the terminal was opened in.
+    pub project: Option<String>,
 }
 
 impl TermRequest {
     pub fn plain(shell: Shell, cwd: PathBuf, env: Vec<(String, String)>, cols: u16, rows: u16) -> Self {
-        Self { shell, args: None, cwd, env, cols, rows, observer: None, owner: None }
+        Self { shell, args: None, cwd, env, cols, rows, observer: None, owner: None, project: None }
     }
 }
 
@@ -100,7 +105,11 @@ impl Scroll {
 struct Term {
     info: Mutex<TermInfo>,
     master: Mutex<Box<dyn MasterPty + Send>>,
-    writer: Mutex<Box<dyn Write + Send>>,
+    /// To the thread that writes to the terminal. Nobody else waits for a program that does not read its input (a macOS terminal
+    /// holds about 1 KB for it), and what is typed arrives in the order it was typed.
+    input: mpsc::Sender<Vec<u8>>,
+    /// The shell itself.
+    shell: Option<Seen>,
     killer: Mutex<Box<dyn ChildKiller + Send + Sync>>,
     exited: AtomicBool,
     /// Exit code once the shell ended (`i64::MIN`: not yet).
@@ -116,7 +125,8 @@ impl Term {
     /// Everything that runs below the shell: the process tree, and what the job has that the tree has lost.
     fn below(&self) -> Vec<Seen> {
         let Some(pid) = self.info.lock().unwrap().pid else { return vec![] };
-        let mut out = procs::tree_of(pid);
+        // (a shell that has gone: its id may be another program's by now)
+        let mut out = if self.shell.is_some_and(|s| procs::is_same(&s)) { procs::tree_of(pid) } else { vec![] };
         if let Some(job) = &self.job {
             for p in job.pids() {
                 if p != pid && !out.iter().any(|s| s.pid == p)
@@ -214,17 +224,34 @@ impl TerminalManager {
             }),
         }
         cmd.cwd(&req.cwd);
+        #[cfg(unix)]
+        for (k, v) in unix_defaults(&|n| std::env::var(n).ok()) {
+            cmd.env(k, v);
+        }
         for (k, v) in &req.env {
             cmd.env(k, v);
         }
         cmd.env("TERM_PROGRAM", "Kovra");
+        let keep_in = crate::process::job::keep_in();
         let mut child = pair.slave.spawn_command(cmd).map_err(|e| trf!("无法启动 {}：{e}", "Couldn't start {}: {e}", req.shell.name))?;
         drop(pair.slave);
         let pid = child.process_id();
+        let shell = pid.and_then(|pid| procs::start_time(pid).map(|started| Seen { pid, started }));
         let job = pid.and_then(TermJob::for_tree);
+        drop(keep_in);
         let killer = child.clone_killer();
         let reader = pair.master.try_clone_reader().map_err(|e| trf!("无法读取终端输出：{e}", "Couldn't read the terminal output: {e}"))?;
         let writer = pair.master.take_writer().map_err(|e| trf!("无法写入终端：{e}", "Couldn't write to the terminal: {e}"))?;
+
+        let (input, typed) = mpsc::channel::<Vec<u8>>();
+        std::thread::spawn(move || {
+            let mut writer = writer;
+            for data in typed {
+                if writer.write_all(&data).and_then(|_| writer.flush()).is_err() {
+                    break;
+                }
+            }
+        });
 
         let id = format!("t{}", self.next.fetch_add(1, Ordering::SeqCst));
         let info = TermInfo {
@@ -237,11 +264,13 @@ impl TerminalManager {
             rows: size.rows,
             exited: false,
             owner: req.owner.clone(),
+            project: req.project.clone(),
         };
         let term = Arc::new(Term {
             info: Mutex::new(info.clone()),
             master: Mutex::new(pair.master),
-            writer: Mutex::new(writer),
+            input,
+            shell,
             killer: Mutex::new(killer),
             exited: AtomicBool::new(false),
             code: AtomicI64::new(NOT_YET),
@@ -302,8 +331,7 @@ impl TerminalManager {
                                 if let Some(at) = data.find(CURSOR_QUERY) {
                                     answered = true;
                                     data.replace_range(at..at + CURSOR_QUERY.len(), "");
-                                    let mut w = term.writer.lock().unwrap();
-                                    let _ = w.write_all(CURSOR_REPORT.as_bytes()).and_then(|_| w.flush());
+                                    let _ = term.input.send(CURSOR_REPORT.as_bytes().to_vec());
                                 } else {
                                     for k in (1..CURSOR_QUERY.len()).rev() {
                                         if data.ends_with(&CURSOR_QUERY[..k]) {
@@ -341,15 +369,13 @@ impl TerminalManager {
         self.terms.lock().unwrap().get(id).cloned().ok_or_else(|| tr!("这个终端已经关闭", "This terminal is closed").to_string())
     }
 
+    /// Type into the terminal. Returns at once: the program may take its time to read it.
     pub fn write(&self, id: &str, data: &str) -> Result<(), String> {
         let t = self.get(id)?;
         if t.exited.load(Ordering::SeqCst) {
             return Err(tr!("这个终端里的程序已经退出", "The program in this terminal has exited").into());
         }
-        {
-            let mut w = t.writer.lock().unwrap();
-            w.write_all(data.as_bytes()).and_then(|_| w.flush()).map_err(|e| trf!("写入终端失败：{e}", "Writing to the terminal failed: {e}"))?;
-        }
+        t.input.send(data.as_bytes().to_vec()).map_err(|e| trf!("写入终端失败：{e}", "Writing to the terminal failed: {e}"))?;
         if let Some(o) = &t.observer {
             o(TermNote::Input(data.to_string()));
         }
@@ -429,6 +455,19 @@ fn kill(t: &Term) {
     let _ = t.killer.lock().unwrap().kill();
 }
 
+/// What a terminal needs to know about itself and an app opened from the Finder does not have: which terminal it is (`clear`,
+/// `less`, `vim` and the line editor of the shell ask), and that text is UTF-8 when no language is set at all.
+#[cfg(unix)]
+fn unix_defaults(sys: &dyn Fn(&str) -> Option<String>) -> Vec<(&'static str, &'static str)> {
+    let set = |n: &str| sys(n).is_some_and(|v| !v.is_empty());
+    // (always these two: they describe Kovra's terminal, whatever Kovra itself was started from)
+    let mut out = vec![("TERM", "xterm-256color"), ("COLORTERM", "truecolor")];
+    if !["LC_ALL", "LC_CTYPE", "LANG"].iter().any(|n| set(n)) {
+        out.push(("LANG", if cfg!(target_os = "macos") { "en_US.UTF-8" } else { "C.UTF-8" }));
+    }
+    out
+}
+
 /// The variables of a service's shell: its final environment (ports, addresses of other services, extra variables, the
 /// encoding and colour defaults).
 pub fn service_env(s: &EffectiveService) -> Vec<(String, String)> {
@@ -463,6 +502,16 @@ mod tests {
         let mut bad = vec![b'a', 0xFF, b'b'];
         assert_eq!(take_utf8(&mut bad), "a\u{FFFD}b");
         assert!(bad.is_empty());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_terminal_says_what_it_is_and_uses_utf8_when_no_language_is_set() {
+        let none = unix_defaults(&|_| None);
+        assert!(none.contains(&("TERM", "xterm-256color")) && none.iter().any(|(k, v)| *k == "LANG" && v.ends_with("UTF-8")), "{none:?}");
+        let chosen = unix_defaults(&|n| (n == "LANG").then(|| "de_DE.UTF-8".to_string()));
+        assert!(!chosen.iter().any(|(k, _)| *k == "LANG"), "the user's own language stays: {chosen:?}");
+        assert!(unix_defaults(&|n| (n == "LANG").then(String::new)).iter().any(|(k, _)| *k == "LANG"), "an empty one is none");
     }
 
     fn svc(repo: &str, service: &str, worktree: &str, env: &[(&str, &str, VarSource)]) -> EffectiveService {

@@ -1,6 +1,7 @@
 import { FileText, MoreHorizontal, Trash2 } from "lucide-react";
 import { useEffect, useState } from "react";
 import { api } from "../lib/api";
+import { forgetServices } from "../lib/forget";
 import { useStore } from "../lib/store";
 import type { ProjectSettings, RepoFiles } from "../lib/types";
 import { Button } from "./Button";
@@ -81,9 +82,11 @@ export function ProjectSettingsDialog() {
       danger: true,
       onConfirm: async () => {
         try {
+          const keys = (view?.environments ?? []).flatMap((e) => e.services.map((s) => s.key));
           await api.deleteProject(project.id);
           close();
           await reloadProjects();
+          forgetServices(keys);
           notify(t("已移除“{name}”", { name: project.name }));
         } catch (e) {
           notify(String(e instanceof Error ? e.message : e), "error");

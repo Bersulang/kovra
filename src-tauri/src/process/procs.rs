@@ -20,32 +20,43 @@ pub struct Seen {
     pub started: u64,
 }
 
-/// Every process below `root` (children, grandchildren, ...), not `root` itself.
-pub fn descendants(root: u32, table: &[ProcInfo]) -> Vec<u32> {
+/// Every process below `root` (children, grandchildren, ...), not `root` itself, with its start time (`started` looks it up).
+///
+/// The system keeps the id of a parent that has ended, and gives ids out again: a program that has been running for days can
+/// name as its parent an id that a new process has just got. A process that is older than its "parent" is therefore not its
+/// child, and neither is one whose age (or whose parent's) cannot be read.
+pub fn descendants(root: u32, table: &[ProcInfo], started: &dyn Fn(u32) -> Option<u64>) -> Vec<Seen> {
+    let Some(born) = started(root) else { return vec![] };
     let mut kids: HashMap<u32, Vec<u32>> = HashMap::new();
     for p in table {
         if p.pid != p.ppid {
             kids.entry(p.ppid).or_default().push(p.pid);
         }
     }
-    let mut out = vec![];
+    let mut out: Vec<Seen> = vec![];
     let mut seen: HashSet<u32> = HashSet::from([root]);
-    let mut todo = vec![root];
-    while let Some(n) = todo.pop() {
-        for &c in kids.get(&n).map(Vec::as_slice).unwrap_or(&[]) {
-            if seen.insert(c) {
-                out.push(c);
-                todo.push(c);
+    let mut todo = vec![Seen { pid: root, started: born }];
+    while let Some(parent) = todo.pop() {
+        for &c in kids.get(&parent.pid).map(Vec::as_slice).unwrap_or(&[]) {
+            if !seen.contains(&c)
+                && let Some(born) = started(c)
+                && born >= parent.started
+            {
+                seen.insert(c);
+                let child = Seen { pid: c, started: born };
+                out.push(child);
+                todo.push(child);
             }
         }
     }
-    out.sort_unstable();
+    out.sort_unstable_by_key(|s| s.pid);
     out
 }
 
 #[cfg(windows)]
 mod imp {
     use super::ProcInfo;
+    use std::collections::HashSet;
     use windows_sys::Win32::Foundation::{CloseHandle, FILETIME, INVALID_HANDLE_VALUE};
     use windows_sys::Win32::System::Diagnostics::ToolHelp::{CreateToolhelp32Snapshot, PROCESSENTRY32W, Process32FirstW, Process32NextW, TH32CS_SNAPPROCESS};
     use windows_sys::Win32::System::Threading::{GetProcessTimes, OpenProcess, TerminateProcess, PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_TERMINATE};
@@ -86,6 +97,27 @@ mod imp {
         }
     }
 
+    /// The processes that show a window.
+    pub fn with_windows() -> HashSet<u32> {
+        use windows_sys::Win32::Foundation::{BOOL, HWND, LPARAM};
+        use windows_sys::Win32::UI::WindowsAndMessaging::{EnumWindows, GetWindowThreadProcessId, IsWindowVisible};
+        unsafe extern "system" fn each(w: HWND, out: LPARAM) -> BOOL {
+            // SAFETY: `out` is the set below, alive for the whole enumeration and used by this thread only.
+            unsafe {
+                if IsWindowVisible(w) != 0 {
+                    let mut pid = 0u32;
+                    GetWindowThreadProcessId(w, &mut pid);
+                    (*(out as *mut HashSet<u32>)).insert(pid);
+                }
+            }
+            1
+        }
+        let mut out = HashSet::new();
+        // SAFETY: the callback only runs during the call.
+        unsafe { EnumWindows(Some(each), &mut out as *mut HashSet<u32> as LPARAM) };
+        out
+    }
+
     pub fn kill(pid: u32) {
         // SAFETY: the handle is closed right after the call.
         unsafe {
@@ -98,7 +130,30 @@ mod imp {
     }
 }
 
-#[cfg(unix)]
+/// macOS: libproc, no helper process (this runs several times a second for every service).
+#[cfg(target_os = "macos")]
+mod imp {
+    use super::ProcInfo;
+    use crate::process::scan;
+
+    pub fn snapshot() -> Vec<ProcInfo> {
+        scan::parents().into_iter().map(|(pid, ppid, name)| ProcInfo { pid, ppid, name }).collect()
+    }
+
+    /// Start time of a process (µs since the epoch); `None` when it is gone.
+    pub fn start_time(pid: u32) -> Option<u64> {
+        scan::started_us(pid)
+    }
+
+    pub fn kill(pid: u32) {
+        // SAFETY: plain libc call.
+        unsafe {
+            libc::kill(pid as i32, libc::SIGKILL);
+        }
+    }
+}
+
+#[cfg(all(unix, not(target_os = "macos")))]
 mod imp {
     use super::ProcInfo;
     use std::process::Command;
@@ -114,10 +169,11 @@ mod imp {
             .collect()
     }
 
+    /// Start time of a process (clock ticks since the system started); `None` when it is gone.
     pub fn start_time(pid: u32) -> Option<u64> {
-        let out = Command::new("ps").args(["-o", "lstart=", "-p", &pid.to_string()]).output().ok()?;
-        let s = String::from_utf8_lossy(&out.stdout).trim().to_string();
-        (!s.is_empty()).then(|| s.bytes().fold(7u64, |h, b| h.wrapping_mul(31).wrapping_add(u64::from(b))))
+        let s = std::fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
+        // the 22nd field; the 2nd is the name in parentheses and may contain spaces and parentheses itself
+        s[s.rfind(')')? + 1..].split_whitespace().nth(19)?.parse().ok()
     }
 
     pub fn kill(pid: u32) {
@@ -129,11 +185,18 @@ mod imp {
 }
 
 pub use imp::{kill, snapshot, start_time};
+#[cfg(windows)]
+pub use imp::with_windows;
+
+/// The processes that show a window. Elsewhere a program with windows is started by the system and is below no shell.
+#[cfg(not(windows))]
+pub fn with_windows() -> HashSet<u32> {
+    HashSet::new()
+}
 
 /// Descendants of `root` right now, as (pid, start time) pairs.
 pub fn tree_of(root: u32) -> Vec<Seen> {
-    let table = snapshot();
-    descendants(root, &table).into_iter().filter_map(|pid| start_time(pid).map(|started| Seen { pid, started })).collect()
+    descendants(root, &snapshot(), &start_time)
 }
 
 /// Still the same process (not an unrelated one that got the id later).
@@ -164,12 +227,46 @@ mod tests {
     #[test]
     fn descendants_follow_parent_links_and_skip_the_root_and_unrelated_processes() {
         let t = [p(1, 0), p(10, 1), p(11, 10), p(12, 11), p(13, 10), p(20, 1), p(21, 20), p(5, 5)];
-        assert_eq!(descendants(10, &t), [11, 12, 13]);
-        assert_eq!(descendants(20, &t), [21]);
-        assert_eq!(descendants(12, &t), Vec::<u32>::new());
-        assert_eq!(descendants(99, &t), Vec::<u32>::new());
+        let below = |root| descendants(root, &t, &|pid| Some(u64::from(pid))).into_iter().map(|s| s.pid).collect::<Vec<_>>();
+        assert_eq!(below(10), [11, 12, 13]);
+        assert_eq!(below(20), [21]);
+        assert_eq!(below(12), Vec::<u32>::new());
+        assert_eq!(below(99), Vec::<u32>::new());
         // a process that is its own parent (the idle process) does not loop
-        assert_eq!(descendants(5, &t), Vec::<u32>::new());
+        assert_eq!(below(5), Vec::<u32>::new());
+    }
+
+    #[test]
+    fn a_process_older_than_its_supposed_parent_is_not_its_child() {
+        // the shell (10) and its child (11) got ids that long-gone parents of 30 and 31 had; 32 was started by 31
+        let t = [p(10, 1), p(11, 10), p(12, 11), p(30, 10), p(31, 11), p(32, 31), p(40, 10)];
+        let born = |pid| match pid {
+            10 => Some(1000),
+            11 => Some(1000), // (the clock is coarse: a child can have the time of its parent)
+            12 => Some(1200),
+            30 => Some(5),
+            31 => Some(999),
+            32 => Some(1500),
+            _ => None, // 40 cannot be read
+        };
+        let below: Vec<u32> = descendants(10, &t, &born).into_iter().map(|s| s.pid).collect();
+        assert_eq!(below, [11, 12]);
+        assert!(descendants(40, &t, &born).is_empty(), "nothing is known to be below a process that cannot be read");
+    }
+
+    #[test]
+    fn start_times_are_in_order_and_a_child_is_found_below_its_parent() {
+        let me = std::process::id();
+        #[cfg(windows)]
+        let mut child = std::process::Command::new("ping").args(["-n", "20", "127.0.0.1"]).stdout(std::process::Stdio::null()).spawn().unwrap();
+        #[cfg(unix)]
+        let mut child = std::process::Command::new("sleep").arg("20").spawn().unwrap();
+        let born = start_time(child.id());
+        let found = tree_of(me).iter().any(|s| s.pid == child.id());
+        let _ = child.kill();
+        let _ = child.wait();
+        assert!(born >= start_time(me) && born.is_some());
+        assert!(found);
     }
 
     #[test]
