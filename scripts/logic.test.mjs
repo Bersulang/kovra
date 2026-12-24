@@ -10,6 +10,7 @@ import {
   autoProjectName,
   buildProjectDraft,
   buildRepos,
+  nameFound,
   rebaseDraft,
   newServiceDef,
   portTakenBy,
@@ -859,6 +860,19 @@ test("input methods: which key presses are theirs", () => {
   assert.equal(isImeKey(key({}), 1003), true, "(it may have been pressed before the end was reported)");
   assert.equal(isImeKey(key({}), 900), false, "the next Enter");
   assert.equal(isImeKey(key({ key: "a", keyCode: 65 }), 995), false, "another key right after it is typed");
+});
+
+test("adding a project: folders with the same name get names that are free", () => {
+  const twin = (path) => ({ path, name: "server", checked: true, inspection: { name: "server", path, kind: "vite", worktrees: [], matched: {}, services: { web: { launcher: "vite" } } } });
+  const { list, renamed } = nameFound([twin("/a/server"), twin("/b/server")], []);
+  assert.equal(renamed, true);
+  assert.deepEqual(buildProjectDraft("Shop", list, {}, [], {}).repos.map((r) => r.name), ["server", "server-2"]);
+  // picked later: the ones that are in the list keep their names, also one the user typed
+  const named = [{ ...list[0], name: "server-2" }];
+  assert.deepEqual(nameFound([named[0], twin("/c/server"), twin("/d/server")], named).list.map((c) => c.name), ["server-2", "server", "server-3"]);
+  assert.equal(nameFound([twin("/a/server")], []).renamed, false);
+  assert.deepEqual(nameFound([twin("/a/server")], [], ["Server"]).list[0].name, "server-2", "the names of the project are taken as well");
+  assert.equal(nameFound([twin("/a/server")], [], ["server"], () => true).list[0].name, "server", "a repository that is left out keeps its name");
 });
 
 test("service settings: saving writes what the form changed, on top of what the service is now", () => {

@@ -16,6 +16,7 @@ export const enApp = {
   "服务不受影响，还在运行。重新加载界面就能继续用；自己另外打开的终端会在重新加载时关闭。": "Your services aren't affected and keep running. Reload the interface to go on; terminals you opened yourself close on a reload.",
   "重新加载": "Reload",
   "复制详情": "Copy Details",
+  "另一个仓库也叫这个名字，请改一个": "Another repository has this name; change one of them",
   "这个项目里还没有可用的环境（仓库路径可能失效了）。": "This project has no usable environment yet (the repository paths may no longer exist).",
 
   // AddProject

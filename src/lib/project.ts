@@ -160,6 +160,24 @@ export function uniqueRepoName(name: string, taken: string[]): string {
   return out;
 }
 
+/**
+ * Give the repositories that were just found (`before`: the paths that were in the list already) names that are free: two folders
+ * may have the same one. `skip` leaves one as it is. Returns the list and whether a name had to change.
+ */
+export function nameFound(list: Candidate[], before: Candidate[], project: string[] = [], skip: (c: Candidate) => boolean = () => false): { list: Candidate[]; renamed: boolean } {
+  const taken = [...project, ...before.filter((c) => c.checked).map((c) => c.name)];
+  const had = new Set(before.map((c) => c.path));
+  let renamed = false;
+  const out = list.map((c) => {
+    if (had.has(c.path) || !c.inspection || skip(c)) return c;
+    const name = uniqueRepoName(c.inspection.name, taken);
+    if (name !== c.inspection.name) renamed = true;
+    taken.push(name);
+    return { ...c, name };
+  });
+  return { list: out, renamed };
+}
+
 export function validateRepoName(name: string, taken: string[]): string | null {
   const text = name.trim();
   if (!text) return t("仓库名不能为空");

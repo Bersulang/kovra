@@ -8161,6 +8161,53 @@ try {
     ok((await fatal.getByRole("button", { name: "打开这个文件" }).count()) === 0 && (await fatal.getByRole("button", { name: "重试" }).count()) === 1, "an error that names no file has 重试 only");
   });
 
+  // ---- adding a project with two folders of one name ------------------------------------------------------------------------
+  await section(async () => {
+    const tw = await open("env=main&picker=twins");
+    await tw.getByTestId("project-name").click();
+    await tw.getByRole("menuitem", { name: "添加项目" }).click();
+    const add = dlg(tw, "添加项目");
+    const names = add.getByTestId("repo-name");
+    await names.first().waitFor();
+    const got = await names.evaluateAll((els) => els.map((e) => e.value));
+    ok(got.join() === "auth,auth-2", `two folders called auth: the list is shown and the second one gets a free name (${got})`);
+    await names.nth(1).fill("auth");
+    ok(/另一个仓库也叫这个名字/.test(await text(add)), "the same name again says so");
+    await add.getByRole("button", { name: "添加", exact: true }).click();
+    await sleep(tw, 300);
+    ok((await add.count()) === 1, "and is not added");
+    await names.nth(1).fill("auth-legacy");
+    await add.getByRole("button", { name: "添加", exact: true }).click();
+    await tw.waitForFunction(() => /已添加项目/.test(document.querySelector('[data-testid="toasts"]')?.textContent ?? ""));
+    await svcRow(tw, "auth-legacy").waitFor();
+    ok((await svcRow(tw, "auth").count()) === 1, "with another name both are in the project");
+
+  });
+
+  // Esc ends the editing of a name, not the dialog
+  await section(async () => {
+    const pg = await open("env=main&renderer=dom");
+    await pg.getByTestId("new-env-btn").click();
+    const ne = dlg(pg, "新建环境");
+    await ne.locator("#env-name").fill("feat-one");
+    const branch = ne.getByLabel("web 的分支名");
+    await branch.click();
+    await ne.locator('input[aria-label="web 的分支名"]').fill("something/else");
+    await pg.keyboard.press("Escape");
+    await sleep(pg, 200);
+    ok((await ne.count()) === 1 && /feature\/feat-one/.test(await text(branch)), "Esc while a branch name is edited takes the edit back; the dialog stays");
+    await ne.locator("#env-name").fill("feat-two");
+    ok(/feature\/feat-two/.test(await text(branch)), "and the name goes on following the rule");
+    await branch.click();
+    await ne.locator('input[aria-label="web 的分支名"]').fill("mine");
+    await pg.keyboard.press("Enter");
+    ok(/mine/.test(await text(branch)), "Enter keeps the edit");
+    await pg.keyboard.press("Escape");
+    await sleep(pg, 200);
+    ok((await ne.count()) === 0, "the next Esc closes the dialog");
+
+  });
+
   // the search belongs to the terminal that is shown
   await section(async () => {
     const se = await open("env=pay-page&svc=web/web&renderer=dom");
@@ -8197,6 +8244,30 @@ try {
     await remove("682-login");
     ok((await envBtn(de, "main").getAttribute("aria-current")) !== null || (await de.getByTestId("svc-title").count()) === 0, "deleting the open one goes to the main environment");
 
+  });
+
+  // 添加服务: a look at the other mode keeps what was chosen
+  await section(async () => {
+    const as = await open("env=main");
+    await as.keyboard.press("Control+Shift+P");
+    await as.keyboard.press("Escape");
+    await envBtn(as, "main").click({ button: "right" });
+    await as.getByRole("menuitem", { name: "添加服务…" }).click();
+    const ad = as.getByTestId("add-service-dialog");
+    await ad.getByRole("radio", { name: "在现有仓库里加一个服务" }).click();
+    await as.waitForFunction(() => /选择启动命令/.test(document.querySelector("#as-choice")?.textContent ?? ""));
+    await as.locator("#as-choice").click();
+    await as.locator(OPT).first().click();
+    const before = [await text(as.locator("#as-choice")), await as.locator("#as-name").inputValue(), await as.locator("#as-port").inputValue()];
+    await ad.getByRole("radio", { name: "添加仓库" }).click();
+    await ad.getByRole("radio", { name: "在现有仓库里加一个服务" }).click();
+    await sleep(as, 400);
+    const after = [await text(as.locator("#as-choice")), await as.locator("#as-name").inputValue(), await as.locator("#as-port").inputValue()];
+    ok(before.join("|") === after.join("|") && /npm run dev/.test(after[0]), `the chosen command is still chosen (${after.join(" | ")})`);
+    await as.getByRole("dialog").getByRole("button", { name: "添加", exact: true }).click();
+    await as.waitForFunction(() => window.__mockCalls.add_service);
+    const saved = await as.evaluate(() => window.__mockCalls.add_service.def);
+    ok(saved.launcher !== "custom", `and it is saved as that preset, not as a plain command (${JSON.stringify(saved)})`);
   });
 
 } finally {
