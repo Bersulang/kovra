@@ -193,9 +193,10 @@ pub fn delete_branch(repo: &str, name: &str) -> Result<(), String> {
     run_git(Path::new(repo), &["branch", "-D", "--", name]).map(|_| ())
 }
 
-/// Uncommitted changes in a worktree (`git status --porcelain` lines; untracked files count, ignored ones do not).
+/// Uncommitted changes in a worktree (`git status --porcelain` lines; untracked files count, also when `status.showUntrackedFiles` is
+/// off, ignored ones do not).
 pub fn dirty_files(dir: &Path) -> Result<Vec<String>, String> {
-    let out = run_git(dir, &["status", "--porcelain"])?;
+    let out = run_git(dir, &["status", "--porcelain", "--untracked-files=normal"])?;
     Ok(out.lines().map(|l| l.to_string()).filter(|l| !l.trim().is_empty()).collect())
 }
 
@@ -305,6 +306,17 @@ mod tests {
         assert!(l[0].bare);
         assert_eq!(l[0].path, "C:/my code/bare.git");
         assert_eq!(l[1].branch.as_deref(), Some("main"));
+    }
+
+    #[test]
+    fn new_files_count_as_changes_whatever_the_configuration_shows() {
+        let t = tempfile::tempdir().unwrap();
+        let g = |args: &[&str]| git_command().arg("-C").arg(t.path()).args(args).output().is_ok_and(|o| o.status.success());
+        assert!(g(&["init", "-q"]) && g(&["config", "status.showUntrackedFiles", "no"]));
+        assert!(dirty_files(t.path()).unwrap().is_empty());
+        std::fs::write(t.path().join("new.txt"), "x").unwrap();
+        assert_eq!(dirty_files(t.path()).unwrap(), ["?? new.txt"]);
+        assert_eq!(crate::gitbranch::dirty_lines(&t.path().to_string_lossy()), ["?? new.txt"]);
     }
 
     #[test]

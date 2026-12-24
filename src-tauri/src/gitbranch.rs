@@ -77,7 +77,7 @@ pub(crate) fn count(dir: &str, range: &str) -> u32 {
     read(dir, &["rev-list", "--count", range]).ok().and_then(|s| s.trim().parse().ok()).unwrap_or(0)
 }
 
-/// Uncommitted changes (untracked files included), `git status --porcelain` lines.
+/// Uncommitted changes (untracked files included, whatever `status.showUntrackedFiles` says), `git status --porcelain` lines.
 pub fn dirty_lines(dir: &str) -> Vec<String> {
     read(dir, &["status", "--porcelain", "--untracked-files=all"]).unwrap_or_default().lines().map(str::to_string).filter(|l| !l.trim().is_empty()).collect()
 }
