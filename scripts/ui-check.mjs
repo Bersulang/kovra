@@ -4151,10 +4151,21 @@ try {
     await dd.getByRole("button", { name: "继续编辑" }).click();
     await pg.waitForTimeout(200);
     ok((await pg.getByTestId("diff-editor").count()) === 1 && (await pg.evaluate(() => document.activeElement?.tagName === "TEXTAREA")), "Esc with unsaved text asks; 继续编辑 stays in the editor, in the text");
+    // another program saves the file meanwhile: nothing is written over it, and the text stays in the editor
+    await pg.evaluate(() => window.__mockGitWrite("src/views/Order.vue", "written elsewhere\n"));
+    await pg.keyboard.press("Control+s");
+    await pg.waitForTimeout(500);
+    ok(/Order\.vue 在编辑期间被别的程序改过，没有保存/.test(await toastText(pg)) && (await pg.getByTestId("diff-editor").locator("textarea").inputValue()) === "changed", "saving a file that changed on the disk since the edit started: refused, the text is still there");
     await pg.keyboard.press("Escape");
     await dlg(pg, "放弃未保存的修改？").getByRole("button", { name: "放弃修改" }).click();
     await pg.getByTestId("diff-side").waitFor();
     ok(true, "放弃修改 leaves it");
+    // the same while 「还原这一块？」 is open: nothing is reverted and the diff shows the new content
+    await pg.evaluate(() => window.__mockGitWrite("src/views/Order.vue", "written elsewhere again\n"));
+    await pg.getByTestId("hunk-revert").first().click({ force: true });
+    await dlg(pg, "还原这一块？").getByRole("button", { name: "还原" }).click();
+    await pg.waitForTimeout(500);
+    ok(/这一块没有还原/.test(await toastText(pg)) && /written elsewhere again/.test(await text(pg.getByTestId("diff-right"))), "还原这一块 on a file that changed meanwhile: refused, the diff is read again");
   });
 
   // new, deleted, binary, large, mode, line endings, rename, conflict
@@ -7040,6 +7051,19 @@ try {
     ok((await undoBtn.count()) === 1, "with 撤销");
     await undoBtn.click();
     ok(await says6(pg, /已撤销优选/), "撤销 puts the files back");
+    // for several commits it is what all of them did
+    await pg.locator('[data-testid="gg-row"]').nth(1).click();
+    await pg.locator('[data-testid="gg-row"]').nth(2).click({ modifiers: ["Shift"] });
+    const both = pg.getByTestId("gg-selection-files").getByTestId("gg-file").first();
+    await both.waitFor();
+    const hashes = await pg.getByTestId("gg-selection").locator("li span:first-child").allInnerTexts();
+    await both.click({ button: "right" });
+    await pg.getByRole("menuitem", { name: /还原所选更改/ }).click();
+    ok(await says6(pg, /已反向应用到工作区/), "还原所选更改 for two commits");
+    const ran = (await pg.evaluate(() => window.__mockGitConsole())).filter((c) => c.includes("| git apply"));
+    ok(ran.some((c) => c.startsWith(`git diff ${hashes[0]} ${hashes[1]}^ -- `)), `…covers both of them: ${ran.join(" ; ")}`);
+    await pg.locator('[data-testid="gg-row"]').nth(1).click();
+    await pg.getByTestId("gg-file").nth(1).waitFor();
     // 获取这个版本 asks first
     await pg.getByTestId("gg-file").nth(1).click({ button: "right" });
     await pg.getByRole("menuitem", { name: /获取这个版本/ }).click();
@@ -7119,6 +7143,13 @@ try {
     ok(await says6(pg, /已从「请求重试的实验」恢复/), "restoring some files says which item");
     await pg.waitForTimeout(500);
     ok((await pg.getByTestId("shelf-file").count()) === 1 && (await pg.getByTestId("shelf-row").count()) === 2, "the item keeps the file that was left out");
+    await pg.getByTestId("toasts").getByRole("button", { name: "撤销" }).last().click();
+    ok(await says6(pg, /已撤销恢复/), "撤销 of a restore");
+    await pg.waitForTimeout(500);
+    ok((await pg.getByTestId("shelf-file").count()) === 2, "…and the file is back in the item");
+    // (the other file is still unticked)
+    await pg.getByTestId("shelf-restore").click();
+    await pg.waitForTimeout(500);
     await pg.getByTestId("git-tab-commit").click();
     await pg.waitForTimeout(500);
     ok(Number((await pg.getByTestId("git-tab-commit").innerText()).replace(/\D/g, "")) >= 17, "the restored file is in the changes list (the number on 提交 went up)");
@@ -7698,6 +7729,634 @@ try {
     await au.getByTestId("open-vars-btn").click();
     await au.getByTestId("outbound-empty").waitFor();
     ok(true, "a running service without connections: \u8fd8\u6ca1\u6709\u770b\u5230 \u2026");
+  });
+
+  // ---- an error while drawing: a page that says so, never an empty window; the search with an unfinished expression --------
+  await section(async () => {
+    const pg = await open("env=pay-page&svc=web/web&renderer=dom");
+    const errors = [];
+    pg.on("pageerror", (e) => errors.push(e.message));
+    await waitText(pg, /VITE v5/);
+    await term(pg).click();
+    await pg.keyboard.press("Control+f");
+    const sb = pg.getByTestId("term-search");
+    await sb.waitFor();
+    await sb.getByRole("button", { name: "正则表达式" }).click();
+    const box = sb.getByLabel("搜索终端");
+    const count = async () => (await text(sb.getByTestId("search-count"))).trim();
+    for (const q of ["(", "[", "(vite|", "a{2,1}"]) {
+      await box.fill(q);
+      await sleep(pg, 150);
+      ok((await sb.count()) === 1 && (await count()) === "表达式无效", `「${q}」: the search stays open and says 表达式无效`);
+      await box.press("Enter");
+      await box.press("Shift+Enter");
+    }
+    // output that arrives while the expression is broken does not run it either
+    await pg.evaluate(() => window.__mockLog("demo::pay-page::web/web", "vite once more"));
+    await sleep(pg, 500);
+    // typed one key at a time it becomes valid, and finds
+    await box.fill("");
+    await box.pressSequentially("(vite|hmr)", { delay: 30 });
+    await sleep(pg, 300);
+    ok(/^\d+\/\d+$/.test(await count()), `finished, it finds (${await count()})`);
+    await box.press("Enter");
+    // an expression that only breaks in lower case (the search ignores the case by default)
+    await box.fill("[Z-a]");
+    await sleep(pg, 200);
+    ok((await count()) === "表达式无效", "an expression that the case-insensitive search cannot use says so as well");
+    await sb.getByRole("button", { name: "区分大小写" }).click();
+    await sleep(pg, 300);
+    ok(/^\d+\/\d+$/.test(await count()), "(and works when the case matters)");
+    ok(errors.length === 0, `no exception (${errors.join(" | ")})`);
+
+    // a page that cannot be drawn: the message in the main area, the sidebar still works
+    await pg.getByTestId("nav-processes").click();
+    const back = await pg.evaluateHandle(() => {
+      const real = Date.prototype.getMilliseconds;
+      Date.prototype.getMilliseconds = () => {
+        throw new Error("drawing failed");
+      };
+      return { undo: () => (Date.prototype.getMilliseconds = real) };
+    });
+    await pg.getByTestId("nav-logs").click();
+    const pe = pg.getByTestId("page-error");
+    await pe.waitFor();
+    ok(/这个页面出错了/.test(await text(pe)) && /还在运行/.test(await text(pe)) && /drawing failed/.test(await text(pe)), "a page that fails to draw says what happened and that the services keep running");
+    ok((await envBtn(pg, "main").count()) === 1 && (await pe.getByRole("button", { name: "重新加载" }).count()) === 1, "the sidebar is still there, and there is 重新加载");
+    await back.evaluate((b) => b.undo());
+    await pg.getByTestId("nav-processes").click();
+    ok((await svcRow(pg, "web").count()) === 1 && (await pe.count()) === 0, "going to another page works");
+    await pg.getByTestId("nav-logs").click();
+    ok((await pg.getByTestId("logs-page").count()) === 1, "and so does coming back when the reason is gone");
+
+    // outside the main area: the whole window
+    const ctx = await mkctx({ viewport: { width: 1200, height: 760 }, locale: "zh-CN", permissions: ["clipboard-read", "clipboard-write"] });
+    const all = await ctx.newPage();
+    await all.goto(`${base}/?env=main&platform=windows`);
+    await all.getByTestId("nav-processes").waitFor();
+    await all.evaluate(() => {
+      // (the line is stored first; the sidebar counts the errors a moment later)
+      window.__mockLog("demo::main::auth/api", "ERROR one");
+      const real = String.prototype.includes;
+      String.prototype.includes = function (x, ...r) {
+        if (x === "\x1b") throw new Error("sidebar failed");
+        return real.call(this, x, ...r);
+      };
+    });
+    const ae = all.getByTestId("app-error");
+    await ae.waitFor();
+    ok(/界面出错了/.test(await text(ae)) && /还在运行/.test(await text(ae)), "an error outside the main area: the window says so instead of going blank");
+    await ae.getByRole("button", { name: "复制详情" }).click();
+    await ae.getByRole("button", { name: "已复制" }).waitFor();
+    ok(/sidebar failed[\s\S]*Components:/.test(await all.evaluate(() => navigator.clipboard.readText())), "复制详情 copies the error and where it happened");
+    await ae.getByRole("button", { name: "重新加载" }).click();
+    await all.getByTestId("nav-processes").waitFor();
+    ok((await ae.count()) === 0, "重新加载 brings the interface back");
+  });
+
+  // ---- the log of a service, and the merged one ----------------------------------------------------------------
+  await section(async () => {
+    const pg = await open("env=684-refund&renderer=dom");
+    const KEY = "demo::684-refund::image-api/api";
+    const log = (key, line) => pg.evaluate(([k, l]) => window.__mockLog(k, l), [key, line]);
+    const row = (view, line) => view.locator("[data-level]", { hasText: line });
+    await pick(pg, "image-api");
+    await pg.locator('[role="tab"][data-tab="logs"]').click();
+    const view = pg.getByTestId("log-view");
+    await view.waitFor();
+    // new lines appear while the tab is open
+    await log(KEY, "fresh line one");
+    await row(view, "fresh line one").waitFor({ timeout: 3000 });
+    ok(true, "a line that is printed while the 日志 tab is open appears in it");
+    const errs = async () => Number(await text(view.locator('[data-level="error"] .tnum').first()).catch(() => 0));
+    const e0 = await errs();
+    await log(KEY, "ERROR fresh problem");
+    await row(view, "fresh problem").waitFor({ timeout: 3000 });
+    ok((await errs()) === e0 + 1, "and the number of errors follows");
+    ok(await pg.getByTestId("log-lines").evaluate((el) => el.scrollHeight - el.scrollTop - el.clientHeight < 40), "the list stays at its end");
+  });
+
+  // Ctrl+F and F8 with the focus on the tab (nothing in the log was clicked)
+  await section(async () => {
+    const pg = await open("env=684-refund&renderer=dom");
+    await pick(pg, "image-api");
+    await pg.locator('[role="tab"][data-tab="logs"]').click();
+    const view = pg.getByTestId("log-view");
+    await view.waitFor();
+    await pg.keyboard.press("F8");
+    await sleep(pg, 200);
+    ok((await view.locator("[data-cur]").count()) === 1 && /错误 1 \//.test(await text(view.getByTestId("error-count"))), "F8 goes to an error without a click into the log first");
+    await pg.locator('[role="tab"][data-tab="logs"]').focus();
+    await pg.keyboard.press("Control+f");
+    await view.getByTestId("log-search").waitFor({ timeout: 3000 });
+    await pg.waitForFunction(() => document.activeElement?.getAttribute("data-testid") === "log-search");
+    ok(true, "Ctrl+F opens the search with the focus in it");
+    await pg.keyboard.type("Errno 10048");
+    await sleep(pg, 200);
+    const found = await view.locator("[data-level][style]").allInnerTexts();
+    ok(found.length >= 1 && found.every((x) => /Errno 10048/.test(x)), "and it filters");
+    await pg.keyboard.press("Escape");
+    ok((await view.getByTestId("log-search").count()) === 0, "Esc closes it");
+
+  });
+
+  // 日志: 实时日志 with one service chosen is live, too; 定位日志
+  await section(async () => {
+    const pg = await open("env=684-refund&renderer=dom");
+    await pg.getByTestId("nav-logs").click();
+    const merged = pg.getByTestId("merged-log");
+    await merged.waitFor();
+    await pg.getByTestId("logs-svc-chip").filter({ hasText: "image-api" }).first().click();
+    await pg.evaluate(() => window.__mockLog("demo::684-refund::image-api/api", "fresh line two"));
+    ok(await merged.locator("[data-level]", { hasText: "fresh line two" }).waitFor({ timeout: 3000 }).then(() => true, () => false), "实时日志 with a single service chosen shows new lines");
+    // 定位日志 goes there once
+    await pg.getByTestId("logs-svc-all").click();
+    await pg.getByTestId("logs-tab-errors").click();
+    await pg.getByTestId("error-card").last().getByRole("button", { name: "定位日志" }).click();
+    await merged.locator("[data-cur]").waitFor();
+    ok((await merged.getByTestId("log-follow").getAttribute("aria-pressed")) === "false", "定位日志 goes to the error and stops following");
+    await merged.getByTestId("log-follow").click();
+    await pg.getByTestId("logs-tab-errors").click();
+    await pg.getByTestId("logs-tab-live").click();
+    await sleep(pg, 400);
+    ok((await merged.getByTestId("log-follow").getAttribute("aria-pressed")) === "true" && (await merged.locator("[data-cur]").count()) === 0, "coming back to 实时日志 later does not jump to that error again");
+
+  });
+
+  // a long log
+  await section(async () => {
+    // a full list moves up with every new line: the error that was jumped to stays the same one
+    const fl = await open("env=pay-page&lines=15000&renderer=dom");
+    await fl.getByTestId("nav-logs").click();
+    const m2 = fl.getByTestId("merged-log");
+    await m2.getByTestId("log-next").click();
+    await m2.getByTestId("log-next").click();
+    await m2.getByTestId("log-next").click();
+    const cur = m2.locator("[data-cur]");
+    await cur.waitFor();
+    const was = await text(cur);
+    const n0 = await text(m2.getByTestId("error-count"));
+    await fl.evaluate(async () => {
+      for (let i = 0; i < 12; i++) window.__mockLog("demo::pay-page::web/web", `moving on ${i}`);
+    });
+    await sleep(fl, 600);
+    ok((await cur.count()) === 1 && (await text(cur)) === was && (await text(m2.getByTestId("error-count"))) === n0, `after more output the current error is still 「${was.trim().replace(/\s+/g, " ").slice(0, 60)}」 (${n0})`);
+    await m2.getByTestId("log-next").click();
+    await sleep(fl, 200);
+    ok(/错误 4 \//.test(await text(m2.getByTestId("error-count"))), `and 下一个错误 goes on from there (${await text(m2.getByTestId("error-count"))})`);
+
+    // 历史日志: only the end of a long file is shown, with the numbers of the file
+    await fl.getByTestId("logs-tab-history").click();
+    const files = fl.getByTestId("history-file");
+    await files.first().waitFor();
+    const lineNos = fl.getByTestId("history-line-no");
+    await lineNos.first().waitFor();
+    const long = await files.evaluateAll((els) => els.findIndex((e) => /pay-page/.test(e.textContent) && /KB/.test(e.textContent)));
+    // (5000 lines per service is what the reader returns at most: one more is a truncated file)
+    await fl.evaluate(() => {
+      for (let i = 0; i < 40; i++) window.__mockLog("demo::pay-page::web/web", `tail ${i}`);
+    });
+    await files.nth(long).click();
+    await fl.getByText(/当前展示末尾 5000 行/).waitFor();
+    const total = Number(/文件共 (\d+) 行/.exec(await text(fl.getByTestId("logs-history")))[1]);
+    await sleep(fl, 200);
+    ok(total > 5000 && Number(await text(lineNos.first())) === total - 5000 + 1, `a truncated file is numbered from where it starts (${await text(lineNos.first())} of ${total})`);
+    // a file that cannot be read: not the last one's lines under its name
+    await fl.evaluate(() => (window.__mockFail = { read_log_file: "无法打开日志文件：它已经不在了" }));
+    await files.last().click();
+    await fl.getByRole("alert").filter({ hasText: "它已经不在了" }).waitFor();
+    ok((await lineNos.count()) === 0 && (await fl.getByTestId("history-copy-ai").isDisabled()), "a file that cannot be read shows the error and no lines of another file");
+  });
+
+  // ---- pasting into a terminal ------------------------------------------------------------------------------------
+  await section(async () => {
+    const ctx = await mkctx({ viewport: { width: 1200, height: 760 }, locale: "zh-CN", permissions: ["clipboard-read", "clipboard-write"] });
+    const pg = await ctx.newPage();
+    pg.setDefaultTimeout(Number(process.env.UI_TIMEOUT ?? 15000));
+    pg.on("pageerror", (e) => console.log("PAGEERROR", e.message));
+    await pg.goto(`${base}/?env=pay-page&svc=web/web&platform=windows&renderer=dom`);
+    await sleep(pg, 900);
+    const clip = (s) => pg.evaluate((x) => navigator.clipboard.writeText(x), s);
+    const sent = () => pg.evaluate(() => window.__mockTyped.splice(0));
+    const paste = async (key) => {
+      await term(pg).click();
+      await sent();
+      await pg.keyboard.press(key);
+      await sleep(pg, 250);
+      return sent();
+    };
+    const openShell = async (name) => {
+      await pg.getByTestId("new-term-menu").click();
+      await pg.getByRole("menuitem", { name }).click();
+      await sleep(pg, 400);
+    };
+    const same = (a, ...b) => a.length === b.length && a.every((x, i) => x === b[i]);
+    for (const [name, first] of [["cmd", /cmd/], ["Git Bash", /Git Bash/], ["PowerShell", /PowerShell 7/]]) {
+      await openShell(first);
+      await clip(`echo from-${name.replace(" ", "")}`);
+      const got = await paste("Control+v");
+      ok(same(got, `echo from-${name.replace(" ", "")}`), `${name}: Ctrl+V pastes, once (${JSON.stringify(got)})`);
+      ok((await T(pg)).split(`from-${name.replace(" ", "")}`).length === 2, "and the text is in the terminal once");
+      ok(same(await paste("Control+Shift+V"), `echo from-${name.replace(" ", "")}`), `${name}: Ctrl+Shift+V does the same`);
+      await pg.keyboard.press("Control+c");
+    }
+    // several lines: PowerShell's line editor has a paste of its own that keeps them together; at the prompt it gets the key
+    await clip("echo one\r\necho two");
+    ok(same(await paste("Control+v"), "\x16"), "PowerShell at its prompt: several lines are left to PSReadLine's own paste (^V and nothing else)");
+    // while a program runs in it, the program gets the text
+    await pg.keyboard.type("ping -t 127.0.0.1");
+    await pg.keyboard.press("Enter");
+    await waitText(pg, /TTL=128 \(1\)/);
+    ok(same(await paste("Control+v"), "echo one\recho two"), "while a program runs in PowerShell it gets the text itself");
+    await pg.keyboard.press("Control+c");
+    // a shell that asked for bracketed paste gets the brackets
+    await openShell(/Git Bash/);
+    ok(same(await paste("Control+v"), "echo one\recho two"), "bash without bracketed paste: the lines");
+    await pg.locator('[role="tab"][data-tab="terminal"]').click();
+    await pg.evaluate(() => window.__mockRaw("demo::pay-page::web/web", "\x1b[?2004h"));
+    await sleep(pg, 200);
+    ok(same(await paste("Control+v"), "\x1b[200~echo one\recho two\x1b[201~"), "a shell in bracketed paste mode gets one bracketed text");
+    // the menu
+    await clip("echo menu");
+    await sent();
+    await term(pg).click({ button: "right" });
+    await pg.getByRole("menuitem", { name: "粘贴" }).click();
+    await sleep(pg, 250);
+    ok(same(await sent(), "\x1b[200~echo menu\x1b[201~"), "粘贴 in the menu still works");
+    // Ctrl+C with nothing selected is the interrupt, as before
+    ok(same(await paste("Control+c"), "\x03"), "Ctrl+C is still sent");
+    // macOS: Cmd+V pastes, Ctrl+V is the shell's
+    await pg.goto(`${base}/?env=pay-page&svc=web/web&platform=mac&renderer=dom`);
+    await sleep(pg, 900);
+    ok(same(await paste("Control+v"), "\x16"), "macOS: Ctrl+V goes to the shell");
+    await term(pg).click();
+    ok(await pg.evaluate(() => {
+      const ev = new KeyboardEvent("keydown", { key: "v", code: "KeyV", keyCode: 86, metaKey: true, bubbles: true, cancelable: true });
+      document.activeElement.dispatchEvent(ev);
+      return !ev.defaultPrevented;
+    }), "macOS: Cmd+V is left to the browser, which pastes");
+  });
+
+  // ---- `exit` in the terminal of a service; what xterm knows about ConPTY ------------------------------------------
+  await section(async () => {
+    const pg = await open("env=main&renderer=dom");
+    await pick(pg, "web");
+    await waitText(pg, /PS C:\\Users\\demo\\code\\web>/);
+    const id = () => pg.evaluate(() => window.__kovraTerm.id());
+    const hosts = () => pg.evaluate(() => document.querySelectorAll(".xterm-host").length);
+    const exit = async () => {
+      await term(pg).click();
+      await pg.keyboard.type("exit");
+      await pg.keyboard.press("Enter");
+      await waitText(pg, /进程已退出/);
+    };
+    const first = await id();
+    await exit();
+    await sleep(pg, 500);
+    ok(/按 Enter 打开新的终端/.test(await T(pg)) && (await id()) === first, "after `exit` the terminal stays, and says how to get a new one");
+    await pg.keyboard.type("x");
+    await pg.keyboard.press("Enter");
+    await pg.waitForFunction((old) => window.__kovraTerm.id() !== old, first);
+    await waitText(pg, /PS C:\\Users\\demo\\code\\web>/);
+    ok(!/进程已退出/.test(await T(pg)) && (await hosts()) === 1, "Enter opens a new shell in its place");
+    await pg.keyboard.type("npm -v");
+    await pg.keyboard.press("Enter");
+    await waitText(pg, /10\.9\.2/);
+    ok(true, "with the focus in it: it can be typed into at once");
+    // left and opened again
+    const second = await id();
+    await exit();
+    await pg.locator('[role="tab"][data-tab="logs"]').click();
+    await sleep(pg, 200);
+    await pg.locator('[role="tab"][data-tab="terminal"]').click();
+    await pg.waitForFunction((old) => window.__kovraTerm.id() !== old, second);
+    await waitText(pg, /PS C:\\Users\\demo\\code\\web>/);
+    ok(!/进程已退出/.test(await T(pg)), "coming back from 日志: a new shell");
+    const third = await id();
+    await exit();
+    await pick(pg, "auth");
+    await pick(pg, "web");
+    await pg.waitForFunction((old) => window.__kovraTerm.id() !== old, third);
+    await waitText(pg, /PS C:\\Users\\demo\\code\\web>/);
+    ok((await hosts()) === 1 && !/进程已退出/.test(await T(pg)), "coming back from another page: a new shell");
+    // 启动 in the header with the dead terminal on screen
+    const fourth = await id();
+    await exit();
+    await toolbar(pg).getByRole("button", { name: /^启动 web/ }).click();
+    await pg.waitForFunction((old) => window.__kovraTerm.id() !== old, fourth);
+    await waitText(pg, /VITE v5/);
+    ok(true, "启动 runs in a new shell, and that one is shown");
+    // Windows 10's ConPTY needs the wrapping rules of xterm (they depend on the build), macOS none
+    ok(JSON.stringify(await pg.evaluate(() => window.__kovraTerm.windowsPty())) === '{"backend":"conpty","buildNumber":19045}', "Windows: the terminal knows ConPTY and its build");
+    await pg.goto(`${base}/?env=main&svc=web/web&platform=mac&renderer=dom`);
+    await waitText(pg, /PS C:/);
+    ok(JSON.stringify(await pg.evaluate(() => window.__kovraTerm.windowsPty())) === "{}", "macOS: nothing of it is set");
+  });
+
+  // ---- the settings form and changes made elsewhere; leaving it --------------------------------------------------------
+  await section(async () => {
+    const pg = await open("env=main&renderer=dom");
+    const port = pg.locator("#svc-port");
+    // a start command pinned from the header while the form has an unsaved port
+    await pick(pg, "web");
+    await waitText(pg, /PS C:\\Users\\demo\\code\\web>/);
+    await term(pg).click();
+    await pg.keyboard.type("npm run dev -- --host");
+    await pg.keyboard.press("Enter");
+    await pg.waitForFunction(() => document.querySelector('[data-testid="command-chip"]')?.getAttribute("data-custom") === "true");
+    await pg.locator('[role="tab"][data-tab="settings"]').click();
+    await port.waitFor();
+    await port.fill("3111");
+    await pg.getByTestId("command-chip").click();
+    await pg.getByRole("menuitem", { name: "设为该服务的固定启动命令" }).click();
+    await pg.waitForFunction(() => document.querySelector('[data-testid="command-chip"]')?.getAttribute("data-custom") !== "true");
+    ok(/有改动尚未保存/.test(await text(pg.getByTestId("settings-footer"))), "the unsaved port is still in the form");
+    await pg.getByTestId("settings-footer").getByRole("button", { name: "保存" }).click();
+    await pg.waitForFunction(() => !/有改动尚未保存/.test(document.querySelector('[data-testid="settings-footer"]')?.textContent ?? ""));
+    await sleep(pg, 300);
+    ok(/npm run dev -- --host/.test(await text(pg.getByTestId("command-text"))) && (await pg.locator("#svc-cmd").inputValue()) === "npm run dev -- --host", "saving the port keeps the start command that was pinned meanwhile, and the form shows it");
+    ok((await port.inputValue()) === "3111", "and the port is saved");
+
+  });
+
+  // 放弃修改 discards; nothing is asked when the settings stay on screen; every way out asks
+  await section(async () => {
+    const pg = await open("env=main&renderer=dom");
+    const form = pg.getByTestId("settings-tab");
+    const port = pg.locator("#svc-port");
+    const ask = dlg(pg, "放弃修改？");
+    const settings = async () => {
+      await pg.locator('[role="tab"][data-tab="settings"]').click();
+      await port.waitFor();
+    };
+    const dirty = async () => /有改动尚未保存/.test(await text(pg.getByTestId("settings-footer")));
+    await pick(pg, "web");
+    await settings();
+    await port.fill("3222");
+    await pg.locator('[role="tab"][data-tab="settings"]').click();
+    await sleep(pg, 200);
+    ok((await ask.count()) === 0 && (await port.inputValue()) === "3222", "a click on the tab that is open asks nothing and changes nothing");
+    await pg.getByTestId("settings-open-vars").click();
+    await pg.getByRole("button", { name: "前往服务设置" }).click();
+    await sleep(pg, 200);
+    ok((await ask.count()) === 0 && (await port.inputValue()) === "3222", "前往服务设置 from the variables of the same service: neither");
+    await pg.getByTestId("nav-logs").click();
+    await ask.waitFor();
+    await ask.getByRole("button", { name: "继续编辑" }).click();
+    ok((await port.inputValue()) === "3222" && (await pg.getByTestId("logs-page").count()) === 0, "继续编辑 stays, with the edits");
+    await pg.getByTestId("nav-logs").click();
+    await ask.getByRole("button", { name: "放弃修改" }).click();
+    await pg.getByTestId("logs-page").waitFor();
+    await pick(pg, "web");
+    await settings();
+    ok((await port.inputValue()) === "3000" && !(await dirty()), "放弃修改 throws the edits away");
+
+    // the notification of a crash in another project, and in another environment
+    await port.fill("3333");
+    await pg.evaluate(() => window.__mockEmit("open-env", { project_id: "notes", env_id: "main" }));
+    await ask.waitFor();
+    ok((await port.inputValue()) === "3333", "a click on another project's crash notification asks before it leaves the form");
+    await ask.getByRole("button", { name: "继续编辑" }).click();
+    ok((await port.inputValue()) === "3333" && /demo|商城|示例/i.test(await text(pg.getByTestId("project-name"))), "继续编辑: still this project");
+    // hiding the open environment, and adding a project
+    await pg.getByTestId("project-name").click();
+    await pg.getByRole("menuitem", { name: "添加项目" }).click();
+    await ask.waitFor();
+    ok((await port.inputValue()) === "3333", "添加项目: the new project is opened after the same question");
+    await ask.getByRole("button", { name: "放弃修改" }).click();
+    await pg.waitForFunction(() => /shop/.test(document.querySelector('[data-testid="project-name"]')?.textContent ?? ""));
+    ok((await form.count()) === 0, "放弃修改 opens it");
+  });
+
+  // ---- a crash that nobody would see; reads that keep failing; a data file that cannot be read --------------------------
+  await section(async () => {
+    const pg = await open("env=682-login");
+    const toast = pg.locator('[data-testid="toasts"] [data-kind="crash"]');
+    for (const [nav, name] of [["nav-logs", "日志"], ["ext-entry", "外部进程"], ["git-entry", "Git"]]) {
+      await pg.goto(`${base}/?env=682-login&svc=web/web&platform=windows`);
+      await pg.getByTestId("svc-title").waitFor();
+      await sleep(pg, 300);
+      await pg.getByTestId(nav).click();
+      await sleep(pg, 200);
+      await pg.evaluate(() => window.__mockCrash("demo::682-login::web/web"));
+      await toast.waitFor({ timeout: 4000 }).catch(() => undefined);
+      ok((await toast.count()) === 1, `a service whose page is behind ${name} crashes: a toast says so`);
+    }
+    // the poll fails every 5 seconds: one message, until it works again or says something else
+    const errs = pg.locator('[data-testid="toasts"] [data-kind="error"]');
+    const poll = async (n = 3) => {
+      for (let i = 0; i < n; i++) {
+        await pg.evaluate(() => window.dispatchEvent(new Event("focus")));
+        await sleep(pg, 150);
+      }
+    };
+    await pg.goto(`${base}/?env=682-login&platform=windows`);
+    await sleep(pg, 900);
+    await pg.evaluate(() => (window.__mockFail = { get_environments: "解析 demo.yaml 失败：第一种" }));
+    await poll();
+    ok((await errs.count()) === 1, `the same failure is reported once (${await errs.count()})`);
+    await errs.first().getByRole("button", { name: "关闭提示" }).click();
+    await poll();
+    ok((await errs.count()) === 0, "and does not come back after it was closed");
+    await pg.evaluate(() => (window.__mockFail = { get_environments: "解析 demo.yaml 失败：第二种" }));
+    await poll();
+    ok((await errs.count()) === 1 && /第二种/.test(await text(errs)), "another message is news");
+    await pg.evaluate(() => (window.__mockFail = {}));
+    await poll(1);
+    await pg.evaluate(() => (window.__mockFail = { get_environments: "解析 demo.yaml 失败：第二种" }));
+    await poll();
+    ok((await errs.count()) === 2, "after it worked in between, the same one is reported again");
+
+    // at the start: what is wrong, the file, 重试
+    const ctx = await mkctx({ viewport: { width: 1200, height: 760 }, locale: "zh-CN" });
+    await ctx.addInitScript(() => (window.__mockFail = { list_projects: "解析 C:\\Users\\demo\\.kovra\\projects\\demo.yaml 失败：repos: invalid type at line 5 column 3" }));
+    const st = await ctx.newPage();
+    await st.goto(`${base}/?env=main&platform=windows`);
+    const fatal = st.getByTestId("fatal");
+    await fatal.waitFor();
+    ok(/无法读取数据/.test(await text(fatal)) && /demo\.yaml/.test(await text(fatal)), "a project file that cannot be read at the start: the message names it");
+    await fatal.getByRole("button", { name: "打开这个文件" }).click();
+    await st.getByText("已在 VS Code 中打开 demo.yaml:5").waitFor();
+    ok(true, "打开这个文件 opens it at the line of the error");
+    await fatal.getByRole("button", { name: "重试" }).click();
+    await sleep(st, 400);
+    ok((await fatal.count()) === 1, "重试 while it is still broken says so again");
+    await st.evaluate(() => (window.__mockFail = {}));
+    await fatal.getByRole("button", { name: "重试" }).click();
+    await svcRow(st, "web").waitFor();
+    ok((await fatal.count()) === 0, "once it is fixed 重试 starts normally");
+    await st.evaluate(() => (window.__mockFail = { list_projects: "没有权限" }));
+    await ctx.addInitScript(() => (window.__mockFail = { list_projects: "没有权限" }));
+    await st.reload();
+    await fatal.waitFor();
+    ok((await fatal.getByRole("button", { name: "打开这个文件" }).count()) === 0 && (await fatal.getByRole("button", { name: "重试" }).count()) === 1, "an error that names no file has 重试 only");
+  });
+
+  // ---- macOS: the menu bar with the focus in a terminal; input methods ----------------------------------------------------
+  await section(async () => {
+    const ctx = await mkctx({ viewport: { width: 1200, height: 760 }, locale: "zh-CN" });
+    const pg = await ctx.newPage();
+    pg.setDefaultTimeout(Number(process.env.UI_TIMEOUT ?? 15000));
+    pg.on("pageerror", (e) => console.log("PAGEERROR", e.message));
+    await pg.goto(`${base}/?env=main&svc=web/web&platform=mac&renderer=dom`);
+    await waitText(pg, /PS C:/);
+    /** what a menu item sends (src/lib/platform.ts), with the focus in the terminal */
+    const menu = async (key, code) => {
+      await term(pg).click();
+      const inTerm = await pg.evaluate(([k, c]) => {
+        const el = document.activeElement;
+        el.dispatchEvent(new KeyboardEvent("keydown", { key: k, code: c, metaKey: true, bubbles: true, cancelable: true }));
+        return !!el.closest(".xterm");
+      }, [key, code]);
+      await sleep(pg, 250);
+      return inTerm;
+    };
+    ok((await menu(",", "Comma")) && (await dlg(pg, "设置").count()) === 1, "macOS: 设置… from the menu bar opens with the focus in a terminal");
+    await pg.keyboard.press("Escape");
+    await menu("n", "KeyN");
+    ok((await dlg(pg, "新建环境").count()) === 1, "新建环境… too");
+    await pg.keyboard.press("Escape");
+    const side = () => pg.evaluate(() => localStorage.getItem("kovra.sidebar"));
+    await menu("b", "KeyB");
+    ok((await side()) === "0", "and 显示/隐藏侧栏");
+    await menu("b", "KeyB");
+    ok(/⌘K/.test(await text(pg.getByTestId("palette-keys"))), "the search box says ⌘K, also with the focus in the terminal");
+    await menu("k", "KeyK");
+    ok((await pg.getByTestId("palette").count()) === 1, "命令面板… too");
+    // the Enter that confirms what was typed with an input method (WebKit: after the composition has ended, key code 229)
+    await pg.keyboard.type("settings");
+    await pg.getByTestId("palette").getByRole("textbox").fill("打开设置");
+    await sleep(pg, 250);
+    const ime = (how) =>
+      pg.evaluate((h) => {
+        const el = document.activeElement;
+        if (h === "after") el.dispatchEvent(new CompositionEvent("compositionend", { bubbles: true, data: "设置" }));
+        el.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", code: "Enter", keyCode: h === "229" ? 229 : 13, bubbles: true, cancelable: true }));
+      }, how);
+    await ime("229");
+    await ime("after");
+    await sleep(pg, 200);
+    ok((await pg.getByTestId("palette").count()) === 1 && (await dlg(pg, "设置").count()) === 0, "the Enter that confirms an input method's text runs no command");
+    await pg.keyboard.press("Enter");
+    await dlg(pg, "设置").waitFor();
+    ok(true, "the next Enter does");
+    await pg.keyboard.press("Escape");
+    // the same in a dialog
+    await menu("n", "KeyN");
+    await dlg(pg, "新建环境").locator("#env-name").fill("支付");
+    await ime("229");
+    await ime("after");
+    await sleep(pg, 300);
+    ok((await dlg(pg, "新建环境").count()) === 1 && !/正在创建/.test(await text(dlg(pg, "新建环境"))), "in a dialog it does not press the primary button");
+  });
+
+  // ---- adding a project with two folders of one name ------------------------------------------------------------------------
+  await section(async () => {
+    const tw = await open("env=main&picker=twins");
+    await tw.getByTestId("project-name").click();
+    await tw.getByRole("menuitem", { name: "添加项目" }).click();
+    const add = dlg(tw, "添加项目");
+    const names = add.getByTestId("repo-name");
+    await names.first().waitFor();
+    const got = await names.evaluateAll((els) => els.map((e) => e.value));
+    ok(got.join() === "auth,auth-2", `two folders called auth: the list is shown and the second one gets a free name (${got})`);
+    await names.nth(1).fill("auth");
+    ok(/另一个仓库也叫这个名字/.test(await text(add)), "the same name again says so");
+    await add.getByRole("button", { name: "添加", exact: true }).click();
+    await sleep(tw, 300);
+    ok((await add.count()) === 1, "and is not added");
+    await names.nth(1).fill("auth-legacy");
+    await add.getByRole("button", { name: "添加", exact: true }).click();
+    await tw.waitForFunction(() => /已添加项目/.test(document.querySelector('[data-testid="toasts"]')?.textContent ?? ""));
+    await svcRow(tw, "auth-legacy").waitFor();
+    ok((await svcRow(tw, "auth").count()) === 1, "with another name both are in the project");
+
+  });
+
+  // Esc ends the editing of a name, not the dialog
+  await section(async () => {
+    const pg = await open("env=main&renderer=dom");
+    await pg.getByTestId("new-env-btn").click();
+    const ne = dlg(pg, "新建环境");
+    await ne.locator("#env-name").fill("feat-one");
+    const branch = ne.getByLabel("web 的分支名");
+    await branch.click();
+    await ne.locator('input[aria-label="web 的分支名"]').fill("something/else");
+    await pg.keyboard.press("Escape");
+    await sleep(pg, 200);
+    ok((await ne.count()) === 1 && /feature\/feat-one/.test(await text(branch)), "Esc while a branch name is edited takes the edit back; the dialog stays");
+    await ne.locator("#env-name").fill("feat-two");
+    ok(/feature\/feat-two/.test(await text(branch)), "and the name goes on following the rule");
+    await branch.click();
+    await ne.locator('input[aria-label="web 的分支名"]').fill("mine");
+    await pg.keyboard.press("Enter");
+    ok(/mine/.test(await text(branch)), "Enter keeps the edit");
+    await pg.keyboard.press("Escape");
+    await sleep(pg, 200);
+    ok((await ne.count()) === 0, "the next Esc closes the dialog");
+
+  });
+
+  // the search belongs to the terminal that is shown
+  await section(async () => {
+    const se = await open("env=pay-page&svc=web/web&renderer=dom");
+    await waitText(se, /VITE v5/);
+    await se.getByTestId("new-term-btn").click();
+    await waitText(se, /PowerShell 7/);
+    await se.locator('[role="tab"][data-tab="terminal"]').click();
+    await waitText(se, /VITE v5/);
+    await se.getByRole("button", { name: "搜索输出" }).click();
+    await se.getByLabel("搜索终端").fill("VITE v5");
+    const hits = async () => (await text(se.getByTestId("search-count"))).trim();
+    await se.waitForFunction(() => /\d\/\d/.test(document.querySelector('[data-testid="search-count"]')?.textContent ?? ""));
+    await se.locator("[data-term-tab]:not([data-term-tab=''])").first().click();
+    await sleep(se, 500);
+    ok((await hits()) === "无结果", `the other terminal is searched as well: ${await hits()}`);
+    await se.locator('[role="tab"][data-tab="terminal"]').click();
+    await sleep(se, 500);
+    ok(/\d\/\d/.test(await hits()), `and back: ${await hits()}`);
+
+  });
+
+  // deleting an environment leaves the page of another one alone
+  await section(async () => {
+    const de = await open("env=682-login&svc=web/web&renderer=dom");
+    const remove = async (id) => {
+      await envBtn(de, id).click({ button: "right" });
+      await de.getByRole("menuitem", { name: "删除环境…" }).click();
+      await de.getByRole("dialog").getByRole("button", { name: "删除环境" }).click();
+      await de.waitForFunction((x) => !document.querySelector(`button[data-env="${x}"]`), id);
+      await sleep(de, 300);
+    };
+    await remove("686-search");
+    ok((await de.getByTestId("svc-title").count()) === 1 && (await text(de.getByTestId("crumb-env"))) === "682-login", "deleting another environment: the service page stays");
+    await remove("682-login");
+    ok((await envBtn(de, "main").getAttribute("aria-current")) !== null || (await de.getByTestId("svc-title").count()) === 0, "deleting the open one goes to the main environment");
+
+  });
+
+  // 添加服务: a look at the other mode keeps what was chosen
+  await section(async () => {
+    const as = await open("env=main");
+    await as.keyboard.press("Control+Shift+P");
+    await as.keyboard.press("Escape");
+    await envBtn(as, "main").click({ button: "right" });
+    await as.getByRole("menuitem", { name: "添加服务…" }).click();
+    const ad = as.getByTestId("add-service-dialog");
+    await ad.getByRole("radio", { name: "在现有仓库里加一个服务" }).click();
+    await as.waitForFunction(() => /选择启动命令/.test(document.querySelector("#as-choice")?.textContent ?? ""));
+    await as.locator("#as-choice").click();
+    await as.locator(OPT).first().click();
+    const before = [await text(as.locator("#as-choice")), await as.locator("#as-name").inputValue(), await as.locator("#as-port").inputValue()];
+    await ad.getByRole("radio", { name: "添加仓库" }).click();
+    await ad.getByRole("radio", { name: "在现有仓库里加一个服务" }).click();
+    await sleep(as, 400);
+    const after = [await text(as.locator("#as-choice")), await as.locator("#as-name").inputValue(), await as.locator("#as-port").inputValue()];
+    ok(before.join("|") === after.join("|") && /npm run dev/.test(after[0]), `the chosen command is still chosen (${after.join(" | ")})`);
+    await as.getByRole("dialog").getByRole("button", { name: "添加", exact: true }).click();
+    await as.waitForFunction(() => window.__mockCalls.add_service);
+    const saved = await as.evaluate(() => window.__mockCalls.add_service.def);
+    ok(saved.launcher !== "custom", `and it is saved as that preset, not as a plain command (${JSON.stringify(saved)})`);
   });
 
 } finally {

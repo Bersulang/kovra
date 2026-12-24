@@ -25,7 +25,7 @@ export function dragProps() {
 
 const WC = "flex h-10 w-[46px] items-center justify-center text-fg outline-none hover:bg-[var(--wc-hover)] focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-[var(--focus)]";
 
-function WindowControls() {
+export function WindowControls() {
   const [max, setMax] = useState(false);
   useEffect(() => watchMaximized(setMax), []);
   return (
@@ -79,10 +79,7 @@ export function ProjectMenu({ mac, place = "toolbar" }: { mac?: boolean; place?:
           id: `p-${p.id}`,
           label: p.name,
           icon: p.id === projectId ? <Check size={14} /> : undefined,
-          onSelect: () => {
-            if (p.id === projectId) return;
-            useStore.getState().guard(() => void selectProject(p.id));
-          },
+          onSelect: () => (p.id === projectId ? undefined : void selectProject(p.id)),
         })),
         { separator: true },
         { id: "project-settings", label: t("项目设置"), icon: <SquarePen size={14} />, onSelect: () => setProjectSettings(true) },
@@ -134,7 +131,6 @@ export function SidebarToggle({ className }: { className: string }) {
  */
 function MacTitleBar() {
   const { projects, setPaletteOpen, setNewEnv, sidebarHidden } = useStore();
-  const inTerm = useTermFocus();
   const has = projects.length > 0;
   // with the sidebar folded away the row starts under the traffic lights and the toggle (MacChrome): it leaves room for both
   const left = !has ? "var(--mac-lights-end)" : sidebarHidden ? "var(--mac-chrome-end)" : "14px";
@@ -166,7 +162,7 @@ function MacTitleBar() {
           <Search size={14} className="shrink-0" />
           <span className="min-w-0 flex-1 truncate">{t("搜索或执行命令")}</span>
           <span className="shrink-0 text-[12px] tracking-[0.04em]" data-testid="palette-keys">
-            {inTerm ? keys("Ctrl", "Shift", "P") : keys("Ctrl", "K")}
+            {keys("Ctrl", "K")}
           </span>
         </button>
       )}
@@ -232,10 +228,7 @@ function WinTitleBar() {
               id: `p-${p.id}`,
               label: p.name,
               icon: p.id === projectId ? <Check size={14} /> : undefined,
-              onSelect: () => {
-                if (p.id === projectId) return;
-                useStore.getState().guard(() => void selectProject(p.id));
-              },
+              onSelect: () => (p.id === projectId ? undefined : void selectProject(p.id)),
             })),
             { separator: true },
             { id: "project-settings", label: t("项目设置"), icon: <SquarePen size={14} />, onSelect: () => setProjectSettings(true) },

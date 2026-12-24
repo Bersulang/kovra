@@ -564,6 +564,8 @@ pub async fn quit_app(app: AppHandle, state: State<'_, AppState>, stop_services:
 pub struct ShellList {
     pub shells: Vec<crate::shells::Shell>,
     pub default: Option<String>,
+    /// the build number of Windows (the terminals of the window need it for ConPTY); absent elsewhere
+    pub windows_build: Option<u32>,
 }
 
 #[tauri::command]
@@ -571,7 +573,7 @@ pub fn list_shells(state: State<'_, AppState>) -> ShellList {
     let shells = crate::shells::detect();
     let chosen = state.store.load_settings().ok().and_then(|s| s.default_shell);
     let default = crate::shells::pick(&shells, chosen.as_deref()).map(|s| s.id.to_string());
-    ShellList { shells, default }
+    ShellList { shells, default, windows_build: crate::appinfo::windows_build() }
 }
 
 /// Open a terminal under a service (`repo/service`): in the directory it runs in, with its final variables.
@@ -667,9 +669,9 @@ pub async fn git_file_diff(state: State<'_, AppState>, project_id: String, path:
 }
 
 #[tauri::command]
-pub async fn git_write_file(state: State<'_, AppState>, project_id: String, path: String, file: String, content: String) -> CmdResult<()> {
+pub async fn git_write_file(state: State<'_, AppState>, project_id: String, path: String, file: String, content: String, base: Option<String>) -> CmdResult<crate::gitops::WriteOutcome> {
     let dir = git_target(&state, &project_id, &path).await?;
-    blocking(move || crate::gitops::write_file(&dir, &file, &content)).await
+    blocking(move || crate::gitops::write_file(&dir, &file, &content, base.as_deref())).await
 }
 
 /// `repo/service` of the services running in the directory (asked before an operation that changes its files).

@@ -8,6 +8,15 @@ export const enApp = {
   "主环境": "Main",
   "正在加载…": "Loading…",
   "无法读取数据": "Couldn't read the data",
+  "Kovra 的一个数据文件读不出来，多半是格式写错了。改好这个文件，再点「重试」。": "One of Kovra's data files can't be read, most likely because of a formatting mistake. Fix the file, then click “Retry”.",
+  "打开这个文件": "Open This File",
+  "这个页面出错了": "This page ran into an error",
+  "界面出错了": "The interface ran into an error",
+  "服务不受影响，还在运行。可以先去别的页面，或者重新加载界面；自己另外打开的终端会在重新加载时关闭。": "Your services aren't affected and keep running. Go to another page, or reload the interface; terminals you opened yourself close on a reload.",
+  "服务不受影响，还在运行。重新加载界面就能继续用；自己另外打开的终端会在重新加载时关闭。": "Your services aren't affected and keep running. Reload the interface to go on; terminals you opened yourself close on a reload.",
+  "重新加载": "Reload",
+  "复制详情": "Copy Details",
+  "另一个仓库也叫这个名字，请改一个": "Another repository has this name; change one of them",
   "这个项目里还没有可用的环境（仓库路径可能失效了）。": "This project has no usable environment yet (the repository paths may no longer exist).",
 
   // AddProject

@@ -1,5 +1,5 @@
 import { ChevronRight, FolderPlus, TriangleAlert } from "lucide-react";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { api } from "../lib/api";
 import { describeCandidate, ingestPicks, msg, presetServices } from "../lib/ingest";
 import {
@@ -8,10 +8,10 @@ import {
   SKIP,
   buildRepos,
   isRecognised,
+  nameFound,
   newServiceDef,
   portTakenBy,
   repoInProject,
-  uniqueRepoName,
   validateAnswer,
   validateNewService,
   validateRepoName,
@@ -59,16 +59,20 @@ export function AddServiceDialog() {
   const [choices, setChoices] = useState<CommandChoice[] | null>(null);
   const [choice, setChoice] = useState("");
   const [adv, setAdv] = useState(false);
+  /** the repository whose commands are in the list: looking at the other mode and coming back keeps what was chosen */
+  const listed = useRef("");
   const picked = choice !== "" && choice !== CUSTOM ? (choices?.[Number(choice)] ?? null) : null;
   useEffect(() => {
-    if (mode !== "service" || !projectId || !form.repo) return;
+    if (mode !== "service" || !projectId || !form.repo || listed.current === form.repo) return;
     let live = true;
+    listed.current = "";
     setChoices(null);
     setChoice("");
     api
       .commandChoices(projectId, form.repo)
       .then((c) => {
         if (!live) return;
+        listed.current = form.repo;
         setChoices(c);
         if (!c.length) {
           setChoice(CUSTOM);
@@ -136,16 +140,9 @@ export function AddServiceDialog() {
       const [ls, r] = await Promise.all([launchers.length ? Promise.resolve(launchers) : api.listLaunchers(), ingestPicks(picks, items)]);
       setLaunchers(ls);
       // repositories found now: free names (a clash gets a suffix), and the ones the project already has stay out
-      const taken = [...repoNames, ...items.filter((c) => c.checked).map((c) => c.name)];
       const added = new Set(items.map((c) => c.path));
-      const next = r.list.map((c) => {
-        if (added.has(c.path) || !c.inspection) return c;
-        if (repoInProject(c.inspection, repos)) return { ...c, checked: false };
-        const name = uniqueRepoName(c.inspection.name, taken);
-        taken.push(name);
-        return { ...c, name };
-      });
-      setItems(next);
+      const inProject = (c: Candidate) => !added.has(c.path) && !!existingRepo(c);
+      setItems(nameFound(r.list, items, repoNames, inProject).list.map((c) => (inProject(c) ? { ...c, checked: false } : c)));
     } catch (e) {
       setError(msg(e));
     } finally {

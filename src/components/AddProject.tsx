@@ -8,10 +8,12 @@ import {
   autoProjectName,
   buildProjectDraft,
   isRecognised,
+  nameFound,
   uniqueName,
   unrecognised,
   validateAnswer,
   validateProjectName,
+  validateRepoName,
   type Answer,
   type Candidate,
 } from "../lib/project";
@@ -52,9 +54,10 @@ export function AddProject({ onClose }: { onClose: () => void }) {
         if (!draft.repos.length) throw new Error(t("没有可添加的仓库"));
         const p = await api.createProject(draft);
         await reloadProjects();
-        await selectProject(p.id);
         notify(t("已添加项目“{name}”：{reposCount} 个仓库", { name: p.name, reposCount: p.repos.length }));
+        // (the dialog goes first: opening the project may ask about unsaved settings)
         onClose();
+        await selectProject(p.id);
       } catch (e) {
         setError(msg(e));
         setPhase("review");
@@ -73,14 +76,16 @@ export function AddProject({ onClose }: { onClose: () => void }) {
       setPhase("picking");
       const [ls, r] = await Promise.all([launchers.length ? Promise.resolve(launchers) : api.listLaunchers(), ingestPicks(picks, itemsRef.current)]);
       setLaunchers(ls);
-      setItems(r.list);
-      const repos = r.list.filter((c) => c.inspection);
+      // two folders with the same name: the list is shown, with a name that is free, to be changed there
+      const { list, renamed } = nameFound(r.list, itemsRef.current);
+      setItems(list);
+      const repos = list.filter((c) => c.inspection);
       const proposed = uniqueName(autoProjectName(repos.map((c) => ({ name: c.inspection!.name, path: c.inspection!.path }))) || t("项目"), existing);
       const nm = nameTouched ? name : proposed;
       if (!nameTouched) setName(nm);
-      const noErrors = r.list.every((c) => !c.error);
-      if (!r.needsList && noErrors && unrecognised(r.list).length === 0 && initial && repos.length) {
-        await create(r.list, {}, nm, ls);
+      const noErrors = list.every((c) => !c.error);
+      if (!r.needsList && !renamed && noErrors && unrecognised(list).length === 0 && initial && repos.length) {
+        await create(list, {}, nm, ls);
       } else {
         setPhase("review");
       }
@@ -102,7 +107,12 @@ export function AddProject({ onClose }: { onClose: () => void }) {
   const checked = items.filter((c) => c.checked && c.inspection);
   const nameError = validateProjectName(name, existing);
   const answerErrors = unk.map((c) => validateAnswer(answers[c.path] ?? { launcher: "", cmd: "", port: "" }));
-  const canAdd = checked.length > 0 && !nameError && answerErrors.every((e) => !e) && checked.some((c) => isRecognised(c.inspection!) || (answers[c.path] && answers[c.path].launcher !== SKIP));
+  const repoNameError = (c: Candidate) => {
+    if (answers[c.path]?.launcher === SKIP) return null;
+    const others = checked.filter((x) => x.path !== c.path && answers[x.path]?.launcher !== SKIP).map((x) => x.name);
+    return validateRepoName(c.name, []) ?? (validateRepoName(c.name, others) ? t("另一个仓库也叫这个名字，请改一个") : null);
+  };
+  const canAdd = checked.length > 0 && !nameError && checked.every((c) => !repoNameError(c)) && answerErrors.every((e) => !e) && checked.some((c) => isRecognised(c.inspection!) || (answers[c.path] && answers[c.path].launcher !== SKIP));
 
   const setAnswer = (path: string, patch: Partial<Answer>) =>
     setAnswers((a) => ({ ...a, [path]: { ...(a[path] ?? { launcher: "", cmd: "", port: "" }), ...patch } }));
@@ -185,7 +195,18 @@ export function AddProject({ onClose }: { onClose: () => void }) {
                     className="h-4 w-4 shrink-0 accent-[var(--accent)]"
                   />
                   <div className="min-w-0 flex-1">
-                    <div className="truncate text-[14px] font-semibold">{c.name}</div>
+                    {c.inspection && c.checked ? (
+                      <TextInput
+                        aria-label={t("{path} 的仓库名", { path: c.path })}
+                        data-testid="repo-name"
+                        className="mb-0.5 !w-[220px] font-semibold"
+                        invalid={!!repoNameError(c)}
+                        value={c.name}
+                        onChange={(e) => setItems((l) => l.map((x) => (x.path === c.path ? { ...x, name: e.target.value } : x)))}
+                      />
+                    ) : (
+                      <div className="truncate text-[14px] font-semibold">{c.name}</div>
+                    )}
                     <div className="truncate font-mono text-[12px] text-muted" title={c.path}>
                       {c.path}
                     </div>
@@ -197,6 +218,11 @@ export function AddProject({ onClose }: { onClose: () => void }) {
                   <div role="alert" className="mt-1.5 flex items-start gap-1.5 pl-7 text-[12px] text-err">
                     <TriangleAlert size={13} className="mt-0.5 shrink-0" />
                     <span className="break-all">{c.error}</span>
+                  </div>
+                )}
+                {c.inspection && c.checked && (
+                  <div className="pl-7">
+                    <FieldError>{repoNameError(c)}</FieldError>
                   </div>
                 )}
                 {c.inspection && !isRecognised(c.inspection) && c.checked && (

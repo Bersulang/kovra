@@ -725,7 +725,8 @@ export async function mockGitLogOps(cmd: string, ctx: GitWorkCtx, hooks: BranchH
     }
     case "git_rev_files": {
       await mockSleep(60);
-      const files = filesBetween(hist, a.from ? find(hist, a.from as string).hash : null, find(hist, a.to as string).hash);
+      const rev = (r: string): string | null => (r.endsWith("^") ? (find(hist, r.slice(0, -1)).parents[0] ?? null) : find(hist, r).hash);
+      const files = filesBetween(hist, a.from ? rev(a.from as string) : null, find(hist, a.to as string).hash);
       return { files, total_files: files.length, truncated: false } satisfies GitWorktreeCompare;
     }
     case "git_compare_commits": {

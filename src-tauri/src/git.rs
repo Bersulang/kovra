@@ -167,12 +167,26 @@ pub fn valid_branch_name(name: &str) -> bool {
         .unwrap_or(false)
 }
 
+/// Would git make `base` the upstream of the new branch `branch` although it is another branch (`origin/main` for `feature`)? A push
+/// would then be offered to that one. A remote branch of the same name is the right upstream.
+pub fn tracks_other_branch(repo: &str, branch: &str, base: &str) -> bool {
+    let dir = Path::new(repo);
+    let full = run_git(dir, &["rev-parse", "--symbolic-full-name", "--verify", "--quiet", base]).unwrap_or_default();
+    let Some(name) = full.trim().strip_prefix("refs/remotes/") else { return false };
+    !run_git(dir, &["remote"]).unwrap_or_default().lines().any(|r| name == format!("{}/{branch}", r.trim()))
+}
+
 /// `git worktree add -b <branch> -- <dir> <base>`
 pub fn add_worktree(repo: &str, dir: &Path, branch: &str, base: &str) -> Result<(), String> {
     check_ref_arg(branch)?;
     check_ref_arg(base)?;
     let d = dir.to_string_lossy().into_owned();
-    run_git(Path::new(repo), &["worktree", "add", "-b", branch, "--", &d, base]).map(|_| ())
+    let mut args = vec!["worktree", "add"];
+    if tracks_other_branch(repo, branch, base) {
+        args.push("--no-track");
+    }
+    args.extend(["-b", branch, "--", &d, base]);
+    run_git(Path::new(repo), &args).map(|_| ())
 }
 
 /// `git worktree remove -- <dir>` (refuses when there are uncommitted changes), optionally forced.
@@ -193,9 +207,10 @@ pub fn delete_branch(repo: &str, name: &str) -> Result<(), String> {
     run_git(Path::new(repo), &["branch", "-D", "--", name]).map(|_| ())
 }
 
-/// Uncommitted changes in a worktree (`git status --porcelain` lines; untracked files count, ignored ones do not).
+/// Uncommitted changes in a worktree (`git status --porcelain` lines; untracked files count, also when `status.showUntrackedFiles` is
+/// off, ignored ones do not).
 pub fn dirty_files(dir: &Path) -> Result<Vec<String>, String> {
-    let out = run_git(dir, &["status", "--porcelain"])?;
+    let out = run_git(dir, &["status", "--porcelain", "--untracked-files=normal"])?;
     Ok(out.lines().map(|l| l.to_string()).filter(|l| !l.trim().is_empty()).collect())
 }
 
@@ -255,7 +270,12 @@ pub fn switch_tracking(dir: &Path, remote_branch: &str) -> Result<(), String> {
 pub fn switch_create(dir: &Path, new: &str, base: &str) -> Result<(), String> {
     check_ref_arg(new)?;
     check_ref_arg(base)?;
-    run_git(dir, &["switch", "-c", new, base]).map(|_| ())
+    let mut args = vec!["switch"];
+    if tracks_other_branch(&dir.to_string_lossy(), new, base) {
+        args.push("--no-track");
+    }
+    args.extend(["-c", new, base]);
+    run_git(dir, &args).map(|_| ())
 }
 
 /// Does `name` resolve to a commit (local or remote branch)?
@@ -305,6 +325,17 @@ mod tests {
         assert!(l[0].bare);
         assert_eq!(l[0].path, "C:/my code/bare.git");
         assert_eq!(l[1].branch.as_deref(), Some("main"));
+    }
+
+    #[test]
+    fn new_files_count_as_changes_whatever_the_configuration_shows() {
+        let t = tempfile::tempdir().unwrap();
+        let g = |args: &[&str]| git_command().arg("-C").arg(t.path()).args(args).output().is_ok_and(|o| o.status.success());
+        assert!(g(&["init", "-q"]) && g(&["config", "status.showUntrackedFiles", "no"]));
+        assert!(dirty_files(t.path()).unwrap().is_empty());
+        std::fs::write(t.path().join("new.txt"), "x").unwrap();
+        assert_eq!(dirty_files(t.path()).unwrap(), ["?? new.txt"]);
+        assert_eq!(crate::gitbranch::dirty_lines(&t.path().to_string_lossy()), ["?? new.txt"]);
     }
 
     #[test]

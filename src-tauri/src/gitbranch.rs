@@ -77,7 +77,7 @@ pub(crate) fn count(dir: &str, range: &str) -> u32 {
     read(dir, &["rev-list", "--count", range]).ok().and_then(|s| s.trim().parse().ok()).unwrap_or(0)
 }
 
-/// Uncommitted changes (untracked files included), `git status --porcelain` lines.
+/// Uncommitted changes (untracked files included, whatever `status.showUntrackedFiles` says), `git status --porcelain` lines.
 pub fn dirty_lines(dir: &str) -> Vec<String> {
     read(dir, &["status", "--porcelain", "--untracked-files=all"]).unwrap_or_default().lines().map(str::to_string).filter(|l| !l.trim().is_empty()).collect()
 }
@@ -366,6 +366,9 @@ pub struct CheckoutOutcome {
     pub stashed: bool,
     /// Popping the stash hit conflicts: the stash is still there, the conflicting files are in the change list.
     pub stash_conflict: bool,
+    /// The changes are still in the stash, for whatever reason (`stash_sha` names it).
+    pub stash_kept: bool,
+    pub stash_sha: Option<String>,
     pub ff: Option<FastForwardOffer>,
 }
 
@@ -392,19 +395,170 @@ pub(crate) fn short_label(dir: &str) -> String {
     current_branch(dir).or_else(|| head_of(dir).map(|h| short(&h))).unwrap_or_else(|| "HEAD".into())
 }
 
-/// `git stash push -u`; `false` when there was nothing to stash.
-pub(crate) fn stash_push(dir: &str, message: &str) -> Result<bool, String> {
-    let o = exec(dir, &["stash", "push", "--include-untracked", "-m", message], &Opts::default())?;
-    if !o.ok() {
-        return Err(text_of(&o));
-    }
-    Ok(!text_of(&o).contains("No local changes to save"))
+/// The stash one of Kovra's operations made for the local changes. The list of stashes belongs to all worktrees of the repository, and
+/// anybody can add to it meanwhile: the stash is known by its hash, never by its place in the list.
+#[derive(Debug, Clone)]
+pub(crate) struct Stash {
+    pub sha: String,
+    /// Files that had left the index but were still on the disk (`git rm --cached`): a pop alone would track them again.
+    removed: Vec<String>,
 }
 
-/// `git stash pop`; `Err(output)` when it did not apply cleanly (the stash stays).
-pub(crate) fn stash_pop(dir: &str) -> Result<(), String> {
-    let o = exec(dir, &["stash", "pop"], &Opts::default())?;
-    if o.ok() { Ok(()) } else { Err(text_of(&o)) }
+/// Why a stash is still in the list after its changes should have come back.
+#[derive(Debug)]
+pub(crate) struct NotRestored {
+    pub conflict: bool,
+    pub text: String,
+}
+
+/// The list of stashes is changed by one at a time (a `stash@{n}` has to mean the same stash until the command that names it has run).
+pub(crate) fn stash_lock(dir: &str) -> Arc<std::sync::Mutex<()>> {
+    let common = read(dir, &["rev-parse", "--path-format=absolute", "--git-common-dir"]).unwrap_or_default();
+    gitops::dir_lock(&format!("{}/refs/stash", common.trim()))
+}
+
+fn stash_hashes(dir: &str) -> Vec<String> {
+    read(dir, &["stash", "list", "--format=%H"]).unwrap_or_default().lines().map(|l| l.trim().to_string()).filter(|l| !l.is_empty()).collect()
+}
+
+/// `git stash push -u`; `None` when there was nothing to stash. After an error the changes are in the files as before, or the error says
+/// which stash holds them.
+pub(crate) fn stash_push(dir: &str, message: &str) -> Result<Option<Stash>, String> {
+    // (their content is stashed like that of any file, not left to be overwritten)
+    let removed: Vec<String> = removed_on_disk(dir)?;
+    let args: Vec<String> = ["stash", "push", "--include-untracked", "-m", message].map(String::from).to_vec();
+    let (sha, _) = stash_run(dir, &args, None, message, |dir| track_again(dir, &removed))?;
+    Ok(sha.map(|sha| Stash { sha, removed }))
+}
+
+/// Files that have left the index but not the disk: `git rm --cached`.
+pub(crate) fn removed_on_disk(dir: &str) -> Result<Vec<String>, String> {
+    if head_of(dir).is_none() {
+        return Ok(vec![]);
+    }
+    let out = read(dir, &["diff", "--cached", "--name-only", "--no-renames", "--diff-filter=D", "-z", "HEAD"])?;
+    Ok(out.split('\0').filter(|p| !p.is_empty() && gitops::safe_rel(dir, p).is_ok_and(|f| f.is_file())).map(str::to_string).collect())
+}
+
+/// Put HEAD's entries of `paths` back into the index (the files stay as they are).
+pub(crate) fn track_again(dir: &str, paths: &[String]) -> Result<(), String> {
+    if paths.is_empty() {
+        return Ok(());
+    }
+    write_ok(dir, &["reset", "-q", "--pathspec-from-file=-", "--pathspec-file-nul"], Some(gitops::literal_nul(paths))).map(|_| ())
+}
+
+/// Run a `git stash push` after `prepare` and find the stash it made (`None`: nothing to stash). When git made the stash and then failed
+/// to clean the worktree (a file in use), everything is put back: files, index, list of stashes.
+pub(crate) fn stash_run(dir: &str, args: &[String], stdin: Option<Vec<u8>>, message: &str, prepare: impl FnOnce(&str) -> Result<(), String>) -> Result<(Option<String>, String), String> {
+    let lock = stash_lock(dir);
+    let _g = lock.lock().unwrap();
+    let index = read(dir, &["rev-parse", "--path-format=absolute", "--git-path", "index"]).ok().map(|p| PathBuf::from(p.trim()));
+    let index = index.and_then(|p| std::fs::read(&p).ok().map(|b| (p, b)));
+    let before = stash_hashes(dir);
+    let refs: Vec<&str> = args.iter().map(String::as_str).collect();
+    let o = prepare(dir).and_then(|()| exec(dir, &refs, &Opts { stdin, ..Default::default() }));
+    // one that is new, was made here (on this HEAD) and carries this message; a program that stashes at the same moment has another
+    let head = head_of(dir).unwrap_or_default();
+    let index_back = || match &index {
+        Some((p, b)) => {
+            let l = p.with_extension("lock");
+            std::fs::File::create_new(&l).and_then(|mut f| std::io::Write::write_all(&mut f, b)).and_then(|()| std::fs::rename(&l, p)).is_ok()
+        }
+        None => true,
+    };
+    let sha = match &o {
+        Ok(_) => {
+            let new: Vec<String> = stash_hashes(dir).into_iter().filter(|h| !before.contains(h)).collect();
+            let mine = |h: &&String| read(dir, &["log", "-1", "--format=%P %s", h]).is_ok_and(|s| s.starts_with(&head) && s.trim_end().ends_with(message.trim_end()));
+            new.iter().find(mine).cloned()
+        }
+        Err(_) => None,
+    };
+    let (sha, o) = match (sha, o) {
+        (Some(sha), Ok(o)) if o.ok() => return Ok((Some(sha), text_of(&o))),
+        (None, Ok(o)) if o.ok() => {
+            let text = text_of(&o);
+            if !text.contains("No local changes to save") {
+                return Err(trf!("更改已经储藏，但认不出是哪一个储藏，没有继续。请在「储藏」标签里应用它\n{text}", "The changes were stashed, but it isn't clear which stash is theirs, so nothing else was done. Apply it on the “Stash” tab\n{text}"));
+            }
+            index_back();
+            return Ok((None, text));
+        }
+        (sha, o) => (sha, o.map(|o| text_of(&o)).unwrap_or_else(|e| e)),
+    };
+    let Some(sha) = sha else {
+        index_back();
+        return Err(o);
+    };
+    if index_back() && restore_from(dir, &sha) && drop_stash(dir, &sha).is_ok() {
+        return Err(trf!("没能储藏更改，文件都已放回原样（有文件可能正被别的程序占用）：\n{o}", "The changes couldn't be stashed and the files are back as they were (another program may be using one of them):\n{o}"));
+    }
+    Err(format!("{o}\n{}", kept_note(&sha)))
+}
+
+pub(crate) fn kept_note(sha: &str) -> String {
+    trf!("你的更改没有丢：它们在储藏 {} 里，还没有放回工作区。可以在「储藏」标签里应用它", "Your changes are safe: they're in stash {} and not back in the working tree yet. You can apply it on the “Stash” tab", short(sha))
+}
+
+/// Bring back what a half-finished `git stash push` took out of the worktree. The files it did not get to still have their content.
+fn restore_from(dir: &str, sha: &str) -> bool {
+    let differ = |rev: &str| read(dir, &["diff", "--name-only", "--no-renames", "-z", rev]).map(|s| s.split('\0').filter(|p| !p.is_empty()).map(str::to_string).collect::<Vec<_>>());
+    let back = |rev: &str, paths: &[String]| paths.is_empty() || write_ok(dir, &["restore", &format!("--source={rev}"), "--worktree", "--pathspec-from-file=-", "--pathspec-file-nul"], Some(gitops::literal_nul(paths))).is_ok();
+    let Ok(tracked) = differ(sha) else { return false };
+    if !back(sha, &tracked) || !differ(sha).is_ok_and(|l| l.is_empty()) {
+        return false;
+    }
+    let others = format!("{sha}^3");
+    let missing = || -> Vec<String> {
+        let all = read(dir, &["ls-tree", "-r", "-z", "--name-only", &others]).unwrap_or_default();
+        all.split('\0').filter(|p| !p.is_empty() && gitops::safe_rel(dir, p).is_ok_and(|f| std::fs::symlink_metadata(f).is_err())).map(str::to_string).collect()
+    };
+    back(&others, &missing()) && missing().is_empty()
+}
+
+/// Take the stash `sha` out of the list (nothing happens when it is not in it any more).
+pub(crate) fn drop_stash(dir: &str, sha: &str) -> Result<(), String> {
+    for _ in 0..3 {
+        let Some(n) = stash_hashes(dir).iter().position(|h| h == sha) else { return Ok(()) };
+        let name = format!("stash@{{{n}}}");
+        let raw = read(dir, &["log", "-g", "-1", "--format=%H %gs", &name]).unwrap_or_default();
+        let out = write_ok(dir, &["stash", "drop", &name], None)?;
+        // `Dropped stash@{0} (<hash>)`: git in a terminal can have moved the numbers in between; that one goes back into the list
+        match out.rsplit_once('(').and_then(|(_, h)| h.split_once(')')).map(|(h, _)| h) {
+            Some(h) if h != sha => {
+                let msg = raw.split_once(' ').filter(|(r, _)| *r == h).map(|(_, m)| m.trim().to_string()).or_else(|| read(dir, &["log", "-1", "--format=%s", h]).ok()).unwrap_or_default();
+                write_ok(dir, &["stash", "store", "-m", msg.trim(), h], None)?;
+            }
+            _ => return Ok(()),
+        }
+    }
+    Err(tr!("储藏列表一直在变，没能删除这个储藏", "The list of stashes keeps changing, so this stash couldn't be dropped").into())
+}
+
+/// Put the changes of a stash back and take it out of the list; it stays there when they do not apply cleanly.
+pub(crate) fn stash_pop(dir: &str, stash: &Stash) -> Result<(), NotRestored> {
+    let failed = |text: String| NotRestored { conflict: !unmerged_files(dir).is_empty(), text: format!("{text}\n{}", kept_note(&stash.sha)) };
+    let o = exec(dir, &["stash", "apply", &stash.sha], &Opts::default()).map_err(failed)?;
+    if !o.ok() {
+        return Err(failed(text_of(&o)));
+    }
+    if !stash.removed.is_empty() {
+        let _ = write_ok(dir, &["rm", "--cached", "-q", "--ignore-unmatch", "--pathspec-from-file=-", "--pathspec-file-nul"], Some(gitops::literal_nul(&stash.removed)));
+    }
+    let lock = stash_lock(dir);
+    let _g = lock.lock().unwrap();
+    // (the changes are back: a stash too many is no failure)
+    let _ = drop_stash(dir, &stash.sha);
+    Ok(())
+}
+
+/// The message of an operation that failed, after its stash was put back (or not: then it says where the changes are).
+pub(crate) fn failed_with(dir: &str, text: String, stash: &Option<Stash>) -> String {
+    match stash.as_ref().map(|s| stash_pop(dir, s)) {
+        Some(Err(e)) => format!("{text}\n{}", e.text),
+        _ => text,
+    }
 }
 
 /// A checkout that is checked and ready: nothing has changed in the directory yet.
@@ -505,8 +659,11 @@ pub fn prepare_checkout(dir: &str, req: &CheckoutRequest) -> Result<Prepared, St
             if commit_of(dir, &base).is_none() {
                 return Err(trf!("基准 {base} 不存在", "The base {base} does not exist"));
             }
+            // (its own name on the remote: a push must not go to the branch it only started from)
+            let no_track = git::tracks_other_branch(dir, &target, &base).then(|| "--no-track".to_string());
             if !req.checkout {
                 let mut a = vec!["branch".to_string()];
+                a.extend(no_track);
                 if req.overwrite {
                     a.push("-f".into());
                 }
@@ -515,7 +672,10 @@ pub fn prepare_checkout(dir: &str, req: &CheckoutRequest) -> Result<Prepared, St
                 write_ok(dir, &refs, None)?;
                 return Ok(Prepared::Done(CheckoutOutcome { status: "ok".into(), branch: cur, unchanged: true, ..Default::default() }));
             }
-            (vec!["switch".into(), if req.overwrite { "-C".into() } else { "-c".into() }, target.clone(), base], Some(target.clone()))
+            let mut a = vec!["switch".to_string()];
+            a.extend(no_track);
+            a.extend([if req.overwrite { "-C".into() } else { "-c".into() }, target.clone(), base]);
+            (a, Some(target.clone()))
         }
         other => return Err(trf!("未知的签出对象：{other}", "Unknown checkout target: {other}")),
     };
@@ -536,26 +696,27 @@ pub fn run_checkout(dir: &str, plan: RunPlan) -> Result<CheckoutOutcome, String>
     };
     let lock = gitops::dir_lock(dir);
     let _g = lock.lock().unwrap();
-    let mut stashed = false;
+    let mut stash = None;
     if strategy == "smart" && !dirty_lines(dir).is_empty() {
-        stashed = stash_push(dir, &trf!("Kovra 智能签出 {from} → {to}", "Kovra smart checkout {from} → {to}"))?;
+        stash = stash_push(dir, &trf!("Kovra 智能签出 {from} → {to}", "Kovra smart checkout {from} → {to}"))?;
     }
     let o = run(&args)?;
     if !o.ok() {
-        let text = text_of(&o);
-        if stashed {
-            // back to how it was: the changes return to the files
-            let _ = stash_pop(dir);
-        }
+        // back to how it was: the changes return to the files
+        let text = failed_with(dir, text_of(&o), &stash);
         if strategy == "normal" && is_overwrite_error(&text) {
             return Ok(CheckoutOutcome { status: "would_overwrite".into(), files: overwritten_files(&text), output: text, ..Default::default() });
         }
         return Err(text);
     }
-    let mut out = CheckoutOutcome { status: "ok".into(), branch: current_branch(dir), detached: current_branch(dir).is_none(), output: text_of(&o), stashed, ff, ..Default::default() };
-    if stashed && let Err(e) = stash_pop(dir) {
-        out.stash_conflict = true;
-        out.output = format!("{}\n{}", out.output, e).trim().to_string();
+    let mut out = CheckoutOutcome { status: "ok".into(), branch: current_branch(dir), detached: current_branch(dir).is_none(), output: text_of(&o), stashed: stash.is_some(), ff, ..Default::default() };
+    if let Some(s) = &stash
+        && let Err(e) = stash_pop(dir, s)
+    {
+        out.stash_conflict = e.conflict;
+        out.stash_kept = true;
+        out.stash_sha = Some(s.sha.clone());
+        out.output = format!("{}\n{}", out.output, e.text).trim().to_string();
     }
     Ok(out)
 }
@@ -692,7 +853,10 @@ pub struct UpdateOutcome {
     pub stash_conflict: bool,
     /// The update stopped on conflicts (`merge` / `rebase` in progress); the stash, if any, waits.
     pub conflicts: bool,
+    /// The changes are still in the stash, for whatever reason: conflicts of the update or of the stash, or git could not put them back
+    /// (`stash_sha` names it).
     pub stash_kept: bool,
+    pub stash_sha: Option<String>,
     pub commits: u32,
     pub files: u32,
     pub up_to_date: bool,
@@ -716,38 +880,145 @@ pub fn check_update(dir: &str, method: &str) -> Result<(&'static str, String), S
     Ok((flag, branch))
 }
 
-/// Fetch the upstream and bring the current branch up to it: merge, rebase or fast-forward only. Local changes are stashed and restored.
-pub fn update_project(dir: &str, method: &str, op: Option<Arc<Op>>, progress: Option<Progress>) -> Result<UpdateOutcome, String> {
-    let (flag, branch) = check_update(dir, method)?;
-    let old = head_of(dir);
-    let lock = gitops::dir_lock(dir);
-    let _g = lock.lock().unwrap();
-    let mut stashed = false;
-    if method != "ff" && !dirty_lines(dir).is_empty() {
-        stashed = stash_push(dir, &trf!("Kovra 更新项目 {branch}", "Kovra update project {branch}"))?;
-    }
-    let o = exec(dir, &["pull", "--progress", "--no-edit", flag], &Opts { op, progress, network: true, ..Default::default() })?;
-    let text = text_of(&o);
-    let mut sync = sync_of(&o, &format!("git pull {flag}"));
-    let in_progress = operation_of(dir).is_some();
-    let mut out = UpdateOutcome { sync: sync.clone(), method: method.to_string(), stashed, stash_conflict: false, conflicts: false, stash_kept: false, commits: 0, files: 0, up_to_date: false };
+/// What a fetch brought for the current branch, ready to be merged.
+pub(crate) struct Fetched {
+    branch: Option<String>,
+    /// The lines of `FETCH_HEAD` that are for the current branch, and their commits.
+    lines: String,
+    heads: Vec<String>,
+    /// Where the branch left its upstream, as known before the fetch (the upstream can have been rewritten since).
+    fork_point: Option<String>,
+    output: String,
+}
+
+/// `git pull` in two halves, so that only the network half can be cancelled: killing git while it writes the files leaves a half-written
+/// worktree and an `index.lock` that nobody removes. This half changes no file, no index and no local branch; `Err`: it failed or was
+/// cancelled.
+pub(crate) fn pull_fetch(dir: &str, method: &str, opts: &Opts) -> Result<Result<Fetched, Output>, String> {
+    let branch = current_branch(dir);
+    let fork_point = if method == "rebase" {
+        let up = read(dir, &["rev-parse", "--symbolic-full-name", "@{u}"]).unwrap_or_default();
+        read(dir, &["merge-base", "--fork-point", up.trim(), "HEAD"]).ok().map(|s| s.trim().to_string()).filter(|s| !s.is_empty())
+    } else {
+        None
+    };
+    let o = exec(dir, &["fetch", "--progress"], opts)?;
     if !o.ok() {
-        if in_progress || text.contains("CONFLICT") {
-            out.conflicts = true;
-            out.stash_kept = stashed;
-            out.sync.ok = false;
+        return Ok(Err(o));
+    }
+    let file = read(dir, &["rev-parse", "--path-format=absolute", "--git-path", "FETCH_HEAD"])?;
+    let all = std::fs::read(file.trim()).map(|b| String::from_utf8_lossy(&b).into_owned()).unwrap_or_default();
+    let lines: String = all.split_inclusive('\n').filter(|l| !l.contains("\tnot-for-merge\t")).collect();
+    let heads = lines.lines().filter_map(|l| l.split('\t').next()).map(str::to_string).filter(|h| !h.is_empty()).collect();
+    // (cancelled just after git had finished: nothing has been merged yet, so it still counts)
+    if opts.op.as_ref().is_some_and(|op| op.is_cancelled()) {
+        return Ok(Err(Output { cancelled: true, ..o }));
+    }
+    Ok(Ok(Fetched { branch, lines, heads, fork_point, output: text_of(&o) }))
+}
+
+/// The other half: merge, rebase or fast-forward like `git pull <flag>` does after its fetch.
+pub(crate) fn pull_integrate(dir: &str, method: &str, f: Fetched) -> Result<Output, String> {
+    let refused = |why: String| Output { code: Some(1), stdout: vec![], stderr: format!("{}\n{why}", f.output).trim().to_string(), cancelled: false };
+    if f.branch != current_branch(dir) {
+        return Ok(refused(tr!("更新的过程中切换了分支，没有合并取回的提交。请再更新一次", "The branch was switched during the update, so the fetched commits weren't merged. Update again").into()));
+    }
+    if f.heads.is_empty() {
+        return Ok(refused(match &f.branch {
+            Some(b) => trf!("没有取到分支 {b} 的上游：它还没有上游，或者远程上的那个分支已经被删除", "Nothing was fetched for the upstream of {b}: it has no upstream, or the branch was deleted on the remote"),
+            None => tr!("现在不在任何分支上（detached HEAD），不能更新", "Not on any branch (detached HEAD); can't update").into(),
+        }));
+    }
+    if method == "rebase" && f.heads.len() > 1 {
+        return Ok(refused(tr!("这个分支有多个上游，不能变基到多个分支上", "This branch has several upstreams, and it can't be rebased onto more than one").into()));
+    }
+    let config = |k: &str| read(dir, &["config", "--get", k]).unwrap_or_default().trim().to_lowercase();
+    let is_ancestor = crate::gitlogops::is_ancestor;
+    let mut args: Vec<String> = vec![];
+    if method == "rebase" && !is_ancestor(dir, "HEAD", &f.heads[0]) {
+        let onto = f.heads[0].clone();
+        // commits the upstream had when the branch left it and has thrown away since are not the user's
+        let from = f.fork_point.filter(|p| !is_ancestor(dir, p, &onto)).unwrap_or_else(|| onto.clone());
+        args.extend(["rebase".into(), "--onto".into(), onto, from]);
+    } else {
+        args.extend(["merge".into(), "--no-edit".into()]);
+        match (method, config("pull.ff").as_str()) {
+            ("merge", "false") => args.push("--no-ff".into()),
+            // (choosing to merge overrides a `pull.ff=only`)
+            ("merge", "true" | "only") => args.push("--ff".into()),
+            ("merge", _) => {}
+            _ => args.push("--ff-only".into()),
+        }
+        if method == "merge" {
+            // the message names the branch and the remote, not the bare hash
+            let m = exec(dir, &["fmt-merge-msg"], &Opts { stdin: Some(f.lines.clone().into_bytes()), read: true, ..Default::default() })?;
+            if m.ok() && !m.out().trim().is_empty() {
+                args.extend(["-m".into(), m.out().trim_end().to_string()]);
+            }
+        }
+        args.extend(f.heads.iter().cloned());
+    }
+    let refs: Vec<&str> = args.iter().map(String::as_str).collect();
+    let mut o = exec(dir, &refs, &Opts { env: vec![("GIT_REFLOG_ACTION".into(), "pull".into())], ..Default::default() })?;
+    if o.ok() && config("submodule.recurse") == "true" {
+        let s = exec(dir, &["submodule", "update", "--recursive", if method == "rebase" { "--rebase" } else { "--merge" }], &Opts { network: true, ..Default::default() })?;
+        o = Output { stdout: [o.stdout, s.stdout].concat(), stderr: format!("{}\n{}", o.stderr, s.stderr).trim().to_string(), ..s };
+    }
+    if !f.output.is_empty() {
+        o.stdout = format!("{}\n{}", f.output, o.out()).into_bytes();
+    }
+    Ok(o)
+}
+
+/// Fetch the upstream and bring the current branch up to it: merge, rebase or fast-forward only. Local changes are stashed and restored.
+/// `op` can be cancelled until the fetch is done; until then nothing in the directory has changed.
+pub fn update_project(dir: &str, method: &str, op: Option<Arc<Op>>, progress: Option<Progress>) -> Result<UpdateOutcome, String> {
+    let (flag, _) = check_update(dir, method)?;
+    let command = format!("git pull {flag}");
+    let mut out = UpdateOutcome { sync: SyncResult { ok: false, cancelled: false, auth: false, output: String::new(), set_upstream: false, command: command.clone(), fetched: None }, method: method.to_string(), stashed: false, stash_conflict: false, conflicts: false, stash_kept: false, stash_sha: None, commits: 0, files: 0, up_to_date: false };
+    let fetched = match pull_fetch(dir, method, &Opts { op, progress, network: true, ..Default::default() })? {
+        Ok(f) => f,
+        Err(o) => {
+            out.sync = sync_of(&o, &command);
             return Ok(out);
         }
-        if stashed {
-            let _ = stash_pop(dir);
-            out.stashed = false;
-        }
+    };
+    let lock = gitops::dir_lock(dir);
+    let _g = lock.lock().unwrap();
+    // (the fetch can take a while: the state of the directory is looked at again)
+    let (_, branch) = check_update(dir, method)?;
+    let old = head_of(dir);
+    let mut stash = None;
+    if method != "ff" && !dirty_lines(dir).is_empty() {
+        stash = stash_push(dir, &trf!("Kovra 更新项目 {branch}", "Kovra update project {branch}"))?;
+    }
+    out.stashed = stash.is_some();
+    let o = match pull_integrate(dir, method, fetched) {
+        Ok(o) => o,
+        Err(e) => return Err(failed_with(dir, e, &stash)),
+    };
+    let text = text_of(&o);
+    out.sync = sync_of(&o, &command);
+    if !o.ok() && (operation_of(dir).is_some() || text.contains("CONFLICT")) {
+        out.conflicts = true;
+        out.stash_kept = stash.is_some();
+        out.stash_sha = stash.map(|s| s.sha);
         return Ok(out);
     }
-    if stashed && let Err(e) = stash_pop(dir) {
-        out.stash_conflict = true;
-        sync.output = format!("{}\n{}", sync.output, e).trim().to_string();
-        out.sync = sync;
+    if let Some(s) = &stash {
+        match stash_pop(dir, s) {
+            // (after a failure: as if nothing had been stashed)
+            Ok(()) => out.stashed = o.ok(),
+            Err(e) => {
+                out.stash_conflict = e.conflict;
+                out.stash_kept = true;
+                out.stash_sha = Some(s.sha.clone());
+                out.sync.output = format!("{}\n{}", out.sync.output, e.text).trim().to_string();
+            }
+        }
+    }
+    if !o.ok() {
+        return Ok(out);
     }
     out.up_to_date = text.contains("Already up to date") || text.contains("Already up-to-date");
     if let Some(old) = old {
@@ -863,9 +1134,12 @@ pub struct IntegrateOutcome {
     pub files: Vec<String>,
     pub output: String,
     pub stashed: bool,
+    /// Putting the stash back hit conflicts of its own.
     pub stash_conflict: bool,
-    /// Conflicts, and the stash is still waiting.
+    /// The changes are still in the stash, for whatever reason: the operation waits for the user, or git could not put them back
+    /// (`stash_sha` names it).
     pub stash_kept: bool,
+    pub stash_sha: Option<String>,
     /// The branch the directory is on afterwards.
     pub branch: Option<String>,
     /// `--squash` / `--no-commit`: the result waits in the worktree for a commit (the message git prepared is in `message`).
@@ -922,9 +1196,17 @@ pub fn integrate(dir: &str, req: &IntegrateRequest) -> Result<IntegrateOutcome, 
     let from = short_label(dir);
     let lock = gitops::dir_lock(dir);
     let _g = lock.lock().unwrap();
-    let mut stashed = false;
+    let head = head_of(dir);
+    if req.kind == "checkout_rebase" && !req.smart && cur.as_deref() != Some(target.as_str()) && read(dir, &["config", "--get", "--type=bool", "rebase.autoStash"]).unwrap_or_default().trim() != "true" {
+        // the switch could take the changes along, the rebase after it would refuse them
+        let files = tracked_changes(dir);
+        if !files.is_empty() {
+            return Ok(IntegrateOutcome { status: "would_overwrite".into(), files, output: tr!("有未提交的更改，变基需要干净的工作区", "There are uncommitted changes, and a rebase needs a clean working tree").into(), ..Default::default() });
+        }
+    }
+    let mut stash = None;
     if req.smart && !dirty_lines(dir).is_empty() {
-        stashed = stash_push(dir, &trf!("Kovra 智能{} {from}", "Kovra smart {} {from}", if req.kind.contains("rebase") { tr!("变基", "rebase") } else { tr!("合并", "merge") }))?;
+        stash = stash_push(dir, &trf!("Kovra 智能{} {from}", "Kovra smart {} {from}", if req.kind.contains("rebase") { tr!("变基", "rebase") } else { tr!("合并", "merge") }))?;
     }
     // what runs: (command words), the files named if git refuses
     let mut outputs: Vec<String> = vec![];
@@ -942,8 +1224,8 @@ pub fn integrate(dir: &str, req: &IntegrateRequest) -> Result<IntegrateOutcome, 
         }
         other => return Err(trf!("未知的操作：{other}", "Unknown operation: {other}")),
     }
-    let mut result = IntegrateOutcome { status: "ok".into(), stashed, ..Default::default() };
-    for c in &cmds {
+    let mut result = IntegrateOutcome { status: "ok".into(), stashed: stash.is_some(), ..Default::default() };
+    for (i, c) in cmds.iter().enumerate() {
         let refs: Vec<&str> = c.iter().map(String::as_str).collect();
         let o = exec(dir, &refs, &Opts::default())?;
         let text = text_of(&o);
@@ -954,14 +1236,24 @@ pub fn integrate(dir: &str, req: &IntegrateRequest) -> Result<IntegrateOutcome, 
         let in_progress = operation_of(dir).is_some();
         if in_progress || text.contains("CONFLICT") {
             result.status = "conflict".into();
-            result.stash_kept = stashed;
+            result.stash_kept = stash.is_some();
+            result.stash_sha = stash.map(|s| s.sha);
             result.output = outputs.join("\n");
             result.branch = current_branch(dir);
             return Ok(result);
         }
-        if stashed {
-            let _ = stash_pop(dir);
+        if i > 0 {
+            // the rebase was refused after the switch: back to where the user was
+            let back: Vec<&str> = match (&cur, &head) {
+                (Some(b), _) => vec!["switch", b],
+                (None, Some(h)) => vec!["switch", "--detach", h],
+                _ => vec![],
+            };
+            if !back.is_empty() {
+                let _ = exec(dir, &back, &Opts::default());
+            }
         }
+        let text = failed_with(dir, text, &stash);
         if !req.smart && is_overwrite_error(&text) {
             let mut files = overwritten_files(&text);
             if files.is_empty() {
@@ -973,15 +1265,21 @@ pub fn integrate(dir: &str, req: &IntegrateRequest) -> Result<IntegrateOutcome, 
     }
     result.output = outputs.join("\n").trim().to_string();
     result.branch = current_branch(dir);
-    if req.kind == "merge" && (req.squash || req.no_commit) && !result.output.contains("Already up to date") {
+    // (`--no-commit` does not hold back a fast-forward: the branch has moved and there is nothing to commit)
+    let waits = req.squash || req.no_commit && operation_of(dir).as_deref() == Some("merge");
+    if req.kind == "merge" && waits && !result.output.contains("Already up to date") {
         // the result waits for a commit: with `--no-commit` the merge is in progress (the state bar), with `--squash` only the message is left
         result.pending_commit = true;
         let msg = git_dir(dir).and_then(|g| std::fs::read_to_string(g.join(if req.squash { "SQUASH_MSG" } else { "MERGE_MSG" })).ok());
         result.message = msg.map(|m| m.lines().filter(|l| !l.starts_with('#')).collect::<Vec<_>>().join("\n").trim().to_string()).filter(|m| !m.is_empty());
     }
-    if stashed && let Err(e) = stash_pop(dir) {
-        result.stash_conflict = true;
-        result.output = format!("{}\n{}", result.output, e).trim().to_string();
+    if let Some(s) = &stash
+        && let Err(e) = stash_pop(dir, s)
+    {
+        result.stash_conflict = e.conflict;
+        result.stash_kept = true;
+        result.stash_sha = Some(s.sha.clone());
+        result.output = format!("{}\n{}", result.output, e.text).trim().to_string();
     }
     Ok(result)
 }
@@ -1095,12 +1393,19 @@ pub struct ContinueOutcome {
     pub files: Vec<String>,
     pub output: String,
     pub stop: Option<gitops::StopInfo>,
+    /// The rebase is over, and the local changes it had set aside (`--autostash`) could not be put back: they are in the stash list.
+    pub stash_kept: bool,
 }
 
 impl ContinueOutcome {
     fn new(status: &str, files: Vec<String>, output: String) -> Self {
-        ContinueOutcome { status: status.into(), files, output, stop: None }
+        ContinueOutcome { status: status.into(), files, stash_kept: autostash_kept(&output), output, stop: None }
     }
+}
+
+/// What git says when the changes a rebase had set aside do not go back into the files.
+pub(crate) fn autostash_kept(output: &str) -> bool {
+    output.contains("Applying autostash resulted in conflicts") || output.contains("Your changes are safe in the stash")
 }
 
 /// `rebase --continue` / `cherry-pick --continue`. A merge is finished with a commit (the commit panel).
@@ -1127,7 +1432,7 @@ pub fn skip_operation(dir: &str) -> Result<ContinueOutcome, String> {
     let text = text_of(&o);
     if o.ok() {
         if let Some(stop) = gitops::rebase_stop(dir) {
-            return Ok(ContinueOutcome { status: "stopped".into(), files: vec![], output: text, stop: Some(stop) });
+            return Ok(ContinueOutcome { stop: Some(stop), ..ContinueOutcome::new("stopped", vec![], text) });
         }
         crate::gitrebase::cleanup(dir);
         return Ok(ContinueOutcome::new("ok", vec![], text));
@@ -1181,7 +1486,7 @@ pub fn continue_with(dir: &str, fold: bool) -> Result<ContinueOutcome, String> {
     let text = text_of(&o);
     if o.ok() {
         if let Some(stop) = gitops::rebase_stop(dir) {
-            return Ok(ContinueOutcome { status: "stopped".into(), files: vec![], output: text, stop: Some(stop) });
+            return Ok(ContinueOutcome { stop: Some(stop), ..ContinueOutcome::new("stopped", vec![], text) });
         }
         crate::gitrebase::cleanup(dir);
         return Ok(ContinueOutcome::new("ok", vec![], text));
@@ -1307,7 +1612,8 @@ pub struct PushRequest {
 
 #[derive(Debug, Clone, Serialize)]
 pub struct Rejected {
-    /// `behind` (the remote has commits this branch lacks) or `stale` (the remote moved since the last fetch; `--force-with-lease` refused).
+    /// `behind` (the remote has commits this branch lacks) or `stale` (a forced push was refused because the remote has commits that were
+    /// never part of this branch, fetched or not).
     pub kind: String,
     /// New commits on the remote branch, when they could be fetched and counted.
     pub behind: Option<u32>,
@@ -1339,7 +1645,8 @@ pub fn push(dir: &str, req: &PushRequest, op: Option<Arc<Op>>, progress: Option<
     };
     let source = upto.clone().unwrap_or_else(|| branch.clone());
     let dest = format!("{source}:refs/heads/{target}");
-    let mut args = vec!["push", "--progress"];
+    // (the lease alone protects only until the next fetch; as a setting, because older versions of git do not know the option)
+    let mut args = if req.force_lease { vec!["-c", "push.useForceIfIncludes=true", "push", "--progress"] } else { vec!["push", "--progress"] };
     let mut command = String::from("git push");
     // (a commit is not a branch: there is no upstream to set for it)
     for (on, flag) in [(req.set_upstream && upto.is_none(), "-u"), (req.tags, "--follow-tags"), (req.force_lease, "--force-with-lease")] {
@@ -1360,7 +1667,7 @@ pub fn push(dir: &str, req: &PushRequest, op: Option<Arc<Op>>, progress: Option<
     let mut rejected = None;
     if !o.ok() && !o.cancelled && sync.output.contains("[rejected]") {
         let low = sync.output.to_lowercase();
-        let kind = if low.contains("stale info") { "stale" } else { "behind" };
+        let kind = if low.contains("stale info") || low.contains("remote ref updated since checkout") { "stale" } else { "behind" };
         // how many commits are new there: fetch the branch (the remote-tracking ref follows) and count
         let fetched = exec(dir, &["fetch", &remote, &target], &Opts { op, progress, network: true, ..Default::default() }).map(|f| f.ok()).unwrap_or(false);
         let behind = fetched.then(|| count(dir, &format!("{branch}..{remote}/{target}")));

@@ -2,7 +2,7 @@
 // something is pending. Run with `npm run test:logic` (Node runs the TypeScript directly).
 import test from "node:test";
 import assert from "node:assert/strict";
-import { linkify, resolveFile } from "../src/lib/linkify.ts";
+import { fileInError, linkify, resolveFile } from "../src/lib/linkify.ts";
 import { rowName } from "../src/lib/status.ts";
 
 const links = (t) => linkify(t).filter((p) => p.url || p.file);
@@ -45,6 +45,14 @@ test("log links: relative files are relative to the service's directory", () => 
   assert.equal(resolveFile("./src/a.ts", "C:\\work\\web\\"), "C:\\work\\web\\src\\a.ts");
   assert.equal(resolveFile("../lib/b.ts", "C:\\work\\web"), "C:\\work\\lib\\b.ts");
   assert.equal(resolveFile("D:\\x\\y.ts", "C:\\work\\web"), "D:\\x\\y.ts");
+});
+
+test("the data file an error of the backend is about", () => {
+  assert.deepEqual(fileInError("解析 C:\\Users\\some one\\.kovra\\projects\\demo.yaml 失败：repos[0]: missing field `path` at line 5 column 3"), { file: "C:\\Users\\some one\\.kovra\\projects\\demo.yaml", line: 5, col: 3 });
+  assert.deepEqual(fileInError("Couldn't parse /Users/a/.kovra/settings.json: expected value at line 1 column 2"), { file: "/Users/a/.kovra/settings.json", line: 1, col: 2 });
+  assert.deepEqual(fileInError("读取 D:\\k\\projects\\a.b.yaml 失败：拒绝访问。 (os error 5)"), { file: "D:\\k\\projects\\a.b.yaml", line: 1, col: undefined });
+  assert.equal(fileInError("读取 C:\\Users\\a\\.kovra\\projects 失败：拒绝访问。"), null, "a folder is not a file to edit");
+  assert.equal(fileInError("没有权限"), null);
 });
 
 test("service row names: the repository, plus the service only when the repository runs several", () => {

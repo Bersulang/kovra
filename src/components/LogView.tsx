@@ -4,6 +4,7 @@ import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "reac
 import { api } from "../lib/api";
 import { copyText } from "../lib/clipboard";
 import { platformInfo } from "../lib/format";
+import { isImeKey } from "../lib/keys";
 import { linkify, resolveFile } from "../lib/linkify";
 import {
   formatClock,
@@ -89,6 +90,7 @@ export function LogView({
   colors,
   markers,
   focusEntryId,
+  onEntryFocused,
   onOpenService,
   onFocusService,
   toolbarExtra,
@@ -101,7 +103,9 @@ export function LogView({
   meta?: Record<string, ServiceMeta>;
   colors?: Record<string, string>;
   markers?: LogMarker[];
+  /** an entry to go to (「定位日志」); `onEntryFocused` says that it was dealt with, so that it is asked for once */
   focusEntryId?: { id: number; seq: number } | null;
+  onEntryFocused?: () => void;
   onOpenService?: (key: string) => void;
   onFocusService?: (key: string) => void;
   toolbarExtra?: React.ReactNode;
@@ -116,7 +120,8 @@ export function LogView({
   const [q, setQ] = useState("");
   const [searching, setSearching] = useState(false);
   const [follow, setFollow] = useState(true);
-  const [cur, setCur] = useState(-1);
+  // the error that was jumped to, by its id: the rows move up as soon as the list is full
+  const [curId, setCurId] = useState<number | null>(null);
   const scroller = useRef<HTMLDivElement>(null);
   const input = useRef<HTMLInputElement>(null);
   const merged = keys.length > 1;
@@ -167,6 +172,9 @@ export function LogView({
     [items],
   );
 
+  const cur = useMemo(() => (curId == null ? -1 : items.findIndex((it) => it.kind === "entry" && it.entry.id === curId)), [items, curId]);
+  const entryIdAt = (i: number) => (items[i].kind === "entry" ? (items[i] as { entry: Entry }).entry.id : null);
+
   const virt = useVirtualizer({ count: items.length, getScrollElement: () => scroller.current, estimateSize: () => ROW, overscan: 24 });
 
   // follow the end while new lines come in
@@ -179,11 +187,11 @@ export function LogView({
     const at = errIdx.indexOf(cur);
     const next = at < 0 ? (dir > 0 ? 0 : errIdx.length - 1) : (at + dir + errIdx.length) % errIdx.length;
     setFollow(false);
-    setCur(errIdx[next]);
+    setCurId(entryIdAt(errIdx[next]));
     virt.scrollToIndex(errIdx[next], { align: "center" });
   };
-  useEffect(() => setCur(-1), [level, needle]);
-  // Jump to a specific entry when requested by the Error Summary view (runs after level/needle reset so setCur wins).
+  useEffect(() => setCurId(null), [level, needle]);
+  // Jump to a specific entry when requested by the Error Summary view (runs after level/needle reset so setCurId wins).
   const handledFocusSeq = useRef(0);
   useEffect(() => {
     if (!focusEntryId || handledFocusSeq.current === focusEntryId.seq) return;
@@ -191,8 +199,9 @@ export function LogView({
     if (idx >= 0) {
       handledFocusSeq.current = focusEntryId.seq;
       setFollow(false);
-      setCur(idx);
+      setCurId(focusEntryId.id);
       setTimeout(() => virt.scrollToIndex(idx, { align: "center" }), 0);
+      onEntryFocused?.();
       return;
     }
     if (all.some((e) => e.id === focusEntryId.id) && (level !== "all" || q !== "")) {
@@ -200,25 +209,42 @@ export function LogView({
       if (q !== "") setQ("");
     } else {
       handledFocusSeq.current = focusEntryId.seq;
+      onEntryFocused?.();
     }
   }, [focusEntryId, items, all, level, q]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
     if (searching) setTimeout(() => input.current?.focus());
   }, [searching]);
   const onKey = (e: React.KeyboardEvent) => {
-    const mod = platformInfo().isMac ? e.metaKey : e.ctrlKey;
-    if (mod && e.key.toLowerCase() === "f") {
-      e.preventDefault();
-      setSearching(true);
-    } else if (e.key === "Escape" && searching) {
+    if (isImeKey(e.nativeEvent)) return;
+    if (e.key === "Escape" && searching) {
       setSearching(false);
       setQ("");
-    } else if (e.key === "F8" || (e.key === "Enter" && e.target === input.current)) {
-      if (e.nativeEvent.isComposing) return;
+    } else if (e.key === "Enter" && e.target === input.current) {
       e.preventDefault();
       jump(e.shiftKey ? -1 : 1);
     }
   };
+  // Ctrl+F and F8 work wherever the focus is while the log is on screen (it is on the tab after a click on 日志), like the
+  // terminal's search does
+  const pageKey = useRef<(e: KeyboardEvent) => void>(() => undefined);
+  pageKey.current = (e) => {
+    if (e.defaultPrevented || e.altKey || document.querySelector('[role="dialog"]')) return;
+    const mod = platformInfo().isMac ? e.metaKey : e.ctrlKey;
+    if (mod && !e.shiftKey && e.key.toLowerCase() === "f") {
+      e.preventDefault();
+      setSearching(true);
+      input.current?.select();
+    } else if (e.key === "F8") {
+      e.preventDefault();
+      jump(e.shiftKey ? -1 : 1);
+    }
+  };
+  useEffect(() => {
+    const f = (e: KeyboardEvent) => pageKey.current(e);
+    window.addEventListener("keydown", f);
+    return () => window.removeEventListener("keydown", f);
+  }, []);
   const onScroll = () => {
     const el = scroller.current;
     if (!el) return;

@@ -2,7 +2,6 @@
 //! the history of a file (`--follow`) and getting an old version of a file back into the worktree. Everything goes through `gitops::exec`.
 
 use crate::gitbranch::short;
-use crate::gitlog::valid_hash;
 use crate::gitops::{self, blob_at, eol_of, exec, looks_binary, plain_rev, read, safe_rel, Op, Opts, MAX_DIFF_BYTES};
 use serde::Serialize;
 use std::sync::Arc;
@@ -364,14 +363,12 @@ pub struct RestoreOutcome {
     pub created: bool,
 }
 
-/// What `restore_version` refuses before anything is written.
+/// What `restore_version` refuses before anything is written. `rev`: a hash, or the name of a branch, remote branch or tag.
 pub fn check_restore(dir: &str, file: &str, rev: &str, rev_path: &str) -> Result<String, String> {
     safe_rel(dir, file)?;
     safe_rel(dir, rev_path)?;
-    if !valid_hash(rev.trim()) {
-        return Err(tr!("不是有效的提交哈希", "Not a valid commit hash").into());
-    }
-    let full = crate::gitbranch::commit_of(dir, rev.trim()).ok_or_else(|| trf!("找不到提交 {}", "Commit {} not found", short(rev)))?;
+    let rev = crate::gitbranch::safe_ref(rev)?;
+    let full = crate::gitbranch::commit_of(dir, &rev).ok_or_else(|| trf!("找不到“{rev}”：它不是分支、标签或提交", "Couldn't find “{rev}”: it's not a branch, tag or commit"))?;
     if let Some(op) = gitops::operation_of(dir) {
         return Err(trf!("正在进行{}，请先继续或中止它", "A {} is in progress; continue or abort it first", crate::gitlogops::op_name(&op)));
     }

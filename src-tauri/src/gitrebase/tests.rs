@@ -665,3 +665,96 @@ fn a_rebase_onto_another_base_and_the_plan_of_a_range() {
     let bad = RebaseRequest { onto: Some("nope".into()), ..req };
     assert!(check(&dir, &bad).is_err());
 }
+
+#[test]
+fn skipping_a_commit_with_a_new_message_leaves_the_one_below_as_it_is() {
+    let Some(r) = repo() else { return };
+    let p = r.path();
+    let dir = d(p);
+    commit(p, "base.txt", "base\n", "base");
+    let a = commit(p, "a.txt", "a\n", "add a");
+    let one = commit(p, "f.txt", "one\n", "f one");
+    let two = commit(p, "f.txt", "two\n", "f two");
+    let c = commit(p, "c.txt", "c\n", "add c");
+    // f two cannot apply without f one
+    let o = run(p, &a, vec![item(&a, "pick"), with_msg(&two, "reword", "reworded"), item(&one, "drop"), item(&c, "pick")]).unwrap();
+    assert_eq!(o.status, "conflict", "{}", o.output);
+    let s = crate::gitbranch::skip_operation(&dir).unwrap();
+    assert_eq!(s.status, "ok", "{}", s.output);
+    assert_eq!(subjects(p, "main"), ["base", "add a", "add c"]);
+    // as the first of a group: the others become a commit of their own under the new message, not a part of `add a`
+    assert!(g(p, &["reset", "-q", "--hard", &c]));
+    let squash = || vec![item(&a, "pick"), with_msg(&two, "pick", "together"), item(&c, "squash"), item(&one, "drop")];
+    assert_eq!(run(p, &a, squash()).unwrap().status, "conflict");
+    let s = crate::gitbranch::skip_operation(&dir).unwrap();
+    assert_eq!(s.status, "ok", "{}", s.output);
+    assert_eq!(subjects(p, "main"), ["base", "add a", "together"]);
+    assert_eq!(gs(p, &["show", "--format=", "--name-only", "HEAD"]), "c.txt");
+    assert_eq!(gs(p, &["show", "--format=", "--name-only", "HEAD~1"]), "a.txt");
+    // the whole group skipped: nothing of it stays
+    assert!(g(p, &["reset", "-q", "--hard", &c]));
+    let three = commit(p, "f.txt", "three\n", "f three");
+    let o = run(p, &a, vec![item(&a, "pick"), with_msg(&two, "pick", "together"), item(&three, "fixup"), item(&one, "drop"), item(&c, "drop")]).unwrap();
+    assert_eq!(o.status, "conflict", "{}", o.output);
+    assert_eq!(crate::gitbranch::skip_operation(&dir).unwrap().status, "conflict");
+    let s = crate::gitbranch::skip_operation(&dir).unwrap();
+    assert_eq!(s.status, "ok", "{}", s.output);
+    assert_eq!(subjects(p, "main"), ["base", "add a"]);
+}
+
+#[test]
+fn a_commit_that_the_new_base_has_already_does_not_give_its_message_to_the_base() {
+    let Some(r) = repo() else { return };
+    let p = r.path();
+    commit(p, "base.txt", "base\n", "base");
+    assert!(g(p, &["checkout", "-q", "-b", "topic"]));
+    let same = commit(p, "s.txt", "s\n", "the change, here");
+    let own = commit(p, "own.txt", "own\n", "own");
+    assert!(g(p, &["checkout", "-q", "main"]));
+    let published = commit(p, "s.txt", "s\n", "the change, published");
+    assert!(g(p, &["checkout", "-q", "topic"]));
+    let req = RebaseRequest { hash: same.clone(), expect_head: own.clone(), items: vec![with_msg(&same, "reword", "reworded"), item(&own, "pick")], onto: Some("main".into()) };
+    let o = rebase(&d(p), &req, None).unwrap();
+    assert_eq!(o.status, "ok", "{}", o.output);
+    assert_eq!(subjects(p, "main..HEAD"), ["own"]);
+    assert_eq!(gs(p, &["rev-parse", "HEAD~1"]), published);
+}
+
+#[test]
+fn a_cancelled_rebase_is_not_killed_half_way() {
+    let Some((r, h)) = three() else { return };
+    let p = r.path();
+    let dir = d(p);
+    write(p, "base.txt", "local\n");
+    // cancelled before it began
+    let op = gitops::begin_op("rebase-cancel");
+    gitops::cancel_op("rebase-cancel");
+    let e = rebase(&dir, &request(p, &h[1], vec![item(&h[1], "drop"), item(&h[2], "pick"), item(&h[3], "pick")]), Some(op)).unwrap_err();
+    assert!(e.contains("已取消"), "{e}");
+    assert_eq!(gs(p, &["rev-parse", "HEAD"]), h[3]);
+    // while a hook of the rebase runs: it goes on to its end or, like here, to where it would wait for the user, and is taken back
+    let hook = p.join(".git/hooks/pre-rebase");
+    std::fs::create_dir_all(hook.parent().unwrap()).unwrap();
+    std::fs::write(&hook, "#!/bin/sh\n: >.git/started\nn=0\nwhile [ ! -e .git/go ] && [ $n -lt 300 ]; do sleep 0.1; n=$((n+1)); done\n").unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&hook, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    let op = gitops::begin_op("rebase-cancel");
+    let g2 = p.join(".git");
+    let t = std::thread::spawn(move || {
+        while !g2.join("started").exists() {
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        assert!(gitops::cancel_op("rebase-cancel"));
+        std::fs::write(g2.join("go"), "").unwrap();
+    });
+    let e = rebase(&dir, &request(p, &h[1], vec![item(&h[1], "drop"), item(&h[2], "edit"), item(&h[3], "pick")]), Some(op)).unwrap_err();
+    t.join().unwrap();
+    gitops::end_op("rebase-cancel");
+    assert!(e.contains("已取消"), "{e}");
+    assert!(operation_of(&dir).is_none() && !p.join(".git/index.lock").exists());
+    assert_eq!(gs(p, &["rev-parse", "HEAD"]), h[3]);
+    assert_eq!(read_file(p, "base.txt"), "local\n", "the local change is back");
+}

@@ -17,6 +17,8 @@ import { t, tr } from "../lib/i18n";
 
 type Level = "all" | "error" | "warn";
 const ROW = 22;
+/** Up to this size the backend looks at the whole file (`MAX_READ_BYTES` in process/logbuf.rs); its `total_lines` counts what it looked at. */
+const WHOLE_FILE_BYTES = 4 * 1024 * 1024;
 
 const runLabel = (archive: number) => (archive === 0 ? t("最新") : archive === 1 ? t("上次运行") : t("前 {archive} 次", { archive }));
 
@@ -65,6 +67,8 @@ export function LogsHistory({ projectId, envs }: { projectId: string | null; env
       return;
     }
     let live = true;
+    // (what was read before is another file's, or an older state of this one)
+    setContent(null);
     setLoadingFile(true);
     setError(null);
     setCur(-1);
@@ -91,6 +95,8 @@ export function LogsHistory({ projectId, envs }: { projectId: string | null; env
     return env?.services.find((s) => s.repo === selectedFile.repo && (!selectedFile.service || s.service === selectedFile.service))?.worktree;
   }, [envs, selectedFile]);
 
+  // the number of the first line: only the end of a long file is read, and of a very large one it is not known how much came before
+  const firstLine = !content ? null : content.size_bytes > WHOLE_FILE_BYTES ? null : content.total_lines - content.lines.length + 1;
   const parsed = useMemo(() => parseDiskLog(content?.lines ?? []), [content]);
   const blockByLine = useMemo(() => {
     const m = new Map<number, DiskErrorBlock>();
@@ -316,7 +322,7 @@ export function LogsHistory({ projectId, envs }: { projectId: string | null; env
 
         {content?.truncated && (
           <div className="flex shrink-0 items-center gap-2 border-b border-line bg-subtle px-4 py-1 text-[11px] text-muted">
-            <span>{tr("文件共 {total_lines} 行，当前展示末尾 {linesCount} 行", { total_lines: content.total_lines, linesCount: content.lines.length })}</span>
+            <span>{firstLine == null ? t("文件较大，只展示末尾 {linesCount} 行", { linesCount: content.lines.length }) : tr("文件共 {total_lines} 行，当前展示末尾 {linesCount} 行", { total_lines: content.total_lines, linesCount: content.lines.length })}</span>
             {selectedFile && (
               <button type="button" onClick={() => void openFullLogFile()} className="text-accent hover:underline">
                 {t("打开完整文件")}
@@ -354,7 +360,7 @@ export function LogsHistory({ projectId, envs }: { projectId: string | null; env
                 <Skeleton key={i} className="h-4 w-full" />
               ))}
             </div>
-          ) : !selectedFile ? (
+          ) : error && !content ? null : !selectedFile ? (
             <div className="px-5 py-10 text-center font-sans text-[13px] text-muted">{t("从左侧选择一个日志文件查看")}</div>
           ) : rows.length === 0 ? (
             <div className="px-5 py-10 text-center font-sans text-[13px] text-muted">{t("没有符合条件的行")}</div>
@@ -403,7 +409,7 @@ export function LogsHistory({ projectId, envs }: { projectId: string | null; env
                     style={{ top: 0, height: ROW, transform: `translateY(${v.start}px)` }}
                   >
                     {l.level === "error" && <span aria-hidden className="absolute bottom-0 left-0 top-0 w-[2px] bg-[var(--bad-solid)]" />}
-                    <span className="w-[42px] shrink-0 text-right text-[11px] text-faint tnum">{l.index + 1}</span>
+                    <span className="w-[42px] shrink-0 text-right text-[11px] text-faint tnum" data-testid="history-line-no">{firstLine == null ? "" : firstLine + l.index}</span>
                     <RichLogText text={l.text} cwd={selectedCwd} className={l.level === "error" ? "text-err" : "text-fg"} />
                     {block && (
                       <button

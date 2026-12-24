@@ -541,7 +541,8 @@ export function GitGraphView({ repo, path, head: statusHead }: { repo: string; p
 
   // ---- files of the detail panel ----
   const abs = (f: GitFile) => `${path.replace(/[\\/]+$/, "")}\\${f.path.replace(/\//g, "\\")}`;
-  const fileActions = (left: { rev: string; label: string }, right: { rev: string; label: string }): FileActions => ({
+  /** `from`: the oldest commit of a selection whose changes are listed as one (`SelectionDetail` lists files only for commits on one line). */
+  const fileActions = (left: { rev: string; label: string }, right: { rev: string; label: string }, from: string | null = null): FileActions => ({
     open: (f) => setFileView({ file: f, left, right }),
     compareLocal: (f) => setFileView({ file: f, left: right, right: { rev: null, label: t("工作区") } }),
     editor: (f) =>
@@ -553,8 +554,8 @@ export function GitGraphView({ repo, path, head: statusHead }: { repo: string; p
     view: (f) => openView(path, { kind: "file", file: f.path, rev: f.status === "D" ? left.rev : right.rev }),
     annotate: (f) => openView(path, { kind: "file", file: f.path, rev: f.status === "D" ? left.rev : right.rev, annotate: true }),
     history: (f) => openView(path, { kind: "history", file: f.path, rev: null, now: f.path }),
-    pickChanges: (fs) => void applyChanges(path, right.rev ?? "", fs.map((f) => f.path), "pick"),
-    revertChanges: (fs) => void applyChanges(path, right.rev ?? "", fs.map((f) => f.path), "revert"),
+    pickChanges: (fs) => void applyChanges(path, right.rev ?? "", fs.map((f) => f.path), "pick", from),
+    revertChanges: (fs) => void applyChanges(path, right.rev ?? "", fs.map((f) => f.path), "revert", from),
     getVersion: (fs) => void getVersions(path, right.rev ?? "", fs.map((f) => ({ file: f.path, rev_path: f.path })), shortHash(right.rev ?? "")),
     compareBranch: (fs) => openBranchFiles(path, fs.map((f) => f.path), "compare"),
     getFromBranch: (fs) => openBranchFiles(path, fs.map((f) => f.path), "get"),
@@ -967,7 +968,7 @@ export function GitGraphView({ repo, path, head: statusHead }: { repo: string; p
                     path={path}
                     commits={picked}
                     onClose={closeDetail}
-                    actions={fileActions({ rev: `${picked[picked.length - 1].hash}^`, label: t("{shortHash} 的父提交", { shortHash: shortHash(picked[picked.length - 1].hash) }) }, { rev: picked[0].hash, label: shortHash(picked[0].hash) })}
+                    actions={fileActions({ rev: `${picked[picked.length - 1].hash}^`, label: t("{shortHash} 的父提交", { shortHash: shortHash(picked[picked.length - 1].hash) }) }, { rev: picked[0].hash, label: shortHash(picked[0].hash) }, picked[picked.length - 1].hash)}
                   />
                 )}
               </div>

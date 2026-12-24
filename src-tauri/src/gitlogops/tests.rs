@@ -434,6 +434,47 @@ fn cherry_pick_with_local_changes_in_the_way_offers_a_smart_run() {
     assert!(gs(p, &["stash", "list"]).is_empty());
 }
 
+#[test]
+fn commits_refused_in_the_middle_are_as_if_nothing_had_happened() {
+    let Some(r) = repo() else { return };
+    let p = r.path();
+    let dir = d(p);
+    commit(p, "c.txt", "c\n", "c");
+    assert!(g(p, &["checkout", "-q", "-b", "feat"]));
+    let one = commit(p, "f1.txt", "one\n", "feat 1");
+    let two = commit(p, "c.txt", "c2\n", "feat 2");
+    assert!(g(p, &["checkout", "-q", "main"]));
+    // only the second commit touches the file with local changes
+    write(p, "c.txt", "c\nlocal\n");
+    let before = gs(p, &["rev-parse", "HEAD"]);
+    let o = pick(&dir, &pick_req("cherry-pick", &[&one, &two])).unwrap();
+    assert_eq!((o.status.as_str(), o.files.clone()), ("would_overwrite", vec!["c.txt".to_string()]), "{}", o.output);
+    assert_eq!(gs(p, &["rev-parse", "HEAD"]), before);
+    assert!(operation_of(&dir).is_none());
+    assert_eq!(read_file(p, "c.txt"), "c\nlocal\n");
+    // the smart run that is offered then applies both (here the local change conflicts with the second)
+    let o = pick(&dir, &PickRequest { smart: true, ..pick_req("cherry-pick", &[&one, &two]) }).unwrap();
+    assert_eq!((o.status.as_str(), o.stashed, o.stash_conflict, o.stash_kept), ("ok", true, true, true), "{}", o.output);
+    assert_eq!(o.stash_sha, Some(gs(p, &["rev-parse", "stash@{0}"])));
+    assert_eq!(subjects(p, "-2"), ["feat 2", "feat 1"]);
+    // the same for a revert
+    assert!(g(p, &["reset", "-q", "--hard"]));
+    let head = gs(p, &["rev-parse", "HEAD"]);
+    write(p, "f1.txt", "local\n");
+    let two = gs(p, &["rev-parse", "HEAD"]);
+    let one = gs(p, &["rev-parse", "HEAD~1"]);
+    let o = pick(&dir, &pick_req("revert", &[&two, &one])).unwrap();
+    assert_eq!(o.status, "would_overwrite", "{}", o.output);
+    assert_eq!(gs(p, &["rev-parse", "HEAD"]), head);
+    assert_eq!(read_file(p, "f1.txt"), "local\n");
+    // a sequence that somebody else left between two commits is seen, and can be ended
+    assert!(!g(p, &["revert", "--no-edit", &two, &one]));
+    assert_eq!(operation_of(&dir).as_deref(), Some("revert"));
+    gitbranch::abort_operation(&dir).unwrap();
+    assert!(operation_of(&dir).is_none());
+    assert_eq!(gs(p, &["rev-parse", "HEAD"]), head);
+}
+
 // ---------------------------------------------------------------------------------------------
 // revert
 // ---------------------------------------------------------------------------------------------

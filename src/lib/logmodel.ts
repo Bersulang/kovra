@@ -51,6 +51,8 @@ let nextId = 1;
 /** Keeps every service's lines (for the last error line and the tail shown on a card). */
 export class LogStore {
   private byKey = new Map<string, Entry[]>();
+  /** what `lines` handed out last, per key, until that key changes */
+  private snaps = new Map<string, Entry[]>();
   private lastSeq = new Map<string, number>();
   private loaded = new Set<string>();
   /** sequence number from which the current run's lines count (the terminal keeps older output above) */
@@ -89,9 +91,15 @@ export class LogStore {
     return { id: nextId++, key, seq: l.seq, ts: l.ts_ms, text, level: classify(text, prev?.level ?? null) };
   }
 
-  /** All buffered lines of one service (oldest first). */
+  /**
+   * All buffered lines of one service (oldest first): a new array after every change and the same one until then, so that React
+   * sees whether there is something new. The copy is made when it is asked for (at most once per re-render signal, shared by
+   * every view), not per batch that arrives.
+   */
   lines(key: string): Entry[] {
-    return this.byKey.get(key) ?? [];
+    let snap = this.snaps.get(key);
+    if (!snap) this.snaps.set(key, (snap = (this.byKey.get(key) ?? []).slice()));
+    return snap;
   }
 
   isLoaded(key: string) {
@@ -110,6 +118,7 @@ export class LogStore {
       arr.push(e);
     }
     this.byKey.set(key, arr);
+    this.snaps.delete(key);
     this.lastSeq.set(key, lines.length ? lines[lines.length - 1].seq : (this.lastSeq.get(key) ?? 0));
     this.loaded.add(key);
     this.notifyNow();
@@ -128,6 +137,7 @@ export class LogStore {
     }
     if (arr.length > this.cap) arr.splice(0, arr.length - this.cap);
     this.byKey.set(key, arr);
+    this.snaps.delete(key);
     this.lastSeq.set(key, fresh[fresh.length - 1].seq);
     this.notify();
   }
@@ -141,6 +151,7 @@ export class LogStore {
   /** Forget a key's lines (the user cleared the terminal). */
   clear(key: string) {
     this.byKey.set(key, []);
+    this.snaps.delete(key);
     this.notifyNow();
   }
 
