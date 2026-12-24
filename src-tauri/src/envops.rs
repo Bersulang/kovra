@@ -141,7 +141,7 @@ pub fn add_repos(store: &Store, project_id: &str, mut repos: Vec<Repo>) -> Resul
     }
     store.update_project(project_id, |p| {
         p.repos.extend(repos.clone());
-        hints::fill_links(p, cfg!(windows));
+        hints::fill_links_of(p, cfg!(windows), &|r, _| repos.iter().any(|n| n.name == r));
         Ok(p.clone())
     })
 }
@@ -172,7 +172,7 @@ pub fn add_service(store: &Store, project_id: &str, repo: &str, service: &str, m
             return Err(trf!("{repo} 里已经有名为 {service} 的服务", "{repo} already has a service named {service}"));
         }
         r.services.insert(service.to_string(), def);
-        hints::fill_links(p, cfg!(windows));
+        hints::fill_links_of(p, cfg!(windows), &|r, s| r == repo && s == service);
         Ok(())
     })
 }
