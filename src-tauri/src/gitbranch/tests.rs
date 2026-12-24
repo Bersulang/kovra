@@ -1524,6 +1524,18 @@ fn check_out_and_rebase_stays_where_it_was_when_the_rebase_cannot_run() {
 }
 
 #[test]
+fn a_merge_without_a_commit_that_only_moves_the_branch_leaves_nothing_to_commit() {
+    let Some(w) = repo() else { return };
+    let dir = d(w.path());
+    assert!(g(w.path(), &["switch", "-q", "-c", "feature"]));
+    commit(w.path(), "f.txt", "f\n", "feature");
+    assert!(g(w.path(), &["switch", "-q", "main"]));
+    let o = integrate(&dir, &IntegrateRequest { no_commit: true, ..m("merge", "feature", false) }).unwrap();
+    assert_eq!((o.status.as_str(), o.pending_commit, o.message), ("ok", false, None));
+    assert_eq!(gs(w.path(), &["log", "-1", "--format=%s"]), "feature");
+}
+
+#[test]
 fn aborting_inside_a_merge_that_a_rebase_makes_again_aborts_the_rebase() {
     let Some(w) = repo() else { return };
     let (p, dir) = (w.path(), d(w.path()));

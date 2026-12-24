@@ -1265,7 +1265,9 @@ pub fn integrate(dir: &str, req: &IntegrateRequest) -> Result<IntegrateOutcome, 
     }
     result.output = outputs.join("\n").trim().to_string();
     result.branch = current_branch(dir);
-    if req.kind == "merge" && (req.squash || req.no_commit) && !result.output.contains("Already up to date") {
+    // (`--no-commit` does not hold back a fast-forward: the branch has moved and there is nothing to commit)
+    let waits = req.squash || req.no_commit && operation_of(dir).as_deref() == Some("merge");
+    if req.kind == "merge" && waits && !result.output.contains("Already up to date") {
         // the result waits for a commit: with `--no-commit` the merge is in progress (the state bar), with `--squash` only the message is left
         result.pending_commit = true;
         let msg = git_dir(dir).and_then(|g| std::fs::read_to_string(g.join(if req.squash { "SQUASH_MSG" } else { "MERGE_MSG" })).ok());
