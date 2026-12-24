@@ -131,7 +131,6 @@ export function SidebarToggle({ className }: { className: string }) {
  */
 function MacTitleBar() {
   const { projects, setPaletteOpen, setNewEnv, sidebarHidden } = useStore();
-  const inTerm = useTermFocus();
   const has = projects.length > 0;
   // with the sidebar folded away the row starts under the traffic lights and the toggle (MacChrome): it leaves room for both
   const left = !has ? "var(--mac-lights-end)" : sidebarHidden ? "var(--mac-chrome-end)" : "14px";
@@ -163,7 +162,7 @@ function MacTitleBar() {
           <Search size={14} className="shrink-0" />
           <span className="min-w-0 flex-1 truncate">{t("搜索或执行命令")}</span>
           <span className="shrink-0 text-[12px] tracking-[0.04em]" data-testid="palette-keys">
-            {inTerm ? keys("Ctrl", "Shift", "P") : keys("Ctrl", "K")}
+            {keys("Ctrl", "K")}
           </span>
         </button>
       )}

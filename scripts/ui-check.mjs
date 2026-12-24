@@ -8161,6 +8161,64 @@ try {
     ok((await fatal.getByRole("button", { name: "打开这个文件" }).count()) === 0 && (await fatal.getByRole("button", { name: "重试" }).count()) === 1, "an error that names no file has 重试 only");
   });
 
+  // ---- macOS: the menu bar with the focus in a terminal; input methods ----------------------------------------------------
+  await section(async () => {
+    const ctx = await mkctx({ viewport: { width: 1200, height: 760 }, locale: "zh-CN" });
+    const pg = await ctx.newPage();
+    pg.setDefaultTimeout(Number(process.env.UI_TIMEOUT ?? 15000));
+    pg.on("pageerror", (e) => console.log("PAGEERROR", e.message));
+    await pg.goto(`${base}/?env=main&svc=web/web&platform=mac&renderer=dom`);
+    await waitText(pg, /PS C:/);
+    /** what a menu item sends (src/lib/platform.ts), with the focus in the terminal */
+    const menu = async (key, code) => {
+      await term(pg).click();
+      const inTerm = await pg.evaluate(([k, c]) => {
+        const el = document.activeElement;
+        el.dispatchEvent(new KeyboardEvent("keydown", { key: k, code: c, metaKey: true, bubbles: true, cancelable: true }));
+        return !!el.closest(".xterm");
+      }, [key, code]);
+      await sleep(pg, 250);
+      return inTerm;
+    };
+    ok((await menu(",", "Comma")) && (await dlg(pg, "设置").count()) === 1, "macOS: 设置… from the menu bar opens with the focus in a terminal");
+    await pg.keyboard.press("Escape");
+    await menu("n", "KeyN");
+    ok((await dlg(pg, "新建环境").count()) === 1, "新建环境… too");
+    await pg.keyboard.press("Escape");
+    const side = () => pg.evaluate(() => localStorage.getItem("kovra.sidebar"));
+    await menu("b", "KeyB");
+    ok((await side()) === "0", "and 显示/隐藏侧栏");
+    await menu("b", "KeyB");
+    ok(/⌘K/.test(await text(pg.getByTestId("palette-keys"))), "the search box says ⌘K, also with the focus in the terminal");
+    await menu("k", "KeyK");
+    ok((await pg.getByTestId("palette").count()) === 1, "命令面板… too");
+    // the Enter that confirms what was typed with an input method (WebKit: after the composition has ended, key code 229)
+    await pg.keyboard.type("settings");
+    await pg.getByTestId("palette").getByRole("textbox").fill("打开设置");
+    await sleep(pg, 250);
+    const ime = (how) =>
+      pg.evaluate((h) => {
+        const el = document.activeElement;
+        if (h === "after") el.dispatchEvent(new CompositionEvent("compositionend", { bubbles: true, data: "设置" }));
+        el.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", code: "Enter", keyCode: h === "229" ? 229 : 13, bubbles: true, cancelable: true }));
+      }, how);
+    await ime("229");
+    await ime("after");
+    await sleep(pg, 200);
+    ok((await pg.getByTestId("palette").count()) === 1 && (await dlg(pg, "设置").count()) === 0, "the Enter that confirms an input method's text runs no command");
+    await pg.keyboard.press("Enter");
+    await dlg(pg, "设置").waitFor();
+    ok(true, "the next Enter does");
+    await pg.keyboard.press("Escape");
+    // the same in a dialog
+    await menu("n", "KeyN");
+    await dlg(pg, "新建环境").locator("#env-name").fill("支付");
+    await ime("229");
+    await ime("after");
+    await sleep(pg, 300);
+    ok((await dlg(pg, "新建环境").count()) === 1 && !/正在创建/.test(await text(dlg(pg, "新建环境"))), "in a dialog it does not press the primary button");
+  });
+
   // ---- adding a project with two folders of one name ------------------------------------------------------------------------
   await section(async () => {
     const tw = await open("env=main&picker=twins");
