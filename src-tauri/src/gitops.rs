@@ -1004,15 +1004,23 @@ pub fn add_ignore(dir: &str, pattern: &str) -> Result<bool, String> {
     if std::fs::symlink_metadata(&file).is_ok_and(|m| m.file_type().is_symlink() || m.is_dir()) {
         return Err(tr!(".gitignore 不是普通文件，不能写入", ".gitignore isn't a regular file and can't be written").into());
     }
-    let mut text = std::fs::read_to_string(&file).unwrap_or_default();
-    if text.lines().any(|l| l.trim() == pattern) {
+    // (bytes: the comments in it can be in any encoding)
+    let mut text = match std::fs::read(&file) {
+        Ok(b) => b,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => vec![],
+        Err(e) => return Err(trf!("无法读取 .gitignore：{e}", "Couldn't read .gitignore: {e}")),
+    };
+    if text.starts_with(&[0xff, 0xfe]) || text.starts_with(&[0xfe, 0xff]) {
+        return Err(tr!(".gitignore 是 UTF-16 编码，git 读不懂它，里面的规则都没有生效。请先把它另存为 UTF-8，再添加", ".gitignore is in UTF-16, which git can't read, so none of its rules work. Save it as UTF-8 first, then add the rule").into());
+    }
+    if text.split(|&b| b == b'\n').any(|l| l.trim_ascii() == pattern.as_bytes()) {
         return Ok(false);
     }
-    if !text.is_empty() && !text.ends_with('\n') {
-        text.push('\n');
+    if !text.is_empty() && !text.ends_with(b"\n") {
+        text.push(b'\n');
     }
-    text.push_str(pattern);
-    text.push('\n');
+    text.extend_from_slice(pattern.as_bytes());
+    text.push(b'\n');
     std::fs::write(&file, text).map_err(|e| trf!("无法写入 .gitignore：{e}", "Couldn't write .gitignore: {e}"))?;
     Ok(true)
 }
@@ -2012,6 +2020,18 @@ u UU N... 100644 100644 100644 100644 a b c both.txt\0\
         assert!(add_ignore(&d(p), "/x.log").unwrap());
         assert_eq!(std::fs::read_to_string(p.join(".gitignore")).unwrap(), "a\nno-newline\n/x.log\n");
         assert!(add_ignore(&d(p), "").is_err());
+        // comments in another encoding: every byte stays
+        let gbk = [&b"# "[..], &[0xd6, 0xd0, 0xce, 0xc4], b"\r\nnode_modules/\r\n.env"].concat();
+        std::fs::write(p.join(".gitignore"), &gbk).unwrap();
+        assert!(!add_ignore(&d(p), "node_modules/").unwrap());
+        assert!(add_ignore(&d(p), "/x.log").unwrap());
+        assert_eq!(std::fs::read(p.join(".gitignore")).unwrap(), [&gbk[..], b"\n/x.log\n"].concat());
+        // git does not read UTF-16 at all
+        let wide = [0xff, 0xfe, b'a', 0, b'\n', 0];
+        std::fs::write(p.join(".gitignore"), wide).unwrap();
+        assert!(add_ignore(&d(p), "/x.log").unwrap_err().contains("UTF-16"));
+        assert_eq!(std::fs::read(p.join(".gitignore")).unwrap(), wide);
+        std::fs::remove_file(p.join(".gitignore")).unwrap();
         std::fs::write(p.join("m.txt"), "m\n").unwrap();
         mark_resolved(&d(p), &["m.txt".into()]).unwrap();
         assert_eq!(status(&d(p), false).unwrap().entries.iter().find(|e| e.path == "m.txt").unwrap().index, "A");
