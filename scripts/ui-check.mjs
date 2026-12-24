@@ -7700,6 +7700,120 @@ try {
     ok(true, "a running service without connections: \u8fd8\u6ca1\u6709\u770b\u5230 \u2026");
   });
 
+  // ---- the log of a service, and the merged one ----------------------------------------------------------------
+  await section(async () => {
+    const pg = await open("env=684-refund&renderer=dom");
+    const KEY = "demo::684-refund::image-api/api";
+    const log = (key, line) => pg.evaluate(([k, l]) => window.__mockLog(k, l), [key, line]);
+    const row = (view, line) => view.locator("[data-level]", { hasText: line });
+    await pick(pg, "image-api");
+    await pg.locator('[role="tab"][data-tab="logs"]').click();
+    const view = pg.getByTestId("log-view");
+    await view.waitFor();
+    // new lines appear while the tab is open
+    await log(KEY, "fresh line one");
+    await row(view, "fresh line one").waitFor({ timeout: 3000 });
+    ok(true, "a line that is printed while the 日志 tab is open appears in it");
+    const errs = async () => Number(await text(view.locator('[data-level="error"] .tnum').first()).catch(() => 0));
+    const e0 = await errs();
+    await log(KEY, "ERROR fresh problem");
+    await row(view, "fresh problem").waitFor({ timeout: 3000 });
+    ok((await errs()) === e0 + 1, "and the number of errors follows");
+    ok(await pg.getByTestId("log-lines").evaluate((el) => el.scrollHeight - el.scrollTop - el.clientHeight < 40), "the list stays at its end");
+  });
+
+  // Ctrl+F and F8 with the focus on the tab (nothing in the log was clicked)
+  await section(async () => {
+    const pg = await open("env=684-refund&renderer=dom");
+    await pick(pg, "image-api");
+    await pg.locator('[role="tab"][data-tab="logs"]').click();
+    const view = pg.getByTestId("log-view");
+    await view.waitFor();
+    await pg.keyboard.press("F8");
+    await sleep(pg, 200);
+    ok((await view.locator("[data-cur]").count()) === 1 && /错误 1 \//.test(await text(view.getByTestId("error-count"))), "F8 goes to an error without a click into the log first");
+    await pg.locator('[role="tab"][data-tab="logs"]').focus();
+    await pg.keyboard.press("Control+f");
+    await view.getByTestId("log-search").waitFor({ timeout: 3000 });
+    await pg.waitForFunction(() => document.activeElement?.getAttribute("data-testid") === "log-search");
+    ok(true, "Ctrl+F opens the search with the focus in it");
+    await pg.keyboard.type("Errno 10048");
+    await sleep(pg, 200);
+    const found = await view.locator("[data-level][style]").allInnerTexts();
+    ok(found.length >= 1 && found.every((x) => /Errno 10048/.test(x)), "and it filters");
+    await pg.keyboard.press("Escape");
+    ok((await view.getByTestId("log-search").count()) === 0, "Esc closes it");
+
+  });
+
+  // 日志: 实时日志 with one service chosen is live, too; 定位日志
+  await section(async () => {
+    const pg = await open("env=684-refund&renderer=dom");
+    await pg.getByTestId("nav-logs").click();
+    const merged = pg.getByTestId("merged-log");
+    await merged.waitFor();
+    await pg.getByTestId("logs-svc-chip").filter({ hasText: "image-api" }).first().click();
+    await pg.evaluate(() => window.__mockLog("demo::684-refund::image-api/api", "fresh line two"));
+    ok(await merged.locator("[data-level]", { hasText: "fresh line two" }).waitFor({ timeout: 3000 }).then(() => true, () => false), "实时日志 with a single service chosen shows new lines");
+    // 定位日志 goes there once
+    await pg.getByTestId("logs-svc-all").click();
+    await pg.getByTestId("logs-tab-errors").click();
+    await pg.getByTestId("error-card").last().getByRole("button", { name: "定位日志" }).click();
+    await merged.locator("[data-cur]").waitFor();
+    ok((await merged.getByTestId("log-follow").getAttribute("aria-pressed")) === "false", "定位日志 goes to the error and stops following");
+    await merged.getByTestId("log-follow").click();
+    await pg.getByTestId("logs-tab-errors").click();
+    await pg.getByTestId("logs-tab-live").click();
+    await sleep(pg, 400);
+    ok((await merged.getByTestId("log-follow").getAttribute("aria-pressed")) === "true" && (await merged.locator("[data-cur]").count()) === 0, "coming back to 实时日志 later does not jump to that error again");
+
+  });
+
+  // a long log
+  await section(async () => {
+    // a full list moves up with every new line: the error that was jumped to stays the same one
+    const fl = await open("env=pay-page&lines=15000&renderer=dom");
+    await fl.getByTestId("nav-logs").click();
+    const m2 = fl.getByTestId("merged-log");
+    await m2.getByTestId("log-next").click();
+    await m2.getByTestId("log-next").click();
+    await m2.getByTestId("log-next").click();
+    const cur = m2.locator("[data-cur]");
+    await cur.waitFor();
+    const was = await text(cur);
+    const n0 = await text(m2.getByTestId("error-count"));
+    await fl.evaluate(async () => {
+      for (let i = 0; i < 12; i++) window.__mockLog("demo::pay-page::web/web", `moving on ${i}`);
+    });
+    await sleep(fl, 600);
+    ok((await cur.count()) === 1 && (await text(cur)) === was && (await text(m2.getByTestId("error-count"))) === n0, `after more output the current error is still 「${was.trim().replace(/\s+/g, " ").slice(0, 60)}」 (${n0})`);
+    await m2.getByTestId("log-next").click();
+    await sleep(fl, 200);
+    ok(/错误 4 \//.test(await text(m2.getByTestId("error-count"))), `and 下一个错误 goes on from there (${await text(m2.getByTestId("error-count"))})`);
+
+    // 历史日志: only the end of a long file is shown, with the numbers of the file
+    await fl.getByTestId("logs-tab-history").click();
+    const files = fl.getByTestId("history-file");
+    await files.first().waitFor();
+    const lineNos = fl.getByTestId("history-line-no");
+    await lineNos.first().waitFor();
+    const long = await files.evaluateAll((els) => els.findIndex((e) => /pay-page/.test(e.textContent) && /KB/.test(e.textContent)));
+    // (5000 lines per service is what the reader returns at most: one more is a truncated file)
+    await fl.evaluate(() => {
+      for (let i = 0; i < 40; i++) window.__mockLog("demo::pay-page::web/web", `tail ${i}`);
+    });
+    await files.nth(long).click();
+    await fl.getByText(/当前展示末尾 5000 行/).waitFor();
+    const total = Number(/文件共 (\d+) 行/.exec(await text(fl.getByTestId("logs-history")))[1]);
+    await sleep(fl, 200);
+    ok(total > 5000 && Number(await text(lineNos.first())) === total - 5000 + 1, `a truncated file is numbered from where it starts (${await text(lineNos.first())} of ${total})`);
+    // a file that cannot be read: not the last one's lines under its name
+    await fl.evaluate(() => (window.__mockFail = { read_log_file: "无法打开日志文件：它已经不在了" }));
+    await files.last().click();
+    await fl.getByRole("alert").filter({ hasText: "它已经不在了" }).waitFor();
+    ok((await lineNos.count()) === 0 && (await fl.getByTestId("history-copy-ai").isDisabled()), "a file that cannot be read shows the error and no lines of another file");
+  });
+
 } finally {
 
   await browser.close();

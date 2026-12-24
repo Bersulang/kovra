@@ -825,6 +825,30 @@ test("external: a service that an external process runs counts as running in its
   assert.equal(shownStatus("external", "starting").label, "启动中", "taking it over shows as starting");
 });
 
+test("the lines of a service: a new array after every change, the same one until then", () => {
+  const s = new LogStore();
+  const line = (seq, text = `line ${seq}`) => ({ seq, ts_ms: seq, text });
+  assert.equal(s.lines("k"), s.lines("k"), "also for a service that has printed nothing");
+  s.load("k", [line(1)]);
+  const a = s.lines("k");
+  assert.equal(s.lines("k"), a, "nothing new: the same array");
+  s.append("k", [line(2), line(3)]);
+  const b = s.lines("k");
+  assert.notEqual(b, a, "new lines: a new array (React compares the arrays)");
+  assert.deepEqual([a.length, b.length], [1, 3], "and the one that was handed out before stays as it was");
+  assert.equal(b[0], a[0], "the entries themselves are kept");
+  s.append("k", [line(3)]);
+  assert.equal(s.lines("k"), b, "a batch that was there already changes nothing");
+  s.append("other", [line(1)]);
+  assert.equal(s.lines("k"), b, "another service printed: nothing new here");
+  s.clear("k");
+  assert.equal(s.lines("k").length, 0);
+  // the oldest lines go when the list is full
+  s.cap = 2;
+  s.append("k", [line(4), line(5), line(6)]);
+  assert.deepEqual(s.lines("k").map((e) => e.seq), [5, 6]);
+});
+
 test("input methods: which key presses are theirs", () => {
   const key = (over) => ({ key: "Enter", keyCode: 13, isComposing: false, timeStamp: 1000, ...over });
   assert.equal(isImeKey(key({}), -Infinity), false, "a plain Enter");
