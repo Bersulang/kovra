@@ -1610,7 +1610,8 @@ pub struct PushRequest {
 
 #[derive(Debug, Clone, Serialize)]
 pub struct Rejected {
-    /// `behind` (the remote has commits this branch lacks) or `stale` (the remote moved since the last fetch; `--force-with-lease` refused).
+    /// `behind` (the remote has commits this branch lacks) or `stale` (a forced push was refused because the remote has commits that were
+    /// never part of this branch, fetched or not).
     pub kind: String,
     /// New commits on the remote branch, when they could be fetched and counted.
     pub behind: Option<u32>,
@@ -1642,7 +1643,8 @@ pub fn push(dir: &str, req: &PushRequest, op: Option<Arc<Op>>, progress: Option<
     };
     let source = upto.clone().unwrap_or_else(|| branch.clone());
     let dest = format!("{source}:refs/heads/{target}");
-    let mut args = vec!["push", "--progress"];
+    // (the lease alone protects only until the next fetch; as a setting, because older versions of git do not know the option)
+    let mut args = if req.force_lease { vec!["-c", "push.useForceIfIncludes=true", "push", "--progress"] } else { vec!["push", "--progress"] };
     let mut command = String::from("git push");
     // (a commit is not a branch: there is no upstream to set for it)
     for (on, flag) in [(req.set_upstream && upto.is_none(), "-u"), (req.tags, "--follow-tags"), (req.force_lease, "--force-with-lease")] {
@@ -1663,7 +1665,7 @@ pub fn push(dir: &str, req: &PushRequest, op: Option<Arc<Op>>, progress: Option<
     let mut rejected = None;
     if !o.ok() && !o.cancelled && sync.output.contains("[rejected]") {
         let low = sync.output.to_lowercase();
-        let kind = if low.contains("stale info") { "stale" } else { "behind" };
+        let kind = if low.contains("stale info") || low.contains("remote ref updated since checkout") { "stale" } else { "behind" };
         // how many commits are new there: fetch the branch (the remote-tracking ref follows) and count
         let fetched = exec(dir, &["fetch", &remote, &target], &Opts { op, progress, network: true, ..Default::default() }).map(|f| f.ok()).unwrap_or(false);
         let behind = fetched.then(|| count(dir, &format!("{branch}..{remote}/{target}")));

@@ -935,10 +935,18 @@ fn force_with_lease_overwrites_only_what_we_know_and_never_a_protected_branch() 
     assert_eq!(rej.kind, "stale");
     assert_eq!(rej.behind, Some(2), "the amended commit they had and their own");
     assert_eq!(gs(bare.path(), &["log", "-1", "--format=%s", "feature"]), "their commit", "their commit is still there");
-    // having seen it (the push fetched the branch), the lease is ours
+    // fetching the commit (the push did, so does every 获取) does not make it ours to throw away
+    let o = push(&dir, &PushRequest { force_lease: true, ..pr("origin", "feature") }, None, None).unwrap();
+    assert_eq!((o.sync.ok, o.rejected.map(|r| r.kind)), (false, Some("stale".to_string())), "{}", o.sync.output);
+    assert_eq!(gs(bare.path(), &["log", "-1", "--format=%s", "feature"]), "their commit");
+    // once it is part of the branch, the branch can be rewritten and forced again
+    assert!(g(w.path(), &["rebase", "-q", "origin/feature"]));
+    commit(w.path(), "more.txt", "m", "more");
+    assert!(push(&dir, &pr("origin", "feature"), None, None).unwrap().sync.ok);
+    assert!(g(w.path(), &["commit", "-q", "--amend", "-m", "with theirs"]));
     let o = push(&dir, &PushRequest { force_lease: true, ..pr("origin", "feature") }, None, None).unwrap();
     assert!(o.sync.ok, "{}", o.sync.output);
-    assert_eq!(gs(bare.path(), &["log", "-1", "--format=%s", "feature"]), "amended again");
+    assert_eq!(gs(bare.path(), &["log", "--format=%s", "-2", "feature"]), "with theirs\ntheir commit");
 }
 
 #[test]
