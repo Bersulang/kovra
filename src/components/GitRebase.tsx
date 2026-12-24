@@ -3,7 +3,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { api } from "../lib/api";
 import { runRebase } from "../lib/gitadvanced";
 import { formatCommitDate, formatCommitFull } from "../lib/gitgraph";
-import { ACTIONS, actionWhy, defaultGroupMessage, firstProblem, initialRows, isChanged, keyAction, messageOf, moveRow, moveTo, preview, previewText, problems, pushedWarning, setAction, squashGroups, type Row } from "../lib/gitrebase";
+import { ACTIONS, actionWhy, firstProblem, groupText as nextText, initialRows, isChanged, keyAction, messageOf, moveRow, moveTo, preview, previewText, problems, pushedWarning, setAction, squashGroups, type GroupText, type Row } from "../lib/gitrebase";
 import type { GitDialog } from "../lib/gitstore";
 import { useStore } from "../lib/store";
 import type { GitRebaseAction, GitRebasePlan } from "../lib/types";
@@ -25,7 +25,9 @@ export function GitRebaseDialog({ d, onClose }: { d: Extract<GitDialog, { kind: 
   const [error, setError] = useState<string | null>(null);
   const [rows, setRows] = useState<Row[]>([]);
   const [step, setStep] = useState<"list" | "squash">("list");
-  const [groupText, setGroupText] = useState<Record<string, string>>({});
+  const [groupText, setGroupText] = useState<Record<string, GroupText>>({});
+  /** the commits go onto another commit than the one they are on (`onto`): a rebase also when no row is changed */
+  const [moves, setMoves] = useState(false);
   const [busy, setBusy] = useState(false);
   const [drag, setDrag] = useState<{ from: number; over: number } | null>(null);
   const [focusHash, setFocusHash] = useState<string | null>(null);
@@ -39,6 +41,11 @@ export function GitRebaseDialog({ d, onClose }: { d: Extract<GitDialog, { kind: 
         if (!alive) return;
         setPlan(p);
         setRows(initialRows(p));
+        if (!p.onto) return;
+        void api.gitResolveRef(pid, d.path, p.onto).then(
+          (r) => alive && setMoves(!r.hash || !p.base?.startsWith(r.hash)),
+          () => alive && setMoves(true),
+        );
       })
       .catch((e) => alive && setError(msg(e)));
     return () => {
@@ -57,7 +64,8 @@ export function GitRebaseDialog({ d, onClose }: { d: Extract<GitDialog, { kind: 
 
   const probs = useMemo(() => problems(rows), [rows]);
   const problem = firstProblem(rows);
-  const changed = plan ? isChanged(rows, plan.commits) : false;
+  const edited = plan ? isChanged(rows, plan.commits) : false;
+  const changed = edited || moves;
   const pv = plan ? preview(rows, plan.commits) : null;
   const sg = useMemo(() => squashGroups(rows), [rows]);
   const warn = plan ? pushedWarning(plan) : null;
@@ -133,25 +141,25 @@ export function GitRebaseDialog({ d, onClose }: { d: Extract<GitDialog, { kind: 
   const go = async () => {
     if (!plan || busy || problem || !changed) return;
     if (step === "list" && sg.length) {
-      setGroupText(Object.fromEntries(sg.map((g) => [rows[g.head].c.hash, groupText[rows[g.head].c.hash] ?? defaultGroupMessage(rows, g)])));
+      setGroupText(Object.fromEntries(sg.map((g) => [rows[g.head].c.hash, nextText(rows, g, groupText[rows[g.head].c.hash])])));
       setStep("squash");
       return;
     }
     setBusy(true);
     onClose();
-    await runRebase(d.path, plan, rows, step === "squash" ? groupText : {});
+    await runRebase(d.path, plan, rows, step === "squash" ? Object.fromEntries(Object.entries(groupText).map(([h, x]) => [h, x.text])) : {});
   };
-  const squashEmpty = step === "squash" && sg.some((g) => !(groupText[rows[g.head].c.hash] ?? "").trim());
+  const squashEmpty = step === "squash" && sg.some((g) => !(groupText[rows[g.head].c.hash]?.text ?? "").trim());
 
   const footer = (
     <>
       {step === "list" ? (
         <>
-          <Button data-testid="rebase-reset" disabled={!changed} why={!changed ? t("列表还是原来的样子") : undefined} onClick={() => setRows(plan ? initialRows(plan) : [])}>
+          <Button data-testid="rebase-reset" disabled={!edited} why={!edited ? t("列表还是原来的样子") : undefined} onClick={() => setRows(plan ? initialRows(plan) : [])}>
             <RotateCcw size={14} /> {t("重置")}
           </Button>
           <span className="min-w-0 flex-1 truncate text-[12px] text-muted" data-testid="rebase-preview" aria-live="polite">
-            {pv ? (changed ? previewText(pv) : t("{before} 个提交，还没有更改", { before: pv.before })) : ""}
+            {pv ? (edited ? previewText(pv) : moves ? t("{before} 个提交会接到 {onto} 后面", { before: pv.before, onto: plan?.onto }) : t("{before} 个提交，还没有更改", { before: pv.before })) : ""}
           </span>
         </>
       ) : (
@@ -197,9 +205,9 @@ export function GitRebaseDialog({ d, onClose }: { d: Extract<GitDialog, { kind: 
                   data-testid="rebase-squash-input"
                   rows={8}
                   autoFocus={n === 0}
-                  value={groupText[h] ?? ""}
+                  value={groupText[h]?.text ?? ""}
                   spellCheck={false}
-                  onChange={(e) => setGroupText((prev) => ({ ...prev, [h]: e.target.value }))}
+                  onChange={(e) => setGroupText((prev) => ({ ...prev, [h]: { ...prev[h], text: e.target.value } }))}
                   onKeyDown={(e) => {
                     if ((e.ctrlKey || e.metaKey) && e.key === "Enter" && !squashEmpty) (e.preventDefault(), void go());
                   }}

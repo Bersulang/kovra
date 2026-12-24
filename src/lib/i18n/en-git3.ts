@@ -160,4 +160,12 @@ export const enGit3 = {
   "只推送这一个标签（git push <远程> {name}）。如果远程上已经有同名但指向别处的标签，推送会被拒绝，Kovra 不会强制覆盖它。": "Pushes just this tag (git push <remote> {name}). If the remote has a tag with this name pointing elsewhere, the push is rejected; Kovra won't overwrite it.",
   "推送到": "Push to",
   "这个仓库没有远程仓库，先在「⋯ → 管理远程仓库」里添加。": "This repository has no remotes; add one under “⋯ → Manage Remotes” first.",
+  "本地更改由 git 收着，变基结束时自动放回工作区": "git holds your local changes and puts them back when the rebase ends",
+  "本地更改收在储藏“{message}”（{hash}）里，{op}结束后可以恢复": "Your local changes are in the stash “{message}” ({hash}); restore them when the {op} is done",
+  "本地更改没有放回工作区，它们在储藏“{message}”（{hash}）里": "Your local changes aren't back in the working tree; they're in the stash “{message}” ({hash})",
+  "先解决有冲突的文件": "Resolve the conflicted files first",
+  "不再提示。储藏保留着，随时可以在「储藏与搁置」标签里应用": "Hides this. The stash is kept; apply it any time on the “Stashes & Shelf” tab",
+  "暂不恢复": "Not Now",
+  "提交面板里已有消息，没有换掉它；合并的消息在「提交消息历史」里": "The commit panel already has a message, which was kept; the merge message is in the commit message history",
+  "只储藏这 {n} 个文件的更改：": (v) => `Stash only the changes of ${v.n === 1 ? "this file" : `these ${v.n} files`}:`,
 } satisfies Dict;

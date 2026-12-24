@@ -19,7 +19,7 @@ export const enGit2 = {
   "这个提交删除了文件，没有内容可以取回": "This commit deleted the file; there's no content to get",
   "获取 {shortHash} 的版本？": "Get the revision from {shortHash}?",
   "{file} 的内容会被换成提交 {shortHash}（{subject}）里的版本。{p3}": "{file} is replaced with its version from commit {shortHash} ({subject}).{p3}",
-  "\n\n这个文件现在有没提交的更改，它们会被覆盖，不能撤销。": "\n\nThe file has uncommitted changes; they will be overwritten, and this can't be undone.",
+  "\n\n这个文件现在有没提交的更改，它们会被覆盖（完成后的通知里可以撤销）。": "\n\nThe file has uncommitted changes; they will be overwritten (the notification afterwards can undo it).",
   "\n\n更改会出现在更改列表里，不会自动提交。": "\n\nThe change shows up in the changes list and isn't committed.",
   "获取这个版本": "Get This Revision",
   "已把 {p0} 恢复成 {shortHash} 的版本{p2}，更改在更改列表里，没有提交": "Restored {p0} to its version from {shortHash}{p2}. The change is in the changes list, not committed",
@@ -437,4 +437,6 @@ export const enGit2 = {
   "焦点在一行上时：P 保留 · R 改消息 · E 停下来修改 · S 合并 · F 合并并丢掉消息 · D 删除 · Alt+↑/↓ 调整顺序。edit：变基停在那个提交上，改完在页顶的状态条里继续。": "On a row: P pick · R reword · E edit · S squash · F fixup · D drop · Alt+↑/↓ reorder. edit stops the rebase at that commit; continue from the bar at the top when done.",
   "已复制 {n} 个路径": (v) => `Copied ${plural(v.n, "path")}`,
   "{file} 的合并结果还没有应用，离开后会丢失。": "The merge result of {file} hasn't been applied; it's lost if you leave.",
+  "。提交面板里已有消息，没有换掉它；合并的消息在「提交消息历史」里": ". The commit panel already has a message, which was kept; the merge message is in the commit message history",
+  "{before} 个提交会接到 {onto} 后面": (v) => `${plural(v.before, "commit")} will go on top of ${v.onto}`,
 } satisfies Dict;
