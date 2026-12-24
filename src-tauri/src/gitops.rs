@@ -919,7 +919,8 @@ pub fn check_discard(dir: &str, items: &[ChangeRef]) -> Result<(), String> {
 }
 
 /// Roll the files back to HEAD (index and worktree). A new file only leaves the index (it stays in the worktree, untracked);
-/// the new name of a rename goes to the Recycle Bin and the old file comes back.
+/// the new name of a rename goes to the Recycle Bin and the old file comes back. A file that left the index but is still on the disk
+/// (`git rm --cached`) is tracked again and keeps its content.
 pub fn discard(dir: &str, items: &[ChangeRef]) -> Result<usize, String> {
     check_discard(dir, items)?;
     let _g = dir_lock(dir);
@@ -927,28 +928,47 @@ pub fn discard(dir: &str, items: &[ChangeRef]) -> Result<usize, String> {
     let mut restore: Vec<String> = vec![];
     let mut unstage: Vec<String> = vec![];
     let mut trash: Vec<PathBuf> = vec![];
+    // a rename of upper and lower case only: one file that gets its old name back
+    let mut respell: Vec<(PathBuf, PathBuf)> = vec![];
     for i in items {
         match i.kind.as_str() {
             "modified" | "deleted" | "conflicted" => restore.push(i.path.clone()),
             "added" => unstage.push(i.path.clone()),
             "renamed" => {
                 restore.push(i.from.clone().unwrap_or_else(|| i.path.clone()));
-                if i.from.is_some() {
+                if let Some(from) = &i.from {
                     unstage.push(i.path.clone());
-                    trash.push(safe_rel(dir, &i.path)?);
+                    let new = safe_rel(dir, &i.path)?;
+                    let blob = |args: &[&str]| read(dir, args).ok().map(|s| s.trim().to_string());
+                    if same_file(dir, from, &i.path) && blob(&["rev-parse", &format!("HEAD:{from}")]) == blob(&["hash-object", "--", &i.path]) {
+                        respell.push((new, safe_rel(dir, from)?));
+                    } else {
+                        trash.push(new);
+                    }
                 }
             }
             other => return Err(trf!("这类文件不能丢弃：{other}", "Files of this kind can't be rolled back: {other}")),
         }
     }
-    if !restore.is_empty() {
-        write_ok(dir, &["restore", "--source=HEAD", "--staged", "--worktree", "--pathspec-from-file=-", "--pathspec-file-nul"], Some(literal_nul(&restore)))?;
-    }
+    let removed = removed_from_index(dir, &restore)?;
+    let renamed = |old: &String| items.iter().any(|i| i.from.as_ref() == Some(old) && same_file(dir, old, &i.path));
+    let index_only: Vec<String> = removed.into_iter().filter(|p| safe_rel(dir, p).is_ok_and(|f| f.is_file()) && !renamed(p)).collect();
+    restore.retain(|p| !index_only.contains(p));
+    // (first what can be refused: the Recycle Bin)
+    let trash: Vec<PathBuf> = trash.into_iter().filter(|p| p.exists()).collect();
+    move_to_trash(&trash)?;
     if !unstage.is_empty() {
         write_ok(dir, &["rm", "--cached", "-q", "-f", "--pathspec-from-file=-", "--pathspec-file-nul"], Some(literal_nul(&unstage)))?;
     }
-    let trash: Vec<PathBuf> = trash.into_iter().filter(|p| p.exists()).collect();
-    move_to_trash(&trash)?;
+    for (new, old) in &respell {
+        std::fs::rename(new, old).map_err(|e| trf!("无法重命名 {}：{e}", "Couldn't rename {}: {e}", new.display()))?;
+    }
+    if !restore.is_empty() {
+        write_ok(dir, &["restore", "--source=HEAD", "--staged", "--worktree", "--pathspec-from-file=-", "--pathspec-file-nul"], Some(literal_nul(&restore)))?;
+    }
+    if !index_only.is_empty() {
+        write_ok(dir, &["restore", "--source=HEAD", "--staged", "--pathspec-from-file=-", "--pathspec-file-nul"], Some(literal_nul(&index_only)))?;
+    }
     Ok(items.len())
 }
 
@@ -1099,6 +1119,42 @@ pub fn is_auth_error(text: &str) -> bool {
         .any(|p| t.contains(p))
 }
 
+/// The index as the checkboxes say (a merge in progress keeps its own), then `git commit`.
+fn stage_and_commit(dir: &str, req: &CommitRequest, head: bool, resets: bool, removed: &[String], whole: &[String], forced: &[String]) -> Result<Output, String> {
+    if resets {
+        if head {
+            write_ok(dir, &["reset", "-q"], None)?;
+        } else {
+            write_ok(dir, &["read-tree", "--empty"], None)?;
+        }
+    }
+    for f in &req.files {
+        if let Some(p) = &f.patch {
+            let o = exec(dir, &["apply", "--cached", "--whitespace=nowarn", "-"], &Opts { stdin: Some(p.clone().into_bytes()), ..Default::default() })?;
+            if !o.ok() {
+                return Err(trf!("无法暂存 {} 里勾选的块（文件可能在选择之后又更改了）：\n{}", "Couldn't stage the checked hunks of {} (the file may have changed since):\n{}", f.path, o.text()));
+            }
+        }
+    }
+    // (the removals first: `git add` would take `foo.txt` for the `Foo.txt` that is still in the index)
+    for (args, paths) in [(["rm", "--cached", "-q", "--ignore-unmatch"].as_slice(), removed), (&["add", "-A"], whole), (&["add", "-A", "-f"], forced)] {
+        if !paths.is_empty() {
+            write_ok(dir, &[args, &["--pathspec-from-file=-", "--pathspec-file-nul"]].concat(), Some(literal_nul(paths)))?;
+        }
+    }
+    let mut args = vec!["commit", "-F", "-"];
+    if req.amend {
+        args.push("--amend");
+    }
+    if req.no_verify {
+        args.push("--no-verify");
+    }
+    if req.signoff {
+        args.push("--signoff");
+    }
+    exec(dir, &args, &Opts { stdin: Some(req.message.clone().into_bytes()), ..Default::default() })
+}
+
 /// Commit the checked files: the index is set to HEAD, the whole files are added and the hunks applied, then `git commit`.
 pub fn commit(dir: &str, req: &CommitRequest, op: Option<Arc<Op>>, progress: Option<Progress>) -> Result<CommitOutcome, String> {
     if req.message.trim().is_empty() {
@@ -1118,49 +1174,45 @@ pub fn commit(dir: &str, req: &CommitRequest, op: Option<Arc<Op>>, progress: Opt
         if let Some(o) = &f.from {
             safe_rel(dir, o)?;
         }
+        if f.patch.is_some() {
+            crate::gitpatch::check_blocks(dir, &f.path)?;
+        }
     }
     let lock = dir_lock(dir);
     let _g = lock.lock().unwrap();
     let head = has_head(dir);
-    // what is staged is exactly what the checkboxes say (a merge in progress keeps its index)
     if operation.is_none() || stopped {
-        if head {
-            write_ok(dir, &["reset", "-q"], None)?;
-        } else {
-            write_ok(dir, &["read-tree", "--empty"], None)?;
+        // (a stash applied with conflicts: setting the index to HEAD would forget them and leave the markers in the files)
+        let open = crate::gitbranch::unmerged_files(dir);
+        if !open.is_empty() {
+            return Err(trf!("还有 {} 个文件有冲突没有解决，现在不能提交：{}。先在更改列表里解决它们", "{} files still have unresolved conflicts, so you can't commit now: {}. Resolve them in the changes list first", open.len(), open.iter().take(3).map(String::as_str).collect::<Vec<_>>().join(tr!("、", ", "))));
         }
     }
-    let mut whole: Vec<String> = vec![];
-    for f in &req.files {
-        match &f.patch {
-            None => {
-                whole.push(f.path.clone());
-                if let Some(o) = &f.from {
-                    whole.push(o.clone());
-                }
-            }
-            Some(p) => {
-                let o = exec(dir, &["apply", "--cached", "--whitespace=nowarn", "-"], &Opts { stdin: Some(p.clone().into_bytes()), ..Default::default() })?;
-                if !o.ok() {
-                    return Err(trf!("无法暂存 {} 里勾选的块（文件可能在选择之后又更改了）：\n{}", "Couldn't stage the checked hunks of {} (the file may have changed since):\n{}", f.path, o.text()));
-                }
-            }
+    let named: Vec<String> = req.files.iter().filter(|f| f.patch.is_none()).flat_map(|f| std::iter::once(f.path.clone()).chain(f.from.clone())).collect();
+    // what left the index leaves the commit too, also when a file of that name is on the disk
+    let removed = removed_from_index(dir, &named)?;
+    // new files that are staged were added on purpose, also ignored ones
+    let staged = if head { read(dir, &["diff", "--cached", "--name-only", "--no-renames", "--diff-filter=A", "-z", "HEAD"])? } else { read(dir, &["ls-files", "-z"])? };
+    let (forced, whole): (Vec<String>, Vec<String>) = named.into_iter().filter(|p| !removed.contains(p)).partition(|p| staged.split('\0').any(|s| s == p));
+    // Unticked changes go back to the worktree, where they still are. Not so two that are nowhere but in the index: a file that is not to
+    // be tracked any more and is still there would be a modified one (and get committed the next time), a new file that is ignored would
+    // be gone from the list. They are made again after the commit.
+    let resets = operation.is_none() || stopped;
+    let (mut out_again, mut in_again) = (vec![], vec![]);
+    if resets && head {
+        out_again = crate::gitbranch::removed_on_disk(dir)?;
+        out_again.retain(|p| !removed.contains(p));
+        let ignored = read(dir, &["ls-files", "-z", "--cached", "--ignored", "--exclude-standard"])?;
+        in_again = staged.split('\0').filter(|p| !p.is_empty() && !forced.iter().any(|f| f == p)).map(str::to_string).collect::<Vec<_>>();
+        in_again.retain(|p| ignored.split('\0').any(|i| i == p) || out_again.iter().any(|o| same_file(dir, o, p)));
+    }
+    let r = stage_and_commit(dir, req, head, resets, &removed, &whole, &forced);
+    for (args, paths) in [(["rm", "--cached", "-q", "--ignore-unmatch"].as_slice(), &out_again), (&["add", "-f"], &in_again)] {
+        if !paths.is_empty() {
+            let _ = write_ok(dir, &[args, &["--pathspec-from-file=-", "--pathspec-file-nul"]].concat(), Some(literal_nul(paths)));
         }
     }
-    if !whole.is_empty() {
-        write_ok(dir, &["add", "-A", "--pathspec-from-file=-", "--pathspec-file-nul"], Some(literal_nul(&whole)))?;
-    }
-    let mut args = vec!["commit", "-F", "-"];
-    if req.amend {
-        args.push("--amend");
-    }
-    if req.no_verify {
-        args.push("--no-verify");
-    }
-    if req.signoff {
-        args.push("--signoff");
-    }
-    let o = exec(dir, &args, &Opts { stdin: Some(req.message.clone().into_bytes()), ..Default::default() })?;
+    let o = r?;
     let text = o.text();
     if !o.ok() {
         let low = text.to_lowercase();
@@ -1608,6 +1660,171 @@ u UU N... 100644 100644 100644 100644 a b c both.txt\0\
         assert_eq!(std::fs::read(p.join("sub/new.txt")).unwrap(), b"hi\r\nthere");
         assert!(write_file(&d(p), "../escape.txt", "x").is_err());
         assert!(write_file(&d(p), ".git/hooks/x", "x").is_err());
+    }
+
+    fn git_out(dir: &Path, args: &[&str]) -> String {
+        String::from_utf8_lossy(&git::git_command().arg("-C").arg(dir).args(args).output().unwrap().stdout).trim().to_string()
+    }
+
+    /// What the changes list sends for everything in the status.
+    fn ticked(dir: &Path) -> Vec<CommitFile> {
+        status(&d(dir), false).unwrap().entries.into_iter().map(|e| CommitFile { path: e.path, from: e.from, patch: None }).collect()
+    }
+
+    fn all_items(dir: &Path) -> Vec<ChangeRef> {
+        status(&d(dir), false).unwrap().entries.into_iter().map(|e| ChangeRef { path: e.path, from: e.from, kind: e.kind.into() }).collect()
+    }
+
+    /// `.env` is committed, has local content and was taken out of the index with `git rm --cached` (and is ignored from now on, or not).
+    fn untracked_env(ignored: bool) -> Option<tempfile::TempDir> {
+        let t = repo()?;
+        let p = t.path();
+        std::fs::write(p.join(".env"), "KEY=\n").unwrap();
+        commit_all(p, "init");
+        std::fs::write(p.join(".env"), "KEY=local\n").unwrap();
+        assert!(g(p, &["rm", "-q", "--cached", ".env"]));
+        if ignored {
+            std::fs::write(p.join(".gitignore"), ".env\n").unwrap();
+        }
+        Some(t)
+    }
+
+    #[test]
+    fn a_file_taken_out_of_the_index_leaves_the_commit_and_stays_on_the_disk() {
+        for ignored in [true, false] {
+            let Some(t) = untracked_env(ignored) else { return };
+            let p = t.path();
+            commit(&d(p), &req("stop tracking .env", ticked(p)), None, None).unwrap();
+            assert!(!g(p, &["cat-file", "-e", "HEAD:.env"]), "ignored: {ignored}");
+            assert_eq!(std::fs::read_to_string(p.join(".env")).unwrap(), "KEY=local\n");
+        }
+        // while it is not ticked it is not tracked again by a commit of something else either, also one that fails
+        for fails in [false, true] {
+            let Some(t) = untracked_env(true) else { return };
+            let p = t.path();
+            std::fs::write(p.join("keep.log"), "k\n").unwrap();
+            std::fs::write(p.join(".gitignore"), ".env\n*.log\n").unwrap();
+            assert!(g(p, &["add", "-f", "keep.log"]));
+            let mut r = req("the rules", files(&[".gitignore"]));
+            if fails {
+                r.files = files(&["no-such-file"]);
+                assert!(commit(&d(p), &r, None, None).is_err());
+            } else {
+                commit(&d(p), &r, None, None).unwrap();
+                assert_eq!(head_files(p), [".gitignore"]);
+            }
+            let st = status(&d(p), false).unwrap();
+            let kinds: Vec<(&str, &str)> = st.entries.iter().filter(|e| e.path != ".gitignore").map(|e| (e.path.as_str(), e.kind)).collect();
+            assert_eq!(kinds, [(".env", "deleted"), ("keep.log", "added")], "failed: {fails}");
+        }
+        // a new file under the old name of a rename is not part of the rename
+        let Some(t) = repo() else { return };
+        let p = t.path();
+        std::fs::write(p.join("old.txt"), "o\no\no\n").unwrap();
+        commit_all(p, "init");
+        assert!(g(p, &["mv", "old.txt", "new.txt"]));
+        std::fs::write(p.join("old.txt"), "something else\n").unwrap();
+        commit(&d(p), &req("rename", vec![CommitFile { path: "new.txt".into(), from: Some("old.txt".into()), patch: None }]), None, None).unwrap();
+        assert_eq!(git_out(p, &["ls-files"]), "new.txt");
+        assert_eq!(std::fs::read_to_string(p.join("old.txt")).unwrap(), "something else\n");
+    }
+
+    #[test]
+    fn rolling_back_a_file_taken_out_of_the_index_keeps_its_content() {
+        let Some(t) = untracked_env(true) else { return };
+        let p = t.path();
+        let row = all_items(p).into_iter().find(|i| i.path == ".env").unwrap();
+        assert_eq!(row.kind, "deleted");
+        discard(&d(p), &[row]).unwrap();
+        assert_eq!(std::fs::read_to_string(p.join(".env")).unwrap(), "KEY=local\n");
+        assert_eq!(git_out(p, &["ls-files"]), ".env", "tracked again");
+        // the same for a file made under the old name of a rename
+        assert!(g(p, &["mv", "-f", ".env", "env.txt"]));
+        std::fs::write(p.join(".env"), "a new one\n").unwrap();
+        discard(&d(p), &[ChangeRef { path: "env.txt".into(), from: Some(".env".into()), kind: "renamed".into() }]).unwrap();
+        assert_eq!(std::fs::read_to_string(p.join(".env")).unwrap(), "a new one\n");
+        assert_eq!(git_out(p, &["ls-files"]), ".env");
+    }
+
+    #[test]
+    fn a_rename_that_only_changes_the_case_is_committed_and_rolled_back() {
+        let Some(t) = repo() else { return };
+        let p = t.path();
+        let names = || {
+            let mut v: Vec<String> = std::fs::read_dir(p).unwrap().flatten().map(|e| e.file_name().to_string_lossy().into_owned()).filter(|n| n != ".git").collect();
+            v.sort();
+            v
+        };
+        std::fs::write(p.join("Foo.txt"), "f\nf\nf\n").unwrap();
+        std::fs::write(p.join("other.txt"), "o\n").unwrap();
+        commit_all(p, "init");
+        assert!(g(p, &["mv", "Foo.txt", "foo.txt"]));
+        std::fs::write(p.join("other.txt"), "o2\n").unwrap();
+        commit(&d(p), &req("rename", ticked(p)), None, None).unwrap();
+        assert_eq!(git_out(p, &["ls-tree", "--name-only", "HEAD"]), "foo.txt\nother.txt");
+        assert!(status(&d(p), false).unwrap().entries.is_empty());
+        // and back, without and with an edit
+        for edit in [None, Some("f\nf\nf\nedit\n")] {
+            assert!(g(p, &["mv", "foo.txt", "FOO.txt"]));
+            if let Some(e) = edit {
+                std::fs::write(p.join("FOO.txt"), e).unwrap();
+            }
+            discard(&d(p), &all_items(p)).unwrap();
+            assert_eq!(names(), ["foo.txt", "other.txt"]);
+            assert_eq!(std::fs::read_to_string(p.join("foo.txt")).unwrap(), "f\nf\nf\n");
+            assert!(status(&d(p), false).unwrap().entries.is_empty(), "{:?}", status(&d(p), false).unwrap().entries);
+        }
+    }
+
+    #[test]
+    fn a_file_added_in_spite_of_the_ignore_rules_can_be_committed() {
+        let Some(t) = repo() else { return };
+        let p = t.path();
+        std::fs::write(p.join(".gitignore"), "*.log\n").unwrap();
+        // (also in the first commit)
+        for (n, f) in ["first.log", "keep.log"].iter().enumerate() {
+            std::fs::write(p.join(f), "x\n").unwrap();
+            assert!(g(p, &["add", "-f", f]));
+            std::fs::write(p.join("not.log"), "x\n").unwrap();
+            commit(&d(p), &req("log", files(&[f])), None, None).unwrap();
+            assert_eq!(git_out(p, &["ls-files"]).lines().count(), n + 1);
+        }
+    }
+
+    #[test]
+    fn nothing_is_committed_beside_unresolved_conflicts() {
+        let Some(t) = repo() else { return };
+        let p = t.path();
+        std::fs::write(p.join("a.txt"), "a\n").unwrap();
+        std::fs::write(p.join("c.txt"), "c\n").unwrap();
+        commit_all(p, "init");
+        std::fs::write(p.join("c.txt"), "stashed\n").unwrap();
+        assert!(g(p, &["stash", "push", "-q"]));
+        std::fs::write(p.join("c.txt"), "committed\n").unwrap();
+        commit_all(p, "c");
+        assert!(!g(p, &["stash", "pop", "-q"]));
+        std::fs::write(p.join("a.txt"), "a2\n").unwrap();
+        let e = commit(&d(p), &req("a", files(&["a.txt"])), None, None).unwrap_err();
+        assert!(e.contains("c.txt") && e.contains("冲突"), "{e}");
+        assert_eq!(git_out(p, &["ls-files", "-u"]).lines().count(), 3, "the three versions are still there");
+        mark_resolved(&d(p), &["c.txt".into()]).unwrap();
+        commit(&d(p), &req("a", files(&["a.txt"])), None, None).unwrap();
+    }
+
+    #[test]
+    fn single_hunks_of_a_file_that_is_not_utf_8_are_refused() {
+        let Some(t) = repo() else { return };
+        let p = t.path();
+        std::fs::write(p.join("g.txt"), [0xd6, 0xd0, b'\n']).unwrap();
+        commit_all(p, "init");
+        let new = [0xd6, 0xd0, b'\n', 0xce, 0xc4, b'\n'];
+        std::fs::write(p.join("g.txt"), new).unwrap();
+        assert!(g(p, &["add", "g.txt"]));
+        let e = commit(&d(p), &req("g", vec![CommitFile { path: "g.txt".into(), from: None, patch: Some("diff".into()) }]), None, None).unwrap_err();
+        assert!(e.contains("g.txt") && e.contains("UTF-8"), "{e}");
+        assert_eq!(status(&d(p), false).unwrap().entries[0].index, "M", "the index is as it was");
+        commit(&d(p), &req("g", files(&["g.txt"])), None, None).unwrap();
+        assert_eq!(git::git_command().arg("-C").arg(p).args(["show", "HEAD:g.txt"]).output().unwrap().stdout, new);
     }
 
     #[test]
