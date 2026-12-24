@@ -265,10 +265,11 @@ impl Supervisor {
     async fn switch_inner(&self, project_id: &str, plan: &ProjectPlan, dir: &Path, change: Change) -> Result<SwitchResult, String> {
         let dir_str = dir.to_string_lossy().into_owned();
         // the services of this directory that are up (or on their way) are restarted afterwards
-        let running: Vec<(String, String)> = keys_in_dir(plan, &dir_str).into_iter().filter(|(k, _)| self.key_is_active(k)).collect();
+        let ticket = self.ticket();
+        let mut running: Vec<(String, String)> = keys_in_dir(plan, &dir_str).into_iter().filter(|(k, _)| self.key_is_active(k)).collect();
         let mut stop_err = None;
         for (k, _) in &running {
-            if let Err(e) = self.stop_service(k).await {
+            if let Err(e) = self.halt(k).await {
                 stop_err = Some(e);
                 break;
             }
@@ -292,10 +293,12 @@ impl Supervisor {
         };
         // back to the state before the switch, also when git refused
         let mut restarted = vec![];
+        // (stopped by the user in the meantime: that stands)
+        running.retain(|(k, _)| !self.stopped_since(k, ticket));
         if !running.is_empty() {
             let (project, _s, plan) = self.plan(project_id).await?;
             let roots: Vec<String> = running.iter().map(|(k, _)| k.clone()).filter(|k| plan.owner_of(k).is_some()).collect();
-            self.start_keys(&project, &plan, roots.clone())?;
+            self.start_keys(&project, &plan, roots.clone(), ticket)?;
             restarted = running.iter().filter(|(k, _)| roots.contains(k)).map(|(_, s)| s.clone()).collect();
         }
         let branch = switched?;

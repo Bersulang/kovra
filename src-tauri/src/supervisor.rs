@@ -12,7 +12,7 @@ use crate::envs::{
 use crate::events::{EnvsChanged, Event, SharedSink};
 use crate::external::detect::ProjectCtx;
 use crate::external::monitor::Externals;
-use crate::external::{ExtRef, ExternalBlock, ExternalChoice, ExternalProc};
+use crate::external::{ExtRef, ExternalBlock, ExternalChoice, ExternalProc, StartServiceResult};
 use crate::git;
 use crate::model::*;
 use crate::paths::norm_path;
@@ -179,6 +179,26 @@ pub fn aggregate_status(own: &[ServiceRuntime]) -> EnvStatus {
 // internals
 // ---------------------------------------------------------------------------------------------
 
+/// The stops that were asked for, by the user or the command line. A start or a restart takes its number when it begins
+/// ([`Supervisor::ticket`]) and does not start what was stopped since: it may have been working towards the start for a while
+/// (planning, looking at the ports, stopping the old run first), and the stop came last.
+#[derive(Default)]
+pub(crate) struct Stops {
+    count: u64,
+    /// What was stopped (a service key, or a prefix that ends in `::`; empty: everything) and the number of the last stop.
+    last: HashMap<String, u64>,
+}
+
+impl Stops {
+    fn covers(scope: &str, key: &str) -> bool {
+        scope.is_empty() || scope == key || (scope.ends_with("::") && key.starts_with(scope))
+    }
+
+    fn since(&self, key: &str, ticket: u64) -> bool {
+        self.last.iter().any(|(scope, n)| *n > ticket && Self::covers(scope, key))
+    }
+}
+
 /// A directory that dependencies are installed into: one install at a time.
 #[derive(Default)]
 struct InstallTurn {
@@ -205,8 +225,8 @@ pub(crate) struct Inner {
     ready_timeout: Duration,
     pub(crate) terms: Arc<TerminalManager>,
     entries: Mutex<HashMap<String, Arc<Entry>>>,
-    /// Serialises batch construction so concurrent starts never double-start a service.
-    start_lock: Mutex<()>,
+    /// Serialises batch construction so concurrent starts never double-start a service, and orders stops and starts.
+    start_lock: Mutex<Stops>,
     /// Who installs dependencies where, by normalised directory.
     installing: Mutex<HashMap<String, Arc<InstallTurn>>>,
     /// Planning allocates and persists ports, and environment operations change worktrees: one at a time.
@@ -546,7 +566,7 @@ impl Supervisor {
                 ready_timeout,
                 terms,
                 entries: Mutex::new(HashMap::new()),
-                start_lock: Mutex::new(()),
+                start_lock: Mutex::new(Stops::default()),
                 installing: Mutex::new(HashMap::new()),
                 plan_lock: Mutex::new(()),
                 switching: Mutex::new(Default::default()),
@@ -768,9 +788,19 @@ impl Supervisor {
 
     // ---- start ----
 
-    /// Queue `roots` plus everything they wait for that is not already up.
+    /// Where a start (or restart) begins: what is stopped after this moment is not started by it.
+    pub(crate) fn ticket(&self) -> u64 {
+        self.inner.start_lock.lock().unwrap().count
+    }
+
+    /// Was the service stopped (by itself, with its environment, project, or everything) since that ticket?
+    pub(crate) fn stopped_since(&self, key: &str, ticket: u64) -> bool {
+        self.inner.start_lock.lock().unwrap().since(key, ticket)
+    }
+
+    /// Queue `roots` plus everything they wait for that is not already up, except what was stopped since `ticket`.
     /// Returns immediately; progress is reported through status events.
-    pub(crate) fn start_keys(&self, project: &Project, plan: &ProjectPlan, roots: Vec<String>) -> Result<(), String> {
+    pub(crate) fn start_keys(&self, project: &Project, plan: &ProjectPlan, roots: Vec<String>, ticket: u64) -> Result<(), String> {
         let deps_of = |k: &str| -> Result<Vec<String>, String> {
             let (env, s) = plan.owner_of(k).ok_or_else(|| trf!("服务 {} 不存在", "Service {} does not exist", short_of(k)))?;
             let mut deps = Vec::new();
@@ -793,12 +823,12 @@ impl Supervisor {
         }
 
         let jobs: Vec<Job> = {
-            let _g = self.inner.start_lock.lock().unwrap();
+            let stops = self.inner.start_lock.lock().unwrap();
             let mut senders: HashMap<String, watch::Sender<Outcome>> = HashMap::new();
             let mut batch: Vec<&String> = Vec::new();
             for key in &order {
                 let e = self.entry(key);
-                if e.is_active() {
+                if e.is_active() || stops.since(key, ticket) {
                     continue;
                 }
                 e.reset_status();
@@ -836,18 +866,64 @@ impl Supervisor {
 
     // ---- stop ----
 
+    /// Somebody asked for a stop of `scope` (a key, a prefix that ends in `::`, or everything): every start of it that is on its way
+    /// ends, also one that has not got as far as queueing anything.
+    fn note_stop(&self, scope: &str) {
+        {
+            // (under the lock: a start is either queued already and cancelled here, or finds this stop)
+            let mut g = self.inner.start_lock.lock().unwrap();
+            g.count += 1;
+            let n = g.count;
+            g.last.insert(scope.to_string(), n);
+            for e in self.all_entries().iter().filter(|e| Stops::covers(scope, &e.key)) {
+                e.cancel_pending();
+            }
+        }
+        // and nothing brings it back when a rebase that waits for the user ends
+        self.inner.git_hold.lock().unwrap().retain(|_, held| {
+            held.retain(|(k, _)| !Stops::covers(scope, k));
+            !held.is_empty()
+        });
+    }
+
     pub async fn stop_service(&self, key: &str) -> Result<(), String> {
+        self.note_stop(key);
+        self.bring_down(key).await
+    }
+
+    /// Stop a service as a part of something that starts it again (a restart, a Git operation): not a stop that was asked for.
+    pub(crate) async fn halt(&self, key: &str) -> Result<(), String> {
+        if let Some(entry) = self.get_entry(key) {
+            let _g = self.inner.start_lock.lock().unwrap();
+            entry.cancel_pending();
+        }
+        self.bring_down(key).await
+    }
+
+    /// End what runs, after its start was cancelled.
+    async fn bring_down(&self, key: &str) -> Result<(), String> {
         let Some(entry) = self.get_entry(key) else {
             return Ok(());
         };
-        entry.cancel_pending();
-        // a service that is up (or on its way) gets Ctrl+C in its terminal; the shell stays
+        // a service that is up (or on its way) gets Ctrl+C in its terminal; the shell stays. What an ended run left running goes too
         if entry.status().is_active() && entry.has_run() {
             entry.stop_run(&self.inner.terms).await?;
         } else if !entry.is_active() {
             entry.clear_the_way().await;
         }
         wait_inactive(&entry, STOP_WAIT).await
+    }
+
+    fn keys_with_prefix(&self, prefix: &str) -> Vec<String> {
+        self.entries_with_prefix(prefix).into_iter().map(|e| e.key.clone()).collect()
+    }
+
+    /// A stop of everything whose key begins with `prefix` (`p::env::`, `p::`, or empty).
+    async fn stop_prefix(&self, prefix: &str) -> Result<(), String> {
+        self.note_stop(prefix);
+        let keys = self.keys_with_prefix(prefix);
+        let results = futures::future::join_all(keys.iter().map(|k| self.bring_down(k))).await;
+        results.into_iter().collect::<Result<Vec<_>, _>>().map(|_| ())
     }
 
     /// Close the shells of the environment's own services (after they were stopped).
@@ -881,21 +957,27 @@ impl Supervisor {
 
     /// Stop the environment's services.
     pub async fn stop_env(&self, project_id: &str, env: &str) -> Result<(), String> {
-        let prefix = format!("{project_id}::{env}::");
-        let keys: Vec<String> = self.entries_with_prefix(&prefix).into_iter().map(|e| e.key.clone()).collect();
-        let results = futures::future::join_all(keys.iter().map(|k| self.stop_service(k))).await;
-        results.into_iter().collect::<Result<Vec<_>, _>>().map(|_| ())
+        self.stop_prefix(&format!("{project_id}::{env}::")).await
     }
 
     pub async fn restart_env(&self, project_id: &str, env: &str, force: bool, choice: Option<ExternalChoice>) -> Result<StartEnvResult, String> {
-        self.stop_env(project_id, env).await?;
-        self.start_env(project_id, env, force, choice).await
+        let ticket = self.ticket();
+        let keys = self.keys_with_prefix(&format!("{project_id}::{env}::"));
+        let results = futures::future::join_all(keys.iter().map(|k| self.halt(k))).await;
+        results.into_iter().collect::<Result<Vec<_>, _>>()?;
+        self.start_env_since(project_id, env, force, choice, ticket).await
     }
 
-    /// Stop, then start again. A start that an external process blocks is an error here (the port was Kovra's a moment ago).
+    /// Stop, then start again, unless the service is stopped in the meantime.
+    pub async fn restart(&self, key: &str) -> Result<StartServiceResult, String> {
+        let ticket = self.ticket();
+        self.halt(key).await?;
+        self.start_service_since(key, ticket).await
+    }
+
+    /// [`Self::restart`] where a start that an external process blocks is an error (the port was Kovra's a moment ago).
     pub async fn restart_service(&self, key: &str) -> Result<(), String> {
-        self.stop_service(key).await?;
-        match self.start_service(key).await? {
+        match self.restart(key).await? {
             r if r.started => Ok(()),
             r => Err(r.blocked_by_external.map(|b| trf!("端口 {} 被 {}（PID {}）占用，没有启动", "Port {} is held by {} (PID {}); not started", b.port, b.process.name, b.process.pid)).unwrap_or_default()),
         }
@@ -903,16 +985,12 @@ impl Supervisor {
 
     /// Gracefully stop everything.
     pub async fn stop_all(&self) -> Result<(), String> {
-        let keys: Vec<String> = self.all_entries().into_iter().map(|e| e.key.clone()).collect();
-        let results = futures::future::join_all(keys.iter().map(|k| self.stop_service(k))).await;
-        results.into_iter().collect::<Result<Vec<_>, _>>().map(|_| ())
+        self.stop_prefix("").await
     }
 
     /// Kill every process tree immediately without waiting (exit paths, test cleanup).
     pub fn kill_all_now(&self) {
-        for e in self.all_entries() {
-            e.cancel_pending();
-        }
+        self.note_stop("");
         // every shell and what runs below it (the job object of Kovra would do it as well)
         self.inner.terms.kill_all();
     }
@@ -1023,6 +1101,21 @@ impl Supervisor {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_stop_covers_its_own_scope_and_only_starts_that_began_before_it() {
+        let mut s = Stops { count: 1, last: HashMap::new() };
+        s.last.insert("p::main::web/api".into(), 1);
+        assert!(s.since("p::main::web/api", 0));
+        assert!(!s.since("p::main::web/api", 1), "a start after the stop");
+        assert!(!s.since("p::main::web/api2", 0) && !s.since("p::x::web/api", 0), "another service");
+        s.last.insert("p::x::".into(), 2);
+        assert!(s.since("p::x::web/api", 1) && !s.since("p::xy::web/api", 1) && !s.since("p::main::web/api", 1));
+        s.last.insert("p::".into(), 3);
+        assert!(s.since("p::xy::web/api", 2) && !s.since("p2::main::web/api", 2));
+        s.last.insert(String::new(), 4);
+        assert!(s.since("p2::main::web/api", 3) && !s.since("p2::main::web/api", 4));
+    }
 
     fn rt(s: ServiceStatus, blocked: Option<&str>) -> ServiceRuntime {
         ServiceRuntime { status: s, blocked_by: blocked.map(String::from), ..Default::default() }

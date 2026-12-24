@@ -461,3 +461,63 @@ async fn what_the_user_runs_in_the_background_of_the_terminal_stays() {
         end(mine);
     }
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_stop_wins_over_a_restart_and_a_start_that_began_before_it() {
+    let fx = Fx::new(None);
+    let dir = fx.repo(&[]);
+    let stubborn = fx.js("stubborn.js", &format!("process.on('SIGINT', () => console.log('no'));{SERVER}"));
+    let quick = fx.js("quick.js", SERVER);
+    fx.save(&dir, vec![("web", def(&stubborn, Some(free_port()))), ("api", def(&quick, Some(free_port())))]);
+    for whole in [false, true] {
+        fx.sup.start_env("t", MAIN_ENV, false, None).await.unwrap();
+        for s in ["web", "api"] {
+            fx.status(s, ServiceStatus::Running, 40).await;
+        }
+        // the restart is stopping the service (that takes five seconds) when the stop comes
+        let sup = fx.sup.clone();
+        let restart = tokio::spawn(async move {
+            if whole { sup.restart_env("t", MAIN_ENV, false, None).await.map(|r| r.started) } else { sup.restart_service(&key("web")).await.map(|_| true) }
+        });
+        tokio::time::sleep(Duration::from_millis(1500)).await;
+        fx.sup.stop_service(&key("web")).await.unwrap();
+        assert_eq!(restart.await.unwrap(), Ok(true));
+        fx.status("api", ServiceStatus::Running, 40).await;
+        tokio::time::sleep(Duration::from_secs(2)).await;
+        assert_eq!(fx.rt("web").status, ServiceStatus::Stopped, "whole environment: {whole}");
+        fx.sup.stop_all().await.unwrap();
+    }
+
+    // a start that is still planning when the stop comes (nothing is queued yet, there is nothing to cancel)
+    let ports = [key("web"), key("api")];
+    let (a, b) = tokio::join!(biased_start(&fx.sup, &ports[1]), fx.sup.stop_service(&ports[1]));
+    a.unwrap();
+    b.unwrap();
+    tokio::time::sleep(Duration::from_secs(2)).await;
+    assert!(!fx.rt("api").status.is_active(), "{:?}", fx.rt("api"));
+    // and a start after the stop is a start
+    fx.start("api").await;
+    fx.status("api", ServiceStatus::Running, 40).await;
+    fx.sup.stop_all().await.unwrap();
+}
+
+/// (`join!` polls in order: the start has begun when the stop is asked for)
+async fn biased_start(sup: &Supervisor, key: &str) -> Result<(), String> {
+    sup.start_service(key).await.map(|_| ())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_stop_while_the_port_is_looked_at_is_a_stop() {
+    let mut fx = Fx::new(None);
+    let dir = fx.repo(&[]);
+    let port = free_port();
+    let cmd = fx.js("server.js", SERVER);
+    fx.save(&dir, vec![("web", def(&cmd, Some(port)))]);
+    let _taken = TcpListener::bind(("127.0.0.1", port)).unwrap();
+    fx.start("web").await;
+    tokio::time::sleep(Duration::from_millis(600)).await;
+    fx.sup.stop_service(&key("web")).await.unwrap();
+    tokio::time::sleep(Duration::from_secs(3)).await;
+    assert_eq!(fx.rt("web").status, ServiceStatus::Stopped);
+    assert!(!fx.seen("web").contains(&ServiceStatus::Crashed));
+}
