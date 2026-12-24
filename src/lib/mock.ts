@@ -5,6 +5,7 @@
 //                 ?cli=none|offpath (设置 → AI 工具: a build without the kovra command line / one whose folder is not on PATH)
 
 import { aggregateStatus } from "./status";
+import { platformInfo } from "./format";
 import { usage } from "./usage";
 import { mockReadText, mockSaveText } from "./mockgittools";
 import type {
@@ -623,6 +624,16 @@ function pushLog(key: string, items: { text: string; ts?: number; stream?: "stdo
 /** a line written by a service, for the checks */
 (window as unknown as { __mockLog?: (key: string, text: string, stream?: "stdout" | "stderr") => void }).__mockLog = (key, text, stream = "stdout") => pushLog(key, [{ text, stream }]);
 
+/** an event of the backend, for the checks */
+(window as unknown as { __mockEmit?: typeof emit }).__mockEmit = (event, payload) => emit(event, payload);
+
+/** raw bytes a service writes to its terminal (escape sequences), for the checks */
+(window as unknown as { __mockRaw?: (key: string, data: string) => void }).__mockRaw = (key, data) => rawOut(key, data);
+
+/** what the window sent to the shells, for the checks */
+const typed: string[] = [];
+(window as unknown as { __mockTyped?: string[] }).__mockTyped = typed;
+
 /** Bytes into the terminal of a service, or into the history it will start with. */
 function rawOut(key: string, data: string, silent = false) {
   const t = svcTerms.get(key);
@@ -995,6 +1006,7 @@ const START_LIKE = /^(npm|pnpm|yarn|python|uvicorn|node|java|mvn|\.\\mvnw)\b.*(d
 function writeTerm(id: string, data: string): null {
   const t = terms.get(id);
   if (!t) throw ZE("这个终端已经关闭", "This terminal is closed");
+  typed.push(data);
   for (const ch of data) {
     if (ch === "\x03") {
       if (t.key && isActiveKey(t.key)) {
@@ -1015,6 +1027,15 @@ function writeTerm(id: string, data: string): null {
         // the shell ends: the window drops the tab
         t.info.exited = true;
         emit("term-exit", { id: t.info.id, code: 0 });
+        continue;
+      }
+      if (t.key && cmd.trim() === "exit" && !isActiveKey(t.key)) {
+        // the shell of a service ends: it has none until somebody asks for one
+        t.info.exited = true;
+        svcTerms.delete(t.key);
+        scrolls.delete(t.key);
+        emit("term-exit", { id: t.info.id, code: 0 });
+        setRt(t.key, { term: null });
         continue;
       }
       if (t.key && START_LIKE.test(cmd.trim()) && !isActiveKey(t.key)) {
@@ -1197,11 +1218,12 @@ const PRESET = {
 };
 
 let pickerCalls = 0;
-/** Mock of the system folder picker. ?picker=parent|unknown|error */
+/** Mock of the system folder picker. ?picker=parent|unknown|error|twins (two folders with the same name) */
 export async function mockPickFolders(): Promise<string[]> {
   pickerCalls++;
   const mode = q.get("picker");
   if (mode === "parent") return [PRESET.shop];
+  if (mode === "twins") return [`${C}\\auth`, PRESET.clash];
   if (mode === "error") return [PRESET.notGit, PRESET.web];
   if (mode === "unknown") return [PRESET.legacy, PRESET.web];
   return pickerCalls === 1 ? [PRESET.web, PRESET.api, PRESET.auth] : [PRESET.notGit];
@@ -2254,7 +2276,7 @@ async function handle(cmd: string, a: Record<string, unknown>): Promise<unknown>
       return cmd;
     }
     case "list_shells":
-      return { shells: SHELLS, default: settings.default_shell && SHELLS.some((x) => x.id === settings.default_shell) ? settings.default_shell : SHELLS[0].id };
+      return { shells: SHELLS, default: settings.default_shell && SHELLS.some((x) => x.id === settings.default_shell) ? settings.default_shell : SHELLS[0].id, windows_build: platformInfo().isMac ? null : 19045 };
     case "create_terminal":
       return createTerm(a.projectId as string, a.env as string, a.service as string, (a.shell as string | null) ?? settings.default_shell, a.cols as number, a.rows as number);
     case "check_service_port":
@@ -2387,12 +2409,21 @@ function boot() {
 const FORMLAG = Number(q.get("formlag")) || 0;
 let formCalls = 0;
 
+/** The arguments each command was last called with, for the checks. */
+const lastCalls: Record<string, Record<string, unknown>> = {};
+(window as unknown as { __mockCalls?: typeof lastCalls }).__mockCalls = lastCalls;
+/** Commands that fail, for the checks: `window.__mockFail = { list_projects: "why" }` (set before the page loads, or while it runs). */
+const failOf = (cmd: string) => (window as unknown as { __mockFail?: Record<string, string> }).__mockFail?.[cmd];
+
 export const mockBackend: Backend = {
   call: async <T>(cmd: string, args: Record<string, unknown> = {}) => {
     boot();
     // ?formlag=N: every second answer of the new-environment form takes N ms longer (development builds ask twice: React StrictMode)
     const lag = cmd === "new_env_form" && FORMLAG && ++formCalls % 2 === 0 ? FORMLAG : 0;
     await sleep((SLOW && (cmd === "get_environments" || cmd === "list_branches") ? SLOW : 20) + lag);
+    lastCalls[cmd] = args;
+    const why = failOf(cmd);
+    if (why) throw why;
     return (await handle(cmd, args)) as T;
   },
   on: async (event, cb) => {
