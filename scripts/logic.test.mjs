@@ -40,6 +40,7 @@ import {
   validateServiceDraft,
 } from "../src/lib/project.ts";
 import { LogStore } from "../src/lib/logmodel.ts";
+import { isImeKey } from "../src/lib/keys.ts";
 import { absentRepos, aggregateStatus, frontendService, ownRepos, portRange, serviceLabel, singleExplain, singleReasonText } from "../src/lib/status.ts";
 
 const L = (id, category, port_env, group = "x") => ({ id, name: id, group, category, port_mode: port_env ? "env" : "arg", port_env, default_port: 8080, cmd: "" });
@@ -822,4 +823,15 @@ test("external: a service that an external process runs counts as running in its
   assert.equal(serviceTone("external"), "ext");
   assert.deepEqual(shownStatus("external"), { status: "external", label: "外部运行中" });
   assert.equal(shownStatus("external", "starting").label, "启动中", "taking it over shows as starting");
+});
+
+test("input methods: which key presses are theirs", () => {
+  const key = (over) => ({ key: "Enter", keyCode: 13, isComposing: false, timeStamp: 1000, ...over });
+  assert.equal(isImeKey(key({}), -Infinity), false, "a plain Enter");
+  assert.equal(isImeKey(key({ isComposing: true }), -Infinity), true, "while something is being composed");
+  assert.equal(isImeKey(key({ keyCode: 229 }), -Infinity), true, "WebKit: the composition is over, the key code still says so");
+  assert.equal(isImeKey(key({}), 995), true, "the Enter that ended the composition a moment ago");
+  assert.equal(isImeKey(key({}), 1003), true, "(it may have been pressed before the end was reported)");
+  assert.equal(isImeKey(key({}), 900), false, "the next Enter");
+  assert.equal(isImeKey(key({ key: "a", keyCode: 65 }), 995), false, "another key right after it is typed");
 });

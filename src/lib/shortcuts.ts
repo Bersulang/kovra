@@ -2,6 +2,7 @@ import { useEffect } from "react";
 import { platformInfo } from "./format";
 import { ensureGit, openPush, updateProject } from "./gitactions";
 import { useGitUi } from "./gitstore";
+import { isImeKey } from "./keys";
 import { useStore } from "./store";
 
 /**
@@ -24,7 +25,7 @@ export function useShortcuts() {
         } else st.openGit("log");
         return;
       }
-      if (e.altKey || e.isComposing || !(mac ? e.metaKey : e.ctrlKey)) return;
+      if (e.altKey || isImeKey(e) || !(mac ? e.metaKey : e.ctrlKey)) return;
       const k = e.key.toLowerCase();
       const digit = !e.shiftKey && /^[1-9]$/.test(e.key);
       const inTerm = !!(e.target as Element | null)?.closest?.(".xterm");

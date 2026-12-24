@@ -4,6 +4,7 @@ import { api } from "../lib/api";
 import { copyText, readClipboardText } from "../lib/clipboard";
 import { platformInfo } from "../lib/format";
 import { useNow } from "../lib/hooks";
+import { isImeKey } from "../lib/keys";
 import { logStore } from "../lib/logmodel";
 import { sourceRows } from "../lib/project";
 import { ago, crashLine, currentCommand, displayName, shownCommand, fullName, isActive, shortUptime, shownStatus, stateWord, shellShort, termTitles } from "../lib/status";
@@ -663,7 +664,7 @@ function TermRenameInput({ initial, placeholder, onCommit, onCancel }: { initial
       onChange={(e) => setVal(e.target.value)}
       onKeyDown={(e) => {
         e.stopPropagation();
-        if (e.nativeEvent.isComposing) return;
+        if (isImeKey(e.nativeEvent)) return;
         if (e.key === "Enter") {
           e.preventDefault();
           onCommit(val);
@@ -869,7 +870,7 @@ function SearchBar({ h, onClose }: { h: termhub.Handle; onClose: () => void }) {
         placeholder={t("搜索")}
         onChange={(e) => setQ(e.target.value)}
         onKeyDown={(e) => {
-          if (e.nativeEvent.isComposing) return;
+          if (isImeKey(e.nativeEvent)) return;
           e.stopPropagation();
           if (e.key === "Enter") (e.shiftKey ? h.search.findPrevious(q, opts) : h.search.findNext(q, opts));
           if (e.key === "Escape") onClose();

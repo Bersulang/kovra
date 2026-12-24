@@ -1,5 +1,23 @@
 import { useEffect, useRef, type RefObject } from "react";
 
+// ---- keys that belong to an input method ----------------------------------------------------------------
+
+/** How long after the end of a composition an Enter still counts as the one that ended it (nobody presses it again that fast). */
+const IME_ENTER_MS = 40;
+
+/** `timeStamp` of the last `compositionend` in the page. */
+let composedAt = -Infinity;
+if (typeof window !== "undefined") window.addEventListener("compositionend", (e) => (composedAt = e.timeStamp), true);
+
+/**
+ * Whether a key press belongs to the input method (choosing a candidate, confirming what was typed) and not to the page. WebKit
+ * ends the composition before it reports the Enter that confirmed it: `isComposing` is false by then, only the key code (229) or
+ * the moment tells. `endedAt` is for the tests.
+ */
+export function isImeKey(e: Pick<KeyboardEvent, "key" | "keyCode" | "isComposing" | "timeStamp">, endedAt = composedAt): boolean {
+  return e.isComposing || e.keyCode === 229 || (e.key === "Enter" && e.timeStamp - endedAt < IME_ENTER_MS);
+}
+
 // ---- Esc closes only the top-most thing (menu > dialog / drawer > ...) --------------------------------
 
 interface Entry {
@@ -11,7 +29,7 @@ let seq = 0;
 let listening = false;
 
 function onKey(e: KeyboardEvent) {
-  if (e.key !== "Escape" || !stack.length) return;
+  if (e.key !== "Escape" || !stack.length || isImeKey(e)) return;
   e.stopPropagation();
   e.preventDefault();
   stack[stack.length - 1].fn();
@@ -85,7 +103,7 @@ export function useFocusTrap(ref: RefObject<HTMLElement | null>) {
 
 /** Enter in a text field of a dialog presses its primary button (not inside a <form>, which submits by itself). */
 export function submitOnEnter(root: HTMLElement | null, e: React.KeyboardEvent) {
-  if (e.key !== "Enter" || e.defaultPrevented || e.shiftKey || e.nativeEvent.isComposing) return;
+  if (e.key !== "Enter" || e.defaultPrevented || e.shiftKey || isImeKey(e.nativeEvent)) return;
   const t = e.target as HTMLElement;
   if (t.tagName !== "INPUT" || t.closest("form") || (t as HTMLInputElement).type === "checkbox" || (t as HTMLInputElement).type === "radio") return;
   const primary = root?.querySelector<HTMLButtonElement>("button[data-primary]:not([disabled])");
