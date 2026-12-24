@@ -48,6 +48,9 @@ pub fn pick_named(items: &[Named], query: &str, kind: Kind) -> Result<usize, Mis
     Err(Miss::NotFound { kind, name: query.to_string(), candidates: items.iter().map(|n| n.label.clone()).collect() })
 }
 
+/// Does this (repo, service) match?
+type Step<'a> = dyn Fn(&str, &str) -> bool + 'a;
+
 /// The service `query` names among `(repo, service)` pairs: `repo/service`, the service name if only one service has it,
 /// the repo name if that repo has only one service; the same three again case-insensitively. A step that hits several
 /// moves on to the next one; when no step hits exactly one, the first step with several gives `ambiguous`.
@@ -56,13 +59,9 @@ pub fn pick_service(services: &[(String, String)], query: &str) -> Result<usize,
     let mut several: Option<Vec<usize>> = None;
     for ci in [false, true] {
         let eq = |a: &str, b: &str| if ci { lower(a) == lower(b) } else { a == b };
-        let steps: [Box<dyn Fn(&(String, String)) -> bool>; 3] = [
-            Box::new(|(r, s)| eq(&format!("{r}/{s}"), query)),
-            Box::new(|(_, s)| eq(s, query)),
-            Box::new(|(r, _)| eq(r, query)),
-        ];
-        for step in &steps {
-            let hits: Vec<usize> = services.iter().enumerate().filter(|(_, p)| step(p)).map(|(i, _)| i).collect();
+        let steps: [&Step; 3] = [&|r, s| eq(&format!("{r}/{s}"), query), &|_, s| eq(s, query), &|r, _| eq(r, query)];
+        for step in steps {
+            let hits: Vec<usize> = services.iter().enumerate().filter(|(_, (r, s))| step(r, s)).map(|(i, _)| i).collect();
             match hits.len() {
                 0 => {}
                 1 => return Ok(hits[0]),
