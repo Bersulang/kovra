@@ -538,6 +538,18 @@ pub fn system_language() -> String {
 
 // ---- quit ----
 
+static UNSAVED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// The window has work that is not saved (a file being edited, a merge, settings): quitting asks there first.
+#[tauri::command]
+pub fn set_unsaved(unsaved: bool) {
+    UNSAVED.store(unsaved, std::sync::atomic::Ordering::Relaxed);
+}
+
+pub fn has_unsaved() -> bool {
+    UNSAVED.load(std::sync::atomic::Ordering::Relaxed)
+}
+
 #[tauri::command]
 pub fn running_summary(state: State<'_, AppState>) -> RunningSummary {
     state.supervisor.running_summary()

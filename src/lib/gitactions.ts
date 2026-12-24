@@ -419,8 +419,11 @@ export function openCompare(path: string, kind: CompareTab["kind"], x: string, c
   if (have) return s.setGitTab(`cmp:${have.id}`);
   if (list.length >= MAX_COMPARES) return s.notify(t("最多同时打开 {MAX_COMPARES} 个比较标签，请先关闭一个", { MAX_COMPARES }), "error");
   const tab: CompareTab = { id: `${Date.now().toString(36)}${list.length}`, kind, x, cur, ...extra };
-  useGitUi.setState((u) => ({ compares: { ...u.compares, [k]: [...(u.compares[k] ?? []), tab] } }));
-  s.setGitTab(`cmp:${tab.id}`);
+  // (no tab is added when unsaved work keeps the user where they are)
+  s.guard(() => {
+    useGitUi.setState((u) => ({ compares: { ...u.compares, [k]: [...(u.compares[k] ?? []), tab] } }));
+    s.setGitTab(`cmp:${tab.id}`);
+  });
 }
 
 /** Open (or show) a file viewer / history tab. */
@@ -436,8 +439,10 @@ export function openView(path: string, v: Omit<ViewTab, "id">) {
   }
   if (list.length >= MAX_VIEWS) return s.notify(t("最多同时打开 {MAX_VIEWS} 个文件标签，请先关闭一个", { MAX_VIEWS }), "error");
   const tab: ViewTab = { id: `${Date.now().toString(36)}${list.length}`, ...v };
-  useGitUi.setState((u) => ({ views: { ...u.views, [k]: [...(u.views[k] ?? []), tab] } }));
-  s.setGitTab(`view:${tab.id}`);
+  s.guard(() => {
+    useGitUi.setState((u) => ({ views: { ...u.views, [k]: [...(u.views[k] ?? []), tab] } }));
+    s.setGitTab(`view:${tab.id}`);
+  });
 }
 
 export function closeView(path: string, id: string) {

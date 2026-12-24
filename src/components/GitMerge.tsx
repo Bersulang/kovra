@@ -8,6 +8,7 @@ import { accept, acceptAll, align, anchors, applyNonConflicting, build, edit, ig
 import { KIND_TEXT } from "../lib/gitstash";
 import { openConflicts, resolveFiles } from "../lib/gitstashactions";
 import { ask, useGitUi } from "../lib/gitstore";
+import { UNSAVED_MERGE, useStore } from "../lib/store";
 import type { GitConflictSides } from "../lib/types";
 import { Button } from "./Button";
 import { MenuButton } from "./Menu";
@@ -108,7 +109,9 @@ export function GitMerge({ projectId, path, file, names, op, onClose }: Props) {
   const [sides, setSides] = useState<GitConflictSides | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [ms, setMs] = useState<MergeState | null>(null);
-  const [dirty, setDirty] = useState(false);
+  /** the blocks the merge started with: while they are the present ones nothing was done that could be lost */
+  const [fresh, setFresh] = useState<Chunk[] | null>(null);
+  const dirty = !!ms && ms.chunks !== fresh;
   const [ws, setWs] = useState(false);
   const [cur, setCur] = useState<number | null>(null);
   const [busy, setBusy] = useState(false);
@@ -144,6 +147,7 @@ export function GitMerge({ projectId, path, file, names, op, onClose }: Props) {
         try {
           const m = make(s, false);
           setMs(m);
+          setFresh(m.chunks);
           const first = navigation(m)[0];
           setCur(first ?? null);
           setTimeout(() => area.current?.focus({ preventScroll: true }));
@@ -182,10 +186,14 @@ export function GitMerge({ projectId, path, file, names, op, onClose }: Props) {
   const anc = useMemo(() => (ms ? anchors(ms) : []), [ms]);
   const remaining = ms ? remainingConflicts(ms) : 0;
   const settledOf = useCallback((c: Chunk) => (c.kind !== "conflict" ? true : c.manual || c.s.ours === "applied" || c.s.theirs === "applied" || (c.s.ours === "ignored" && c.s.theirs === "ignored")), []);
-  const change = (next: MergeState) => {
-    setMs(next);
-    setDirty(true);
-  };
+  const change = setMs;
+  // whatever leaves the tool asks first
+  const setUnsaved = useStore((s) => s.setUnsaved);
+  useEffect(() => {
+    if (!dirty) return;
+    setUnsaved(UNSAVED_MERGE, { title: t("放弃合并的修改？"), body: t("{file} 的合并结果还没有应用，离开后会丢失。", { file }), discard: () => useGitUi.getState().setMerge(null) });
+    return () => setUnsaved(UNSAVED_MERGE, null);
+  }, [dirty, file, setUnsaved]);
 
   // ---- scrolling the three panes together ----
   const panes = () => [left.current, area.current, right.current] as const;
@@ -250,7 +258,7 @@ export function GitMerge({ projectId, path, file, names, op, onClose }: Props) {
       const m = make(sides, v);
       setWs(v);
       setMs(m);
-      setDirty(false);
+      setFresh(m.chunks);
       setCur(navigation(m)[0] ?? null);
     } catch (e) {
       setError(msg(e));

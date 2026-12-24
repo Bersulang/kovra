@@ -64,17 +64,17 @@ enum CloseDecision {
     MinimizeToTray,
 }
 
-fn decide_close(behavior: model::CloseBehavior, running_count: usize) -> CloseDecision {
+fn decide_close(behavior: model::CloseBehavior, running_count: usize, unsaved: bool) -> CloseDecision {
     match behavior {
         model::CloseBehavior::MinimizeToTray => CloseDecision::MinimizeToTray,
         model::CloseBehavior::Ask => CloseDecision::Ask,
-        model::CloseBehavior::StopAndExit if running_count > 0 => CloseDecision::StopAndExit,
+        model::CloseBehavior::StopAndExit if running_count > 0 || unsaved => CloseDecision::StopAndExit,
         model::CloseBehavior::StopAndExit => CloseDecision::ExitNow,
     }
 }
 
 /// Window close button: `MinimizeToTray` always hides to the tray; `Ask` always prompts;
-/// `StopAndExit` stops running services gracefully before exiting (or exits immediately when idle).
+/// `StopAndExit` stops running services gracefully before exiting (or exits immediately when idle), after a question when something is not saved.
 fn on_close_requested(window: &tauri::Window, api: &tauri::CloseRequestApi) {
     let app = window.app_handle().clone();
     let Some(state) = app.try_state::<commands::AppState>() else {
@@ -82,7 +82,7 @@ fn on_close_requested(window: &tauri::Window, api: &tauri::CloseRequestApi) {
     };
     let behavior = state.store.load_settings().map(|s| s.close_behavior).unwrap_or_default();
     let summary = state.supervisor.running_summary();
-    match decide_close(behavior, summary.count) {
+    match decide_close(behavior, summary.count, commands::has_unsaved()) {
         CloseDecision::ExitNow => {}
         CloseDecision::Ask => {
             api.prevent_close();
@@ -91,7 +91,7 @@ fn on_close_requested(window: &tauri::Window, api: &tauri::CloseRequestApi) {
         }
         CloseDecision::StopAndExit => {
             api.prevent_close();
-            commands_ext::quit_gracefully(&app);
+            commands_ext::quit_requested(&app);
         }
         CloseDecision::MinimizeToTray => {
             api.prevent_close();
@@ -141,7 +141,7 @@ fn setup_tray(app: &tauri::App) -> tauri::Result<()> {
         .on_menu_event(|app, event| match event.id.as_ref() {
             "show" => commands_ext::show_main_window(app),
             // same stop logic as closing the window
-            "quit" => commands_ext::quit_gracefully(app),
+            "quit" => commands_ext::quit_requested(app),
             _ => {}
         })
         .on_tray_icon_event(|tray, event| {
@@ -428,6 +428,7 @@ pub fn run() {
             commands::close_terminal,
             commands::list_terminals,
             commands::quit_app,
+            commands::set_unsaved,
         ])
         .build(tauri::generate_context!())
         .expect("error while building tauri application");
@@ -467,11 +468,13 @@ mod tests {
 
     #[test]
     fn close_decision_respects_setting() {
-        assert_eq!(decide_close(CloseBehavior::MinimizeToTray, 0), CloseDecision::MinimizeToTray);
-        assert_eq!(decide_close(CloseBehavior::MinimizeToTray, 2), CloseDecision::MinimizeToTray);
-        assert_eq!(decide_close(CloseBehavior::Ask, 0), CloseDecision::Ask);
-        assert_eq!(decide_close(CloseBehavior::Ask, 2), CloseDecision::Ask);
-        assert_eq!(decide_close(CloseBehavior::StopAndExit, 0), CloseDecision::ExitNow);
-        assert_eq!(decide_close(CloseBehavior::StopAndExit, 2), CloseDecision::StopAndExit);
+        assert_eq!(decide_close(CloseBehavior::MinimizeToTray, 0, true), CloseDecision::MinimizeToTray);
+        assert_eq!(decide_close(CloseBehavior::MinimizeToTray, 2, false), CloseDecision::MinimizeToTray);
+        assert_eq!(decide_close(CloseBehavior::Ask, 0, false), CloseDecision::Ask);
+        assert_eq!(decide_close(CloseBehavior::Ask, 2, true), CloseDecision::Ask);
+        assert_eq!(decide_close(CloseBehavior::StopAndExit, 0, false), CloseDecision::ExitNow);
+        // (the window asks first)
+        assert_eq!(decide_close(CloseBehavior::StopAndExit, 0, true), CloseDecision::StopAndExit);
+        assert_eq!(decide_close(CloseBehavior::StopAndExit, 2, false), CloseDecision::StopAndExit);
     }
 }

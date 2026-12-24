@@ -3,7 +3,7 @@
 use crate::commands::{AppState, CmdResult};
 use crate::model::CloseBehavior;
 use crate::shellops;
-use tauri::{AppHandle, Manager, State};
+use tauri::{AppHandle, Emitter, Manager, State};
 
 /// Path of the project definition file.
 #[tauri::command]
@@ -37,6 +37,16 @@ pub fn open_config(app: AppHandle, state: State<'_, AppState>, project_id: Strin
     let s = path.to_string_lossy().into_owned();
     app.opener().open_path(&s, None::<&str>).map_err(|e| trf!("无法打开 {s}：{e}", "Couldn't open {s}: {e}"))?;
     Ok(s)
+}
+
+/// The user wants to quit: with unsaved work in the window that is asked about there (its answer is `close_choice`), else `quit_gracefully`.
+pub fn quit_requested(app: &AppHandle) {
+    if crate::commands::has_unsaved() && app.get_webview_window("main").is_some() {
+        show_main_window(app);
+        let _ = app.emit("quit-requested", ());
+    } else {
+        quit_gracefully(app);
+    }
 }
 
 /// Stop every service, then exit (shared by the close button, the tray menu and `close_choice`).

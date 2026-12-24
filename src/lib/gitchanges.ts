@@ -180,6 +180,19 @@ export function includedFiles(entries: GitStatusEntry[], sel: Selection): GitSta
   return entries.filter((e) => checkable(e) && fileCheck(e.path, sel) !== "none");
 }
 
+/** Is the change of the file (or part of it) in the index? */
+export const isStaged = (e: GitStatusEntry) => checkable(e) && !".?!".includes(e.index);
+
+/**
+ * What a commit takes while a merge is in progress: git commits the whole index then, so every staged file is in, whatever its tick says,
+ * and there are no single blocks. A file with some blocks ticked that is not staged stays out (it was not asked for as a whole).
+ */
+export function mergeSelection(sel: Selection, entries: GitStatusEntry[]): Selection {
+  const checked: Record<string, boolean> = {};
+  for (const e of entries) checked[e.path] = isStaged(e) || fileCheck(e.path, sel) === "all";
+  return { checked, partial: {} };
+}
+
 /** Tick or untick files; a file ticked as a whole has no partial selection. */
 export function setFiles(sel: Selection, files: GitStatusEntry[], on: boolean): Selection {
   const checked = { ...sel.checked };

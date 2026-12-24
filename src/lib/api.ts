@@ -405,6 +405,8 @@ export const api = {
 
   runningSummary: () => call<RunningSummary>("running_summary"),
   closeChoice: (choice: CloseChoice, remember: boolean) => call<null>("close_choice", { choice, remember }),
+  /** Unsaved work in the window: quitting from outside of it (the tray, the taskbar) asks here first. */
+  setUnsaved: (unsaved: boolean) => call<null>("set_unsaved", { unsaved }),
   quitApp: (stopServices: boolean) => call<null>("quit_app", { stopServices }),
 
   on: <K extends keyof EventMap>(event: K, cb: (payload: EventMap[K]) => void) => backend.on(event, cb),

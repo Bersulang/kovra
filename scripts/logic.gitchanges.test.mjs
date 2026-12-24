@@ -5,7 +5,7 @@ import { execFileSync } from "node:child_process";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { absPath, blocksOn, buildList, checkable, defaultChecked, entryTip, fileCheck, filesCheck, fmtBytes, foldableKeys, groupOf, ignorePattern, includedFiles, loadHistory, pushHistory, reconcile, saveHistory, setBlock, setFiles, splitPath, subjectTooLong } from "../src/lib/gitchanges.ts";
+import { absPath, blocksOn, buildList, checkable, defaultChecked, entryTip, fileCheck, filesCheck, fmtBytes, foldableKeys, groupOf, ignorePattern, includedFiles, isStaged, loadHistory, mergeSelection, pushHistory, reconcile, saveHistory, setBlock, setFiles, splitPath, subjectTooLong } from "../src/lib/gitchanges.ts";
 
 const e = (path, kind = "modified", extra = {}) => ({ path, from: null, index: ".", worktree: kind === "untracked" ? "?" : "M", kind, mode_head: "100644", mode_wt: "100644", score: null, ...extra });
 const sel0 = { checked: {}, partial: {} };
@@ -184,4 +184,23 @@ test("the rule for .gitignore means the file and nothing else, for git itself", 
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
+});
+
+test("while a merge is in progress the ticks show what git commits: the whole index", () => {
+  const staged = e("merged.ts", "modified", { index: "M", worktree: "." });
+  const both = e("both.ts", "modified", { index: "M", worktree: "M" });
+  const local = e("local.ts");
+  const some = e("some.ts");
+  const fresh = e("new.ts", "untracked", { index: "?" });
+  const open = e("open.ts", "conflicted", { index: "U", worktree: "U" });
+  const list = [staged, both, local, some, fresh, open];
+  assert.deepEqual(list.map(isStaged), [true, true, false, false, false, false]);
+  const sel = {
+    checked: { "merged.ts": false, "both.ts": true, "local.ts": true, "some.ts": true, "new.ts": false },
+    partial: { "both.ts": { sig: "s", on: [0], total: 3 }, "some.ts": { sig: "s", on: [1], total: 2 } },
+  };
+  const m = mergeSelection(sel, list);
+  assert.deepEqual(includedFiles(list, m).map((x) => x.path), ["merged.ts", "both.ts", "local.ts"], "staged files are in whatever their tick says, a file with single blocks ticked is not");
+  assert.deepEqual(m.partial, {}, "no single blocks");
+  assert.equal(sel.checked["merged.ts"], false, "the ticks themselves are left for later");
 });

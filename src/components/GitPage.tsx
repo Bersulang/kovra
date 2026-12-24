@@ -103,11 +103,19 @@ export function GitPage() {
   const merge = useGitUi((s) => s.merge);
   const setMerge = useGitUi((s) => s.setMerge);
   const targets = useTargets();
-  const [status, setStatus] = useState<GitStatus | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  // (with the worktree it was read from: after a switch, what is known about the last one says nothing about this one)
+  const [read, setRead] = useState<{ path: string; status: GitStatus | null; error: string | null } | null>(null);
+  const status = read?.path === page.path ? read.status : null;
+  const error = read?.path === page.path ? read.error : null;
   const [loading, setLoading] = useState(true);
   const [rev, setRev] = useState(0);
   const seq = useRef(0);
+  // going to a tab or a worktree leaves the merge tool, which covers the page (`leaveGit` of the store has asked when that loses something)
+  const nav = useRef(page);
+  useEffect(() => {
+    if (nav.current !== page) setMerge(null);
+    nav.current = page;
+  }, [page, setMerge]);
   const here = opsOf(ops, page.path);
   const op = here[0];
 
@@ -132,18 +140,12 @@ export function GitPage() {
       .gitStatus(projectId, page.path, showIgnored)
       .then((s) => {
         if (my !== seq.current) return;
-        setStatus(s);
-        setError(null);
+        setRead({ path: page.path, status: s, error: null });
         setRev((n) => n + 1);
       })
-      .catch((e) => my === seq.current && setError(msg(e)))
+      .catch((e) => my === seq.current && setRead((r) => ({ path: page.path, status: r?.path === page.path ? r.status : null, error: msg(e) })))
       .finally(() => my === seq.current && setLoading(false));
   }, [projectId, page.path, showIgnored, tick]);
-  // another worktree: what was read about the last one is gone
-  useEffect(() => {
-    setStatus(null);
-    setError(null);
-  }, [page.path]);
 
   // ---- watching the files while the page is there ----
   useEffect(() => {

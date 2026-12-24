@@ -4,9 +4,9 @@ import { openBranchFiles, openPatchCreate, openShelve } from "../lib/gittoolacti
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api } from "../lib/api";
 import { copyText } from "../lib/clipboard";
-import { absPath, buildList, checkable, entryTip, filesCheck, fileCheck, foldableKeys, ignorePattern, includedFiles, KIND_LABEL, setFiles, splitPath, type Check, type ListRow } from "../lib/gitchanges";
+import { absPath, buildList, checkable, entryTip, filesCheck, fileCheck, foldableKeys, ignorePattern, includedFiles, isStaged, KIND_LABEL, mergeSelection, setFiles, splitPath, type Check, type ListRow } from "../lib/gitchanges";
 import { formatCommitFull } from "../lib/gitgraph";
-import { ask, runSync, useGitUi, useWt } from "../lib/gitstore";
+import { ask, opsOf, runSync, settleAmend, startAmend, useGitUi, useWt } from "../lib/gitstore";
 import { openView } from "../lib/gitactions";
 import { useStore } from "../lib/store";
 import type { GitChangeRef, GitLastCommit, GitStatus, GitStatusEntry } from "../lib/types";
@@ -67,6 +67,8 @@ export function GitChanges({ projectId, path, status, rev, reload, onLog, focusT
   const [jump, setJump] = useState<"first" | "last" | null>(null);
   const [panelFocus, setPanelFocus] = useState(0);
   const [wantFocus, setWantFocus] = useState(false);
+  /** the file in the diff is being edited */
+  const [editing, setEditing] = useState(false);
   const menu = useMenu(t("文件菜单"));
   const root = useRef<HTMLDivElement>(null);
   const scroller = useRef<HTMLDivElement>(null);
@@ -75,51 +77,70 @@ export function GitChanges({ projectId, path, status, rev, reload, onLog, focusT
   const entries = useMemo(() => status.entries.filter((e) => showIgnored || e.kind !== "ignored"), [status.entries, showIgnored]);
   const committable = useMemo(() => entries.filter(checkable), [entries]);
   const rows = useMemo(() => buildList(entries, { flat, collapsed: wt.collapsed }), [entries, flat, wt.collapsed]);
-  const open = wt.openFile ? entries.find((e) => e.path === wt.openFile) : undefined;
-  const included = useMemo(() => includedFiles(entries, wt.sel), [entries, wt.sel]);
+  // a file that is being edited stays open when it leaves the list (it was committed, or is as before again)
+  const lastOpen = useRef<GitStatusEntry | undefined>(undefined);
+  const listed = wt.openFile ? entries.find((e) => e.path === wt.openFile) : undefined;
+  if (listed) lastOpen.current = listed;
+  const open = listed ?? (editing && lastOpen.current?.path === wt.openFile ? lastOpen.current : undefined);
+  // while a merge is in progress the staged files are in the commit, ticked or not (the ticks the user made are kept for later)
+  const merging = status.operation === "merge";
+  const sel = useMemo(() => (merging ? mergeSelection(wt.sel, status.entries) : wt.sel), [merging, wt.sel, status.entries]);
+  const locked = (e: GitStatusEntry) => merging && isStaged(e);
+  const included = useMemo(() => includedFiles(entries, sel), [entries, sel]);
   const tracked = useMemo(() => entries.filter((e) => e.kind !== "untracked" && e.kind !== "ignored"), [entries]);
 
   useEffect(() => reconcileWt(path, status.entries), [status.entries, path, reconcileWt]);
   // the file whose diff is open is gone from the list: close the diff
   useEffect(() => {
-    if (wt.openFile && !entries.some((e) => e.path === wt.openFile)) patchWt(path, { openFile: null });
-  }, [entries, wt.openFile, path, patchWt]);
+    if (wt.openFile && !editing && !entries.some((e) => e.path === wt.openFile)) patchWt(path, { openFile: null });
+  }, [entries, wt.openFile, editing, path, patchWt]);
   // the last commit: for 修正上一次提交 and the empty state
   useEffect(() => {
     let live = true;
     api
       .gitLastCommit(projectId, path)
-      .then((l) => live && setLast(l))
+      .then((l) => {
+        if (!live) return;
+        setLast(l);
+        // (while an operation runs, a commit for one, the last commit is on its way)
+        if (!opsOf(useGitUi.getState().ops, path).length && settleAmend(path, l)) notify(t("最近一次提交变了，已取消「修正上一次提交」，之前写的消息放回来了"));
+      })
       .catch(() => live && setLast(null));
     return () => {
       live = false;
     };
-  }, [projectId, path, status.head, rev]);
+  }, [projectId, path, status.head, rev, notify]);
 
   const virt = useVirtualizer({ count: rows.length, getScrollElement: () => scroller.current, estimateSize: () => ROW, overscan: 12 });
   const cursorIndex = cursor ? rows.findIndex((r) => r.key === cursor) : -1;
 
   const openFile = useCallback(
     (e: GitStatusEntry, opts: { focus?: boolean; jump?: "first" | "last" } = {}) => {
-      patchWt(path, { openFile: e.path });
-      setCursor(`f:${e.path}`);
-      setJump(opts.jump ?? null);
-      if (opts.focus) setWantFocus(true);
+      const go = () => {
+        patchWt(path, { openFile: e.path });
+        setCursor(`f:${e.path}`);
+        setJump(opts.jump ?? null);
+        if (opts.focus) setWantFocus(true);
+      };
+      if (e.path === useGitUi.getState().wt(path).openFile) go();
+      else useStore.getState().guard(go);
     },
     [path, patchWt],
   );
   const moveCursor = (i: number) => {
     const r = rows[Math.min(Math.max(i, 0), rows.length - 1)];
     if (!r) return;
-    setCursor(r.key);
     virt.scrollToIndex(rows.indexOf(r), { align: "auto" });
     if (r.type === "file") openFile(r.entry);
+    else setCursor(r.key);
   };
 
   // ---- ticks ----
   const rowFiles = (r: ListRow): GitStatusEntry[] => (r.type === "file" ? [r.entry] : r.files);
-  const rowCheck = (r: ListRow): Check => (r.type === "file" ? fileCheck(r.entry.path, wt.sel) : filesCheck(r.files, wt.sel));
-  const tick = (r: ListRow, on: boolean) => patchWt(path, (s) => ({ sel: setFiles(s.sel, rowFiles(r), on) }));
+  const rowCheck = (r: ListRow): Check => (r.type === "file" ? fileCheck(r.entry.path, sel) : filesCheck(r.files, sel));
+  const tick = (r: ListRow, on: boolean) => patchWt(path, (s) => ({ sel: setFiles(s.sel, rowFiles(r).filter((e) => !locked(e)), on) }));
+  const canTick = (e: GitStatusEntry) => checkable(e) && !locked(e);
+  const lockWhy = (files: GitStatusEntry[]) => (files.some(locked) ? t("合并中：已暂存的更改都会进合并提交，不能取消勾选") : undefined);
   const toggleFold = (key: string, fold?: boolean) =>
     patchWt(path, (s) => {
       const c = new Set(s.collapsed);
@@ -300,7 +321,7 @@ export function GitChanges({ projectId, path, status, rev, reload, onLog, focusT
     else if (ev.key === "End") go(rows.length - 1);
     else if (ev.key === " " && r) {
       ev.preventDefault();
-      if (rowFiles(r).some(checkable)) tick(r, rowCheck(r) !== "all");
+      if (rowFiles(r).some(canTick)) tick(r, rowCheck(r) !== "all");
     } else if (ev.key === "Enter" && r) {
       ev.preventDefault();
       if (r.type === "file") openFile(r.entry, { focus: true });
@@ -363,7 +384,7 @@ export function GitChanges({ projectId, path, status, rev, reload, onLog, focusT
   };
 
   const allKeys = useMemo(() => foldableKeys(entries), [entries]);
-  const empty = entries.length === 0 && !wt.amend;
+  const empty = entries.length === 0 && !wt.amend && !open;
 
   if (empty) {
     return (
@@ -404,7 +425,7 @@ export function GitChanges({ projectId, path, status, rev, reload, onLog, focusT
               type="button"
               data-testid="empty-amend"
               onClick={() => {
-                patchWt(path, { amend: true, draft: "", message: last.message });
+                startAmend(path, last);
                 setPanelFocus((n) => n + 1);
               }}
               className="mt-3 text-[13px] text-pine hover:underline dark:text-sprout"
@@ -481,7 +502,7 @@ export function GitChanges({ projectId, path, status, rev, reload, onLog, focusT
               const isCur = r.key === cursor;
               const style = { position: "absolute" as const, top: 0, left: 0, width: "100%", height: ROW, transform: `translateY(${it.start}px)` };
               if (r.type === "group") {
-                const st = filesCheck(r.files, wt.sel);
+                const st = filesCheck(r.files, sel);
                 return (
                   <div
                     key={r.key}
@@ -499,7 +520,7 @@ export function GitChanges({ projectId, path, status, rev, reload, onLog, focusT
                     className="grow2 flex items-center gap-1.5 bg-panel2 px-2 text-[12px]  text-muted"
                   >
                     {r.collapsed ? <ChevronRight size={14} className="shrink-0" /> : <ChevronDown size={14} className="shrink-0" />}
-                    {r.group !== "ignored" && <TriCheck state={st} label={t("勾选{label}", { label: r.label })} testid="gl-check-group" disabled={!r.files.some(checkable)} onChange={(v) => tick(r, v)} />}
+                    {r.group !== "ignored" && <TriCheck state={st} label={t("勾选{label}", { label: r.label })} testid="gl-check-group" disabled={!r.files.some(canTick)} why={lockWhy(r.files)} onChange={(v) => tick(r, v)} />}
                     <span className="truncate">{r.label}</span>
                     <span className="shrink-0 rounded-full bg-[var(--idle-bg)] px-1.5 text-[11px] leading-[17px] tabular-nums text-faint" data-testid="gl-count">
                       {r.files.length}
@@ -508,7 +529,7 @@ export function GitChanges({ projectId, path, status, rev, reload, onLog, focusT
                 );
               }
               if (r.type === "dir") {
-                const st = filesCheck(r.files, wt.sel);
+                const st = filesCheck(r.files, sel);
                 return (
                   <div
                     key={r.key}
@@ -525,7 +546,7 @@ export function GitChanges({ projectId, path, status, rev, reload, onLog, focusT
                     className="grow2 flex items-center gap-1.5 pr-2 text-[13px]"
                   >
                     {r.collapsed ? <ChevronRight size={14} className="shrink-0 text-faint" /> : <ChevronDown size={14} className="shrink-0 text-faint" />}
-                    {r.files.every((e) => e.kind === "ignored") ? null : <TriCheck state={st} label={t("勾选 {label}", { label: r.label })} testid="gl-check-dir" disabled={!r.files.some(checkable)} onChange={(v) => tick(r, v)} />}
+                    {r.files.every((e) => e.kind === "ignored") ? null : <TriCheck state={st} label={t("勾选 {label}", { label: r.label })} testid="gl-check-dir" disabled={!r.files.some(canTick)} why={lockWhy(r.files)} onChange={(v) => tick(r, v)} />}
                     {r.collapsed ? <Folder size={14} className="shrink-0 text-muted" /> : <FolderOpen size={14} className="shrink-0 text-muted" />}
                     <span className="min-w-0 truncate" title={r.label}>
                       {r.label}
@@ -536,7 +557,7 @@ export function GitChanges({ projectId, path, status, rev, reload, onLog, focusT
               }
               const e = r.entry;
               const { dir, name } = splitPath(e.path);
-              const st = fileCheck(e.path, wt.sel);
+              const st = fileCheck(e.path, sel);
               const isOpen = open?.path === e.path;
               return (
                 <div
@@ -559,7 +580,7 @@ export function GitChanges({ projectId, path, status, rev, reload, onLog, focusT
                   onContextMenu={(ev) => (ev.preventDefault(), setCursor(r.key), menu.open({ x: ev.clientX, y: ev.clientY }, rowMenu(r)))}
                   className="grow2 flex items-center gap-1.5 pr-2 text-[13px]"
                 >
-                  {e.kind !== "ignored" && <TriCheck state={st} label={t("提交 {path}", { path: e.path })} testid="gl-check" disabled={!checkable(e)} why={e.kind === "conflicted" ? t("有冲突：先解决冲突并标记为已解决") : undefined} onChange={(v) => tick(r, v)} />}
+                  {e.kind !== "ignored" && <TriCheck state={st} label={t("提交 {path}", { path: e.path })} testid="gl-check" disabled={!canTick(e)} why={e.kind === "conflicted" ? t("有冲突：先解决冲突并标记为已解决") : lockWhy([e])} onChange={(v) => tick(r, v)} />}
                   <span className="gfile min-w-0 truncate" data-kind={e.kind}>
                     {name}
                   </span>
@@ -595,11 +616,13 @@ export function GitChanges({ projectId, path, status, rev, reload, onLog, focusT
           path={path}
           entry={open}
           reloadKey={String(rev)}
-          sel={wt.sel}
+          sel={sel}
+          wholeOnly={merging ? t("合并时只能整个提交这个文件") : undefined}
           onSel={(sel) => patchWt(path, { sel })}
           jump={jump}
           onJumped={() => setJump(null)}
           onChanged={reload}
+          onEditing={setEditing}
           onClose={() => {
             patchWt(path, { openFile: null });
             scroller.current?.focus({ preventScroll: true });

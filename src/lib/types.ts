@@ -1303,6 +1303,8 @@ export interface EventMap {
   "log-batch": LogBatchEvent;
   "envs-changed": EnvsChangedEvent;
   "close-requested": RunningSummary;
+  /** quit was asked for while something is not saved */
+  "quit-requested": null;
   "external-changed": { items: ExternalProc[] };
   "update-progress": { downloaded: number; total: number | null };
   "service-auto-restart": AutoRestartEvent;
