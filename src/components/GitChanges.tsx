@@ -4,7 +4,7 @@ import { openBranchFiles, openPatchCreate, openShelve } from "../lib/gittoolacti
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api } from "../lib/api";
 import { copyText } from "../lib/clipboard";
-import { buildList, checkable, entryTip, filesCheck, fileCheck, foldableKeys, ignorePattern, includedFiles, KIND_LABEL, setFiles, splitPath, type Check, type ListRow } from "../lib/gitchanges";
+import { absPath, buildList, checkable, entryTip, filesCheck, fileCheck, foldableKeys, ignorePattern, includedFiles, KIND_LABEL, setFiles, splitPath, type Check, type ListRow } from "../lib/gitchanges";
 import { formatCommitFull } from "../lib/gitgraph";
 import { ask, runSync, useGitUi, useWt } from "../lib/gitstore";
 import { openView } from "../lib/gitactions";
@@ -229,7 +229,7 @@ export function GitChanges({ projectId, path, status, rev, reload, onLog, focusT
     }
     reload();
   };
-  const abs = (rel: string) => `${path.replace(/[\\/]+$/, "")}\\${rel.replace(/\/+$/, "").replace(/\//g, "\\")}`;
+  const abs = (rel: string) => absPath(path, rel);
 
   const rowMenu = (r: ListRow): MenuItem[] => {
     if (r.type === "file") {

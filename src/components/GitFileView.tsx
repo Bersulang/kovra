@@ -6,6 +6,7 @@ import { ArrowDown, ArrowUp, CaseSensitive, ExternalLink, FileX, History as Hist
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { api } from "../lib/api";
 import { openView } from "../lib/gitactions";
+import { absPath } from "../lib/gitchanges";
 import { findMatches, firstMatchFrom, parseLine, shortHash, splitLines, stepMatch, type Match } from "../lib/gitblame";
 import type { ViewTab } from "../lib/gitstore";
 import { useStore } from "../lib/store";
@@ -191,7 +192,7 @@ export function GitFileViewer({ projectId, path, tab }: { projectId: string; pat
 
   const name = tab.file.split("/").pop() ?? tab.file;
   const dir = tab.file.includes("/") ? tab.file.slice(0, tab.file.lastIndexOf("/") + 1) : "";
-  const openEditor = () => void api.openFileAt(`${path.replace(/[\\/]+$/, "")}\\${tab.file.replace(/\//g, "\\")}`, 1).catch((e) => notify(msg(e), "error"));
+  const openEditor = () => void api.openFileAt(absPath(path, tab.file), 1).catch((e) => notify(msg(e), "error"));
 
   const onKey = (e: React.KeyboardEvent) => {
     if (e.nativeEvent.isComposing) return;

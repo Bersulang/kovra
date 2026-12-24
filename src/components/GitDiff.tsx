@@ -2,8 +2,8 @@ import { ArrowDown, ArrowUp, ChevronsUpDown, ExternalLink, FileX, GitCompareArro
 import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from "react";
 import { api } from "../lib/api";
 import { buildRows, computeDiff, revertBlock, splitLines, stats, textSig, type Cell, type DiffModel, type Row } from "../lib/diffmodel";
-import { blocksOn, fmtBytes, KIND_LABEL, setBlock, splitPath, type Selection } from "../lib/gitchanges";
-import { overlay, type HlLine } from "../lib/highlightcore";
+import { absPath, blocksOn, fmtBytes, KIND_LABEL, setBlock, splitPath, type Selection } from "../lib/gitchanges";
+import { lineText, overlay, type HlLine } from "../lib/highlightcore";
 import { useHighlight } from "../lib/highlight";
 import { ask, useGitUi } from "../lib/gitstore";
 import { useStore } from "../lib/store";
@@ -328,7 +328,7 @@ export function GitDiff({ projectId, path, entry, reloadKey, sel, onSel, jump, o
 
   const { dir, name } = splitPath(entry.path);
   const modeChanged = !!entry.mode_head && !!entry.mode_wt && entry.mode_head !== entry.mode_wt && entry.mode_head !== "000000" && entry.mode_wt !== "000000";
-  const openEditor = () => void api.openFileAt(`${path.replace(/[\\/]+$/, "")}\\${entry.path.replace(/\//g, "\\")}`, 1).catch((e) => notify(msg(e), "error"));
+  const openEditor = () => void api.openFileAt(absPath(path, entry.path), 1).catch((e) => notify(msg(e), "error"));
 
   // ---- one row ----
   const gutter = (c: Cell | undefined, extra?: React.ReactNode) => (

@@ -37,6 +37,7 @@ import { GOTO_LIMIT, gotoCandidates, isHashLike } from "../lib/gittools";
 import { setGotoHandler } from "./GitToolDialogs";
 import { api } from "../lib/api";
 import { copyText } from "../lib/clipboard";
+import { absPath } from "../lib/gitchanges";
 import { commitMatches, envsByBranch, formatCommitDate, formatCommitFull, layoutGraph, nextMatch, refPills, shortHash, type RefPill } from "../lib/gitgraph";
 import {
   clickSel,
@@ -540,17 +541,17 @@ export function GitGraphView({ repo, path, head: statusHead }: { repo: string; p
   };
 
   // ---- files of the detail panel ----
-  const abs = (f: GitFile) => `${path.replace(/[\\/]+$/, "")}\\${f.path.replace(/\//g, "\\")}`;
   /** `from`: the oldest commit of a selection whose changes are listed as one (`SelectionDetail` lists files only for commits on one line). */
   const fileActions = (left: { rev: string; label: string }, right: { rev: string; label: string }, from: string | null = null): FileActions => ({
     open: (f) => setFileView({ file: f, left, right }),
-    compareLocal: (f) => setFileView({ file: f, left: right, right: { rev: null, label: t("工作区") } }),
+    // (the file has the same name on both sides: a rename or an addition was between the commit and its parent)
+    compareLocal: (f) => setFileView({ file: { ...f, from: null, status: f.status === "D" ? "A" : "M" }, left: right, right: { rev: null, label: t("工作区") } }),
     editor: (f) =>
       void api
-        .openFileAt(abs(f), 1)
+        .openFileAt(absPath(path, f.path), 1)
         .then((w) => notify(w === "vscode" ? t("已在 VS Code 中打开") : t("没有找到 VS Code，已在资源管理器中定位")))
         .catch((e) => notify(msg(e), "error")),
-    copyPath: (f) => void copy(f.path, t("已复制路径")),
+    copyPaths: (fs) => void copy(fs.map((f) => f.path).join("\n"), fs.length > 1 ? t("已复制 {n} 个路径", { n: fs.length }) : t("已复制路径")),
     view: (f) => openView(path, { kind: "file", file: f.path, rev: f.status === "D" ? left.rev : right.rev }),
     annotate: (f) => openView(path, { kind: "file", file: f.path, rev: f.status === "D" ? left.rev : right.rev, annotate: true }),
     history: (f) => openView(path, { kind: "history", file: f.path, rev: null, now: f.path }),

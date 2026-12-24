@@ -49,7 +49,15 @@ export function entryTip(e: GitStatusEntry): string {
   return lines.join("\n");
 }
 
-export const ignorePattern = (e: Pick<GitStatusEntry, "path">) => `/${e.path}`;
+/** The rule of a .gitignore that means this very file or folder (`[slug]`, `*`, `?` and a space at the end are more than text there). */
+export const ignorePattern = (e: Pick<GitStatusEntry, "path">) => `/${e.path.replace(/[\\*?[]/g, "\\$&").replace(/ $/, "\\ ")}`;
+
+/** The absolute path of `rel` (a path as git writes it) in the worktree `root`, with the separators of the system the root is on. */
+export function absPath(root: string, rel: string): string {
+  const dir = root.replace(/[\\/]+$/, "");
+  const file = bare(rel);
+  return root.startsWith("/") && !root.startsWith("//") ? `${dir}/${file}` : `${dir}\\${file}`.replace(/\//g, "\\");
+}
 
 export function fmtBytes(n: number): string {
   if (n < 1024) return `${n} B`;
