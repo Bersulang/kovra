@@ -4,8 +4,8 @@
 //! rebase in progress (state bar, merge tool, 继续 / 跳过 / 中止) — but git never asks anybody for anything:
 //! - the todo list is Kovra's own file; `GIT_SEQUENCE_EDITOR` is `cp '<file>'`, which copies it over the list git generated (a command
 //!   made of `sh` and `cp` only, both of which Git for Windows brings, no helper exe, no quoting of the editor of the user);
-//! - `reword` and `squash` are written as `pick` / `fixup` followed by `exec git commit --amend --cleanup=verbatim -F <file>` with the
-//!   message in a file of Kovra: no message editor opens (it would be `GIT_EDITOR`, which is `:` anyway) and `commit.cleanup`,
+//! - `reword` and `squash` are written as `pick` / `fixup` followed by `exec … git commit --amend --cleanup=verbatim -F <file>` with the
+//!   message in a file of Kovra (only when the pick happened: after a skipped or dropped one HEAD is somebody else's commit): no message editor opens (it would be `GIT_EDITOR`, which is `:` anyway) and `commit.cleanup`,
 //!   `core.commentChar`, `#` lines and line endings of a message cannot change what is written;
 //! - `rebase.autoSquash`, `rebase.updateRefs`, `rebase.missingCommitsCheck` are switched off for this one command.
 
@@ -270,17 +270,35 @@ fn write_todo(req: &RebaseRequest, plan: &RebasePlan, work: &std::path::Path) ->
     for g in groups(&req.items)? {
         let subject = |h: &str| plan.commits.iter().find(|c| c.hash == h).map(|c| c.subject.replace(['\r', '\n'], " ")).unwrap_or_default();
         let verb = if g.head.action == "edit" { "edit" } else { "pick" };
+        let message = group_message(&g, &original);
+        // HEAD before the group: when its first commit is skipped, or dropped because the new base has it already, HEAD stays there, and
+        // the commit under it must not get the message or the commits of the group
+        n += 1;
+        let start = sh_quote(&work.join(format!("start-{n}")));
+        let hollow = sh_quote(&work.join(format!("hollow-{n}")));
+        let moved = format!("test \"$(git rev-parse HEAD)\" != \"$(cat {start})\"");
+        let guarded = message.is_some() || !g.squashed.is_empty();
+        if guarded {
+            todo.push_str(&format!("exec git rev-parse HEAD >{start}\n"));
+        }
         todo.push_str(&format!("{verb} {} {}\n", g.head.hash, subject(&g.head.hash)));
+        if !g.squashed.is_empty() {
+            // (an empty commit in the place of the first one, for the others to be folded into)
+            todo.push_str(&format!("exec {moved} || {{ git commit -q --allow-empty --no-verify --cleanup=verbatim -C {} && : >{hollow}; }}\n", g.head.hash));
+        }
         for s in &g.squashed {
             todo.push_str(&format!("fixup {} {}\n", s.hash, subject(&s.hash)));
         }
-        if let Some(m) = group_message(&g, &original) {
-            n += 1;
+        if !g.squashed.is_empty() {
+            // (all of them were skipped: the place stays empty)
+            todo.push_str(&format!("exec if test -e {hollow} && git diff --quiet \"$(cat {start})\" HEAD; then git reset -q --soft \"$(cat {start})\"; fi\n"));
+        }
+        if let Some(m) = message {
             let f = work.join(format!("message-{n}.txt"));
             let mut body = m.trim_end_matches(['\n', '\r']).to_string();
             body.push('\n');
             std::fs::write(&f, body.as_bytes()).map_err(|e| trf!("无法写入新的消息：{e}", "Couldn't write the new message: {e}"))?;
-            todo.push_str(&format!("exec git commit --amend --no-verify --allow-empty --cleanup=verbatim -F {}\n", sh_quote(&f)));
+            todo.push_str(&format!("exec if {moved}; then git commit --amend --no-verify --allow-empty --cleanup=verbatim -F {}; fi\n", sh_quote(&f)));
         }
     }
     let f = work.join("todo.txt");
