@@ -14,7 +14,7 @@ import { GitFileViewer } from "./GitFileView";
 import { GitFileHistory } from "./GitFileHistory";
 import { GitCompare } from "./GitCompare";
 import { GitDialogs } from "./GitDialogs";
-import { GitStateBar } from "./GitStateBar";
+import { GitStateBar, LocalChangesBar } from "./GitStateBar";
 import { keys } from "../lib/format";
 import { Button, Spinner } from "./Button";
 import { GitChanges } from "./GitChanges";
@@ -305,6 +305,7 @@ export function GitPage() {
         </div>
       )}
       {status && <GitStateBar path={page.path} status={status} />}
+      {status && <LocalChangesBar path={page.path} status={status} />}
       <GitTabs
         path={page.path}
         tabId={tabId}

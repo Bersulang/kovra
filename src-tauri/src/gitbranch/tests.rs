@@ -640,7 +640,7 @@ fn an_update_that_conflicts_keeps_the_stash_and_the_state_is_visible_and_abortab
     assert_eq!((det.kind.as_str(), det.target.as_deref(), det.branch.as_deref()), ("merge", Some("origin/main"), Some("main")));
     assert!(det.message.unwrap().starts_with("Merge branch 'main' of"));
     // abort: the tree is as before the merge, the stash is still waiting
-    assert_eq!(abort_operation(&dir).unwrap(), "merge");
+    assert_eq!(abort_operation(&dir).unwrap().kind, "merge");
     assert!(operation_of(&dir).is_none());
     assert_eq!(read_file(w.path(), "a.txt"), nine(&[(2, "MINE")]));
     assert_eq!(gs(w.path(), &["stash", "list"]).lines().count(), 1);
@@ -687,7 +687,7 @@ fn a_merge_with_conflicts_is_reported_with_its_state_and_can_be_aborted() {
     assert!(integrate(&dir, &m("rebase", "feature", false)).unwrap_err().contains("正在进行"));
     // continuing a merge is a commit, not a command
     assert!(continue_operation(&dir).unwrap_err().contains("提交"));
-    assert_eq!(abort_operation(&dir).unwrap(), "merge");
+    assert_eq!(abort_operation(&dir).unwrap().kind, "merge");
     assert!(status(&dir, false).unwrap().op_detail.is_none());
     assert_eq!(read_file(w.path(), "a.txt"), nine(&[(2, "M2"), (8, "M8")]));
     // settled by hand it can be committed (the merge message is ready)
@@ -731,7 +731,7 @@ fn a_rebase_stops_commit_by_commit_and_continues() {
     commit(w.path(), "a.txt", &nine(&[(2, "X2")]), "again");
     let before = gs(w.path(), &["rev-parse", "HEAD"]);
     assert_eq!(integrate(&dir, &m("rebase", "main", false)).unwrap().status, "conflict");
-    assert_eq!(abort_operation(&dir).unwrap(), "rebase");
+    assert_eq!(abort_operation(&dir).unwrap().kind, "rebase");
     assert_eq!(gs(w.path(), &["rev-parse", "HEAD"]), before);
     assert_eq!(current_branch(&dir).as_deref(), Some("feature"));
 }
@@ -1561,7 +1561,7 @@ fn aborting_inside_a_merge_that_a_rebase_makes_again_aborts_the_rebase() {
     assert!(p.join(".git/MERGE_HEAD").exists());
     assert_eq!(operation_of(&dir).as_deref(), Some("rebase"));
     assert_eq!(op_detail(&dir, "rebase").unwrap().branch.as_deref(), Some("feature"));
-    assert_eq!(abort_operation(&dir).unwrap(), "rebase");
+    assert_eq!(abort_operation(&dir).unwrap().kind, "rebase");
     assert_eq!(gs(p, &["rev-parse", "HEAD"]), tip);
     // going on makes the merge commit
     assert_eq!(integrate(&dir, &r).unwrap().status, "conflict");

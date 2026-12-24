@@ -39,6 +39,31 @@ export function sideNames(op: string | null, d: Pick<GitOpDetail, "target" | "br
   return { ours: cur, theirs: t("储藏"), note: null };
 }
 
+/** What an operation did with the local changes that were in its way (the fields every outcome has). */
+export interface SetAside {
+  stashed?: boolean;
+  /** putting them back left conflicts in files */
+  stash_conflict?: boolean;
+  /** they are still in the stash, for whatever reason; `stash_sha` names it */
+  stash_kept?: boolean;
+  stash_sha?: string | null;
+}
+
+/** "储藏 1a2b3c4": a stash as the texts name it (its number changes, its hash does not). */
+export const stashName = (sha?: string | null) => (sha ? t("储藏 {sha}", { sha: sha.slice(0, 7) }) : t("储藏列表"));
+
+/**
+ * What the notification of an operation adds about the local changes. `back`: the words for changes that came back; `waits`: the operation
+ * waits for the user.
+ */
+export function stashNote(o: SetAside, back: string, waits = false): string {
+  const stash = stashName(o.stash_sha);
+  if (o.stash_conflict) return t("。本地更改恢复时有冲突：储藏保留着（{stash}），冲突的文件在更改列表里", { stash });
+  if (o.stash_kept) return waits ? t("。本地更改先收在{stash}里，结束后可以恢复", { stash }) : t("。本地更改没有放回工作区，它们在{stash}里", { stash });
+  if (!o.stashed) return "";
+  return waits ? t("。本地更改由 git 收着，变基结束时自动放回") : back;
+}
+
 /** The line of the state bar for conflicts that no merge / rebase / cherry-pick is behind. */
 export const stashConflictText = (n: number) => (n ? t("有 {n} 个文件有冲突（没有进行中的合并或变基，比如应用储藏之后）：解决并标记为已解决即可，储藏仍然保留", { n }) : t("冲突已解决：储藏仍然保留，确认无误后可以在「储藏」标签里删除它"));
 

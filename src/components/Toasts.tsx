@@ -70,7 +70,7 @@ function ToastView({ t: toast }: { t: ToastItem }) {
             )}
           </span>
         )}
-        {toast.actions && (
+        {!!toast.actions?.length && (
           <span className="mt-2.5 flex gap-1.5">
             {toast.actions.map((a) => (
               <button

@@ -8,7 +8,8 @@ import { fileCheck, includedFiles, loadHistory, pushHistory, reconcile, saveHist
 import { useStore, type ConfirmState } from "./store";
 export type { GitTab } from "./store";
 import { fetchText } from "./gitbranches";
-import type { GitCheckoutRequest, GitCommitFile, GitCommitOutcome, GitStatus, GitStatusEntry, GitSyncResult } from "./types";
+import { localChangesAfter } from "./gitkept";
+import type { GitCheckoutRequest, GitCommitFile, GitCommitOutcome, GitLastCommit, GitStatus, GitStatusEntry, GitSyncResult } from "./types";
 import { colon, sep, t } from "./i18n.ts";
 
 
@@ -78,6 +79,36 @@ export interface GitOp {
   line: string;
   startedAt: number;
 }
+
+const KEPT_KEY = "kovra.git.kept";
+
+function loadKept(): Record<string, string[]> {
+  try {
+    const v = JSON.parse(ls()?.getItem(KEPT_KEY) ?? "{}");
+    return Object.fromEntries(Object.entries(v).filter((e): e is [string, string[]] => Array.isArray(e[1]) && e[1].every((x) => typeof x === "string")));
+  } catch {
+    return {};
+  }
+}
+
+function setKept(path: string, change: (shas: string[]) => string[]) {
+  const { [norm(path)]: had = [], ...rest } = useGitUi.getState().kept;
+  const now = change(had);
+  const kept = now.length ? { ...rest, [norm(path)]: now } : rest;
+  useGitUi.setState({ kept });
+  try {
+    ls()?.setItem(KEPT_KEY, JSON.stringify(kept));
+  } catch {
+    /* known until the window closes */
+  }
+}
+
+export const keptOf = (path: string): string | null => useGitUi.getState().kept[norm(path)]?.slice(-1)[0] ?? null;
+/** The local changes of the worktree are in the stash `sha`. */
+export const keep = (path: string, sha: string) => setKept(path, (l) => [...l.filter((x) => x !== sha), sha]);
+/** They came back, or the user does not want them. */
+export const forgetKept = (path: string, sha: string) => setKept(path, (l) => l.filter((x) => x !== sha));
+export const useKept = (path: string): string | null => useGitUi((s) => s.kept[norm(path)]?.slice(-1)[0]) ?? null;
 
 /** A dialog of the Git page (shown by `GitDialogs`). */
 export type GitDialog =
@@ -190,9 +221,10 @@ interface GitUi extends Prefs {
   wt: (path: string) => WtState;
   patchWt: (path: string, p: Partial<WtState> | ((s: WtState) => Partial<WtState>)) => void;
   reconcileWt: (path: string, entries: GitStatusEntry[]) => void;
+  /** worktree → the stashes with local changes that an operation set aside there and that did not come back, the newest last (`gitkept.ts`) */
+  kept: Record<string, string[]>;
   setConsole: (v: boolean) => void;
   bump: () => void;
-  remember: (message: string) => void;
 }
 
 export const useGitUi = create<GitUi>((set, get) => ({
@@ -205,7 +237,7 @@ export const useGitUi = create<GitUi>((set, get) => ({
   views: {},
   per: {},
   ops: {},
-  messages: loadHistory(ls()),
+  kept: loadKept(),
   consoleOpen: false,
   tick: 0,
   logTick: 0,
@@ -248,12 +280,60 @@ export const useGitUi = create<GitUi>((set, get) => ({
   },
   setConsole: (consoleOpen) => set({ consoleOpen }),
   bump: () => set((s) => ({ tick: s.tick + 1 })),
-  remember(message) {
-    const list = pushHistory(get().messages, message);
-    set({ messages: list });
-    saveHistory(ls(), list);
-  },
 }));
+
+// ---- the message being written: something else may take its place in the box, it is never gone -----------------------
+
+/** The storage of the messages that were written in a worktree and not committed (the pure functions know one key). */
+const typedStore = (path: string) => {
+  const key = (k: string) => `${k}:${norm(path)}`;
+  return { getItem: (k: string) => ls()?.getItem(key(k)) ?? null, setItem: (k: string, v: string) => ls()?.setItem(key(k), v) };
+};
+/** Messages that were in the box of the commit panel and made room for another one, the newest first (提交消息历史 lists them). */
+export const typedMessages = (path: string): string[] => loadHistory(typedStore(path));
+export function rememberTyped(path: string, message: string) {
+  if (message.trim()) saveHistory(typedStore(path), pushHistory(typedMessages(path), message));
+}
+
+/** 修正上一次提交 ticked: the box shows the message of the commit, what was written so far waits in `draft`. */
+export function startAmend(path: string, last: GitLastCommit | null | undefined) {
+  const { wt, patchWt } = useGitUi.getState();
+  if (wt(path).amend) {
+    if (last && wt(path).amendOf?.hash === last.hash) return;
+    stopAmend(path);
+  }
+  patchWt(path, (s) => ({ amend: true, draft: s.message, message: last?.message ?? s.message, amendOf: last ? { hash: last.hash, message: last.message } : null }));
+}
+
+/** …and unticked: what was written before is back; a changed message of the commit is kept in the history. */
+export function stopAmend(path: string) {
+  const { wt, patchWt } = useGitUi.getState();
+  const s = wt(path);
+  if (!s.amend) return;
+  if (s.message.trim() !== (s.amendOf?.message ?? "").trim()) rememberTyped(path, s.message);
+  patchWt(path, { amend: false, message: s.draft, draft: "", amendOf: null });
+}
+
+/** The last commit is `last` now. When 修正上一次提交 was ticked for another one it is unticked (a checkout, an abort, a commit in a terminal …). */
+export function settleAmend(path: string, last: GitLastCommit | null): boolean {
+  const s = useGitUi.getState().wt(path);
+  if (!s.amend || !s.amendOf || s.amendOf.hash === last?.hash) return false;
+  stopAmend(path);
+  return true;
+}
+
+/** Put the message that git or Kovra prepared for the next commit into the box, unless the user has written one: then it waits in the history. */
+export function offerMessage(path: string, message: string): boolean {
+  stopAmend(path);
+  const { wt, patchWt } = useGitUi.getState();
+  const own = wt(path).message;
+  if (own.trim() && own.trim() !== message.trim()) {
+    rememberTyped(path, message);
+    return false;
+  }
+  patchWt(path, { message });
+  return true;
+}
 
 // ---- events -------------------------------------------------------------------------------------
 
@@ -428,7 +508,7 @@ export async function commitSelected(c: CommitInput): Promise<CommitEnd> {
           output: p.output,
           actions: p.auth ? [{ label: t("在终端里打开"), fn: () => void st.openIn("terminal", [c.path]), primary: true }] : undefined,
         });
-    } else st.notify(title, "info", undefined, { output: out.output, life: 6000 });
+    } else st.notify(title, "info", undefined, { output: out.output, life: local?.kept ? undefined : 6000, actions: local?.actions });
     useGitUi.getState().bump();
     void st.refresh();
     return { kind: "ok", outcome: out };

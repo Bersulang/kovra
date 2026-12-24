@@ -315,11 +315,12 @@ pub struct RebaseOutcome {
     pub files: Vec<String>,
     pub output: String,
     pub stashed: bool,
-    /// Applying the autostash again conflicted: the stash is kept.
+    /// Applying the autostash again left conflicts in files.
     pub stash_conflict: bool,
     /// The local changes are in the stash list. (While the rebase waits for the user they are not: git holds them and puts them back at
-    /// the end, also after an abort.)
+    /// the end, also after an abort.) `stash_sha` names them.
     pub stash_kept: bool,
+    pub stash_sha: Option<String>,
     pub branch: Option<String>,
     /// HEAD before and after (the 撤销 goes back to `orig` when HEAD is still `head`).
     pub orig: String,
@@ -330,7 +331,7 @@ pub struct RebaseOutcome {
 
 impl From<RebaseOutcome> for IntegrateOutcome {
     fn from(o: RebaseOutcome) -> Self {
-        IntegrateOutcome { status: o.status, files: o.files, output: o.output, stashed: o.stashed, stash_conflict: o.stash_conflict, stash_kept: o.stash_kept, stash_sha: None, branch: o.branch, pending_commit: false, message: None }
+        IntegrateOutcome { status: o.status, files: o.files, output: o.output, stashed: o.stashed, stash_conflict: o.stash_conflict, stash_kept: o.stash_kept, stash_sha: o.stash_sha, branch: o.branch, pending_commit: false, message: None }
     }
 }
 
@@ -382,7 +383,9 @@ pub fn rebase(dir: &str, req: &RebaseRequest, op: Option<Arc<Op>>) -> Result<Reb
     let o = exec(dir, &args, &Opts { env: vec![("GIT_SEQUENCE_EDITOR".into(), editor)], ..Default::default() })?;
     let text = o.text();
     let in_progress = operation_of(dir).is_some();
-    let stash_conflict = crate::gitbranch::autostash_kept(&text) || text.contains("autostash") && text.contains("conflicts");
+    let stash_sha = if in_progress { None } else { crate::gitbranch::autostash_left(dir, None, &text) };
+    let stash_kept = stash_sha.is_some();
+    let stash_conflict = stash_kept && !crate::gitbranch::unmerged_files(dir).is_empty();
     let stashed = dirty && (text.contains("autostash") || text.contains("Created autostash"));
     let result = |status: &str, files: Vec<String>| RebaseOutcome {
         status: status.into(),
@@ -391,7 +394,8 @@ pub fn rebase(dir: &str, req: &RebaseRequest, op: Option<Arc<Op>>) -> Result<Reb
         output: text.clone(),
         stashed,
         stash_conflict,
-        stash_kept: stash_conflict,
+        stash_kept,
+        stash_sha: stash_sha.clone(),
         branch: current_branch(dir),
         orig: p.head.clone(),
         head: head_of(dir),
@@ -399,9 +403,10 @@ pub fn rebase(dir: &str, req: &RebaseRequest, op: Option<Arc<Op>>) -> Result<Reb
         after: groups(&req.items).map(|g| g.len() as u32).unwrap_or(0),
     };
     if cancelled() && in_progress {
+        let held = crate::gitbranch::autostash_of(dir);
         let a = exec(dir, &["rebase", "--abort"], &Opts::default())?;
         cleanup(dir);
-        let kept = !a.ok() || crate::gitbranch::autostash_kept(&a.text());
+        let kept = !a.ok() || crate::gitbranch::autostash_left(dir, held, &a.text()).is_some();
         return Err(if kept { format!("{}\n{}", tr!("已取消变基", "Rebase cancelled"), a.text()) } else { tr!("已取消变基", "Rebase cancelled").into() });
     }
     if in_progress {

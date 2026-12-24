@@ -1110,14 +1110,27 @@ export interface GitContinueOutcome {
   files: string[];
   output: string;
   stop?: GitStopInfo | null;
-  /** the rebase is over and the local changes it had set aside could not be put back: they are in the stash */
+  /** the rebase is over and the local changes it had set aside could not be put back: they are in the stash (`stash_sha` names it) */
   stash_kept?: boolean;
+  stash_sha?: string | null;
+  /** putting them back left conflicts in files */
+  stash_conflict?: boolean;
+}
+
+export interface GitAbortOutcome {
+  /** what was given up: `merge`, `rebase`, `cherry-pick`, `revert` or `am` */
+  kind: string;
+  stash_kept?: boolean;
+  stash_sha?: string | null;
+  stash_conflict?: boolean;
 }
 
 export interface GitOpDetail {
   kind: "merge" | "rebase" | "cherry-pick" | "revert" | "am";
   /** a rebase waiting for the user in the middle (`edit` / `break`) */
   stop?: GitStopInfo | null;
+  /** the rebase holds local changes it set aside; git puts them back when it ends */
+  autostash?: boolean;
   target: string | null;
   branch: string | null;
   step: number;
@@ -1519,8 +1532,9 @@ export interface GitRebaseOutcome {
   output: string;
   stashed: boolean;
   stash_conflict: boolean;
-  /** the local changes are in the stash (not while the rebase waits: git holds them until it ends) */
+  /** the local changes are in the stash (not while the rebase waits: git holds them until it ends); `stash_sha` names it */
   stash_kept?: boolean;
+  stash_sha?: string | null;
   branch: string | null;
   orig: string;
   head: string | null;

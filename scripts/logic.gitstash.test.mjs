@@ -1,7 +1,7 @@
 // Texts of the stash tab and the conflict list (src/lib/gitstash.ts). `npm run test:logic`.
 import test from "node:test";
 import assert from "node:assert/strict";
-import { filesSummary, groupFiles, sideNames, smartLabel, stashConflictText } from "../src/lib/gitstash.ts";
+import { filesSummary, groupFiles, sideNames, smartLabel, stashConflictText, stashNote } from "../src/lib/gitstash.ts";
 
 const f = (group, path) => ({ group, path, status: "M", from: null, added: 1, removed: 0 });
 
@@ -35,4 +35,22 @@ test("the names of the two sides follow the operation", () => {
 test("conflicts left by a stash say the stash stays", () => {
   assert.match(stashConflictText(2), /2 个文件有冲突.*应用储藏.*储藏仍然保留/);
   assert.match(stashConflictText(0), /可以在「储藏」标签里删除/);
+});
+
+test("local changes that an operation set aside: back, kept for whatever reason, or waiting", () => {
+  const sha = "1a2b3c4d5e6f";
+  const back = "；本地更改已先储藏、完成后恢复";
+  assert.equal(stashNote({}, back), "");
+  assert.equal(stashNote({ stashed: true, stash_kept: false, stash_conflict: false }, back), back);
+  // never "they are back" when they are not, and always which stash has them
+  const kept = stashNote({ stashed: true, stash_kept: true, stash_sha: sha }, back);
+  assert.match(kept, /没有放回工作区.*储藏 1a2b3c4/);
+  const conflict = stashNote({ stashed: true, stash_kept: true, stash_conflict: true, stash_sha: sha }, back);
+  assert.match(conflict, /恢复时有冲突：储藏保留着（储藏 1a2b3c4）/);
+  const waits = stashNote({ stashed: true, stash_kept: true, stash_sha: sha }, back, true);
+  assert.match(waits, /储藏 1a2b3c4里，结束后可以恢复/);
+  for (const x of [kept, conflict, waits]) assert.ok(!x.includes("完成后恢复"), x);
+  assert.match(stashNote({ stash_kept: true, stash_sha: null }, back), /储藏列表/);
+  // a rebase that holds them itself: they are in no stash yet
+  assert.match(stashNote({ stashed: true, stash_kept: false }, back, true), /由 git 收着.*自动放回/);
 });

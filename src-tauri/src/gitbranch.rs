@@ -1304,6 +1304,8 @@ pub struct OpDetail {
     pub applying: Option<String>,
     /// A rebase waiting for the user in the middle (`edit` / `break`).
     pub stop: Option<gitops::StopInfo>,
+    /// The rebase holds local changes it set aside (`--autostash`); git puts them back when it ends.
+    pub autostash: bool,
 }
 
 /// `'x'` of `Merge branch 'x' into y`.
@@ -1338,20 +1340,20 @@ pub fn op_detail(dir: &str, kind: &str) -> Option<OpDetail> {
             // `Merge branch 'x' of <url>` is what a pull writes: the branch is the remote one
             let by_hash = file("MERGE_HEAD").map(|h| name_of(dir, &h));
             let target = if first.contains("' of ") { by_hash } else { merged_name(first).or(by_hash) };
-            Some(OpDetail { kind: kind.into(), target, branch: current_branch(dir), step: 0, total: 0, message: msg.map(|m| m.trim_end().to_string()).filter(|m| !m.is_empty()), applying: None, stop: None })
+            Some(OpDetail { kind: kind.into(), target, branch: current_branch(dir), step: 0, total: 0, message: msg.map(|m| m.trim_end().to_string()).filter(|m| !m.is_empty()), applying: None, stop: None, autostash: false })
         }
         "rebase" => {
             let (d, step, total) = if gd.join("rebase-merge").exists() { ("rebase-merge", "msgnum", "end") } else { ("rebase-apply", "next", "last") };
             let num = |n: &str| file(&format!("{d}/{n}")).and_then(|s| s.parse::<u32>().ok()).unwrap_or(0);
             let target = file(&format!("{d}/onto")).map(|h| name_of(dir, &h));
             let branch = file(&format!("{d}/head-name")).map(|h| h.strip_prefix("refs/heads/").unwrap_or(&h).to_string()).filter(|h| h != "detached HEAD");
-            Some(OpDetail { kind: kind.into(), target, branch, step: num(step), total: num(total), message: None, applying: applying_of(dir, "REBASE_HEAD"), stop: gitops::rebase_stop(dir) })
+            Some(OpDetail { kind: kind.into(), target, branch, step: num(step), total: num(total), message: None, applying: applying_of(dir, "REBASE_HEAD"), stop: gitops::rebase_stop(dir), autostash: autostash_of(dir).is_some() })
         }
-        "cherry-pick" => Some(OpDetail { kind: kind.into(), target: file("CHERRY_PICK_HEAD").map(|h| short(&h)), branch: current_branch(dir), step: 0, total: 0, message: None, applying: applying_of(dir, "CHERRY_PICK_HEAD"), stop: None }),
-        "revert" => Some(OpDetail { kind: kind.into(), target: file("REVERT_HEAD").map(|h| short(&h)), branch: current_branch(dir), step: 0, total: 0, message: None, applying: applying_of(dir, "REVERT_HEAD"), stop: None }),
+        "cherry-pick" => Some(OpDetail { kind: kind.into(), target: file("CHERRY_PICK_HEAD").map(|h| short(&h)), branch: current_branch(dir), step: 0, total: 0, message: None, applying: applying_of(dir, "CHERRY_PICK_HEAD"), stop: None, autostash: false }),
+        "revert" => Some(OpDetail { kind: kind.into(), target: file("REVERT_HEAD").map(|h| short(&h)), branch: current_branch(dir), step: 0, total: 0, message: None, applying: applying_of(dir, "REVERT_HEAD"), stop: None, autostash: false }),
         "am" => {
             let num = |n: &str| file(&format!("rebase-apply/{n}")).and_then(|s| s.parse::<u32>().ok()).unwrap_or(0);
-            Some(OpDetail { kind: kind.into(), target: None, branch: current_branch(dir), step: num("next"), total: num("last"), message: None, applying: am_subject(&gd), stop: None })
+            Some(OpDetail { kind: kind.into(), target: None, branch: current_branch(dir), step: num("next"), total: num("last"), message: None, applying: am_subject(&gd), stop: None, autostash: false })
         }
         _ => None,
     }
@@ -1376,12 +1378,28 @@ pub fn unmerged_files(dir: &str) -> Vec<String> {
     read(dir, &["diff", "--name-only", "--diff-filter=U"]).unwrap_or_default().lines().map(str::to_string).filter(|l| !l.trim().is_empty()).collect()
 }
 
+#[derive(Debug, Clone, Serialize)]
+pub struct AbortOutcome {
+    /// `merge`, `rebase`, `cherry-pick`, `revert` or `am`: what was given up.
+    pub kind: String,
+    /// The local changes a rebase had set aside (`--autostash`) could not be put back: they are in the stash list (`stash_sha` names them).
+    pub stash_kept: bool,
+    pub stash_sha: Option<String>,
+    /// Putting them back left conflicts in files.
+    pub stash_conflict: bool,
+}
+
 /// `merge --abort`, `rebase --abort` or `cherry-pick --abort`, whichever is in progress.
-pub fn abort_operation(dir: &str) -> Result<String, String> {
+pub fn abort_operation(dir: &str) -> Result<AbortOutcome, String> {
     let Some(kind) = operation_of(dir) else { return Err(tr!("没有正在进行的合并 / 变基 / 优选", "No merge / rebase / cherry-pick in progress").into()) };
-    write_ok(dir, &[kind.as_str(), "--abort"], None)?;
+    let held = autostash_of(dir);
+    let o = exec(dir, &[kind.as_str(), "--abort"], &Opts::default())?;
+    if !o.ok() {
+        return Err(o.text());
+    }
     crate::gitrebase::cleanup(dir);
-    Ok(kind)
+    let stash_sha = autostash_left(dir, held, &text_of(&o));
+    Ok(AbortOutcome { kind, stash_kept: stash_sha.is_some(), stash_conflict: stash_sha.is_some() && !unmerged_files(dir).is_empty(), stash_sha })
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -1393,19 +1411,32 @@ pub struct ContinueOutcome {
     pub files: Vec<String>,
     pub output: String,
     pub stop: Option<gitops::StopInfo>,
-    /// The rebase is over, and the local changes it had set aside (`--autostash`) could not be put back: they are in the stash list.
+    /// The rebase is over, and the local changes it had set aside (`--autostash`) could not be put back: they are in the stash list
+    /// (`stash_sha` names them).
     pub stash_kept: bool,
+    pub stash_sha: Option<String>,
+    /// Putting them back left conflicts in files.
+    pub stash_conflict: bool,
 }
 
 impl ContinueOutcome {
     fn new(status: &str, files: Vec<String>, output: String) -> Self {
-        ContinueOutcome { status: status.into(), files, stash_kept: autostash_kept(&output), output, stop: None }
+        ContinueOutcome { status: status.into(), files, stash_kept: false, stash_sha: None, stash_conflict: false, output, stop: None }
     }
 }
 
-/// What git says when the changes a rebase had set aside do not go back into the files.
-pub(crate) fn autostash_kept(output: &str) -> bool {
-    output.contains("Applying autostash resulted in conflicts") || output.contains("Your changes are safe in the stash")
+/// The local changes a rebase had set aside, when they are in the stash list now that it is over: they did not go back into the files.
+/// (git says so too, but the words differ from version to version.) `held`: `autostash_of` before the last command; a rebase that was
+/// started and ended by one command names them in its `output` (`Created autostash: <short hash>`).
+pub(crate) fn autostash_left(dir: &str, held: Option<String>, output: &str) -> Option<String> {
+    let made = || output.split("Created autostash: ").nth(1).and_then(|t| t.split_whitespace().next()).and_then(|h| commit_of(dir, h));
+    held.or_else(made).filter(|h| stash_hashes(dir).contains(h))
+}
+
+/// The commit with the local changes that the rebase in progress has set aside. It has the same hash in the stash list, if it ends up there.
+pub(crate) fn autostash_of(dir: &str) -> Option<String> {
+    let gd = git_dir(dir)?;
+    ["rebase-merge/autostash", "rebase-apply/autostash"].iter().find_map(|f| std::fs::read_to_string(gd.join(f)).ok()).map(|s| s.trim().to_string()).filter(|s| !s.is_empty())
 }
 
 /// `rebase --continue` / `cherry-pick --continue`. A merge is finished with a commit (the commit panel).
@@ -1428,6 +1459,7 @@ pub fn check_skip(dir: &str) -> Result<String, String> {
 
 pub fn skip_operation(dir: &str) -> Result<ContinueOutcome, String> {
     let kind = check_skip(dir)?;
+    let held = autostash_of(dir);
     let o = exec(dir, &[kind.as_str(), "--skip"], &Opts::default())?;
     let text = text_of(&o);
     if o.ok() {
@@ -1435,7 +1467,8 @@ pub fn skip_operation(dir: &str) -> Result<ContinueOutcome, String> {
             return Ok(ContinueOutcome { stop: Some(stop), ..ContinueOutcome::new("stopped", vec![], text) });
         }
         crate::gitrebase::cleanup(dir);
-        return Ok(ContinueOutcome::new("ok", vec![], text));
+        let stash_sha = autostash_left(dir, held, &text);
+        return Ok(ContinueOutcome { stash_kept: stash_sha.is_some(), stash_conflict: stash_sha.is_some() && !unmerged_files(dir).is_empty(), stash_sha, ..ContinueOutcome::new("ok", vec![], text) });
     }
     if operation_of(dir).is_some() && (text.contains("CONFLICT") || !unmerged_files(dir).is_empty()) {
         return Ok(ContinueOutcome::new("conflict", unmerged_files(dir), text));
@@ -1482,6 +1515,7 @@ pub fn continue_with(dir: &str, fold: bool) -> Result<ContinueOutcome, String> {
             write_ok(dir, &["commit", "--amend", "--no-edit", "--no-verify", "--allow-empty", "--cleanup=verbatim"], None)?;
         }
     }
+    let held = autostash_of(dir);
     let o = exec(dir, &[kind.as_str(), "--continue"], &Opts::default())?;
     let text = text_of(&o);
     if o.ok() {
@@ -1489,7 +1523,8 @@ pub fn continue_with(dir: &str, fold: bool) -> Result<ContinueOutcome, String> {
             return Ok(ContinueOutcome { stop: Some(stop), ..ContinueOutcome::new("stopped", vec![], text) });
         }
         crate::gitrebase::cleanup(dir);
-        return Ok(ContinueOutcome::new("ok", vec![], text));
+        let stash_sha = autostash_left(dir, held, &text);
+        return Ok(ContinueOutcome { stash_kept: stash_sha.is_some(), stash_conflict: stash_sha.is_some() && !unmerged_files(dir).is_empty(), stash_sha, ..ContinueOutcome::new("ok", vec![], text) });
     }
     if operation_of(dir).is_some() && (text.contains("CONFLICT") || !unmerged_files(dir).is_empty()) {
         return Ok(ContinueOutcome::new("conflict", unmerged_files(dir), text));

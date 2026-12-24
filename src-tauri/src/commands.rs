@@ -867,7 +867,7 @@ pub async fn git_integrate(state: State<'_, AppState>, project_id: String, path:
 }
 
 #[tauri::command]
-pub async fn git_op_abort(state: State<'_, AppState>, project_id: String, path: String) -> CmdResult<crate::gitflow::Flow<String>> {
+pub async fn git_op_abort(state: State<'_, AppState>, project_id: String, path: String) -> CmdResult<crate::gitflow::Flow<crate::gitbranch::AbortOutcome>> {
     let dir = git_target(&state, &project_id, &path).await?;
     state.supervisor.git_abort(&project_id, &dir).await
 }

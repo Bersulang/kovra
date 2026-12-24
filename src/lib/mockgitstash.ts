@@ -447,6 +447,16 @@ function push(ctx: GitWorkCtx, req: { message?: string | null; include_untracked
   return { created: true, sha: st.sha, output: `Saved working directory and index state ${raw}` };
 }
 
+/** The local changes that a smart operation sets aside: a stash, whose hash is returned (`null`: nothing to stash). */
+export function stashAside(ctx: GitWorkCtx, message: string): string | null {
+  const w = workFor(ctx.path);
+  const open = Object.values(w.files).filter((f) => f.conflict);
+  for (const f of open) f.conflict = false;
+  const o = push(ctx, { message, include_untracked: true, keep_index: false, paths: Object.entries(w.files).filter(([, f]) => !open.includes(f)).map(([p]) => p) });
+  for (const f of open) f.conflict = true;
+  return o.sha;
+}
+
 function apply(ctx: GitWorkCtx, req: { sha: string; index: boolean; pop: boolean }): GitStashApplyOutcome {
   const w = workFor(ctx.path);
   const { s, i } = find(ctx, req.sha);

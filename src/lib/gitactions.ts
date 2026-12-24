@@ -5,6 +5,7 @@ import { api } from "./api";
 import { copyText } from "./clipboard";
 import { depsText, installCommand, loadMethod, repoKey, saveMethod, updateText } from "./gitbranches";
 import { ask, cancelOp, MAX_COMPARES, MAX_VIEWS, runSync, useGitUi, withOp, type CompareTab, type ViewTab } from "./gitstore";
+import { localChanges, localChangesAfter } from "./gitkept";
 import { useStore } from "./store";
 import type { GitCheckoutOutcome, GitCheckoutRequest, GitDepHint, GitFlow, GitIntegrateRequest, GitPushRequest, GitUpdateMethod } from "./types";
 import { sep, t } from "./i18n.ts";
@@ -102,13 +103,14 @@ async function afterCheckout(path: string, req: GitCheckoutRequest, res: GitFlow
     return o;
   }
   const where = o.detached ? t("已签出 {target}（detached HEAD：不在任何分支上，新的提交不属于任何分支）", { target: req.target }) : req.kind === "create" ? t("已创建并签出分支 {branch}", { branch: o.branch }) : t("已签出 {branch}", { branch: o.branch });
-  if (o.stash_conflict) {
-    s.notify(t("{where}。本地更改恢复时有冲突：储藏保留着，冲突的文件在更改列表里", { where }), "error", undefined, {
+  const local = localChanges(path, o, t("；本地更改已先储藏、签出后恢复"));
+  if (local.kept) {
+    s.notify(where + local.note, "error", undefined, {
       output: o.output,
-      actions: [{ label: t("查看更改"), fn: () => s.openGit("commit", undefined, path), primary: true }],
+      actions: [...local.actions, { label: t("查看更改"), fn: () => s.openGit("commit", undefined, path), primary: !local.actions.length }],
     });
   } else {
-    const smart = o.stashed ? t("；本地更改已先储藏、签出后恢复") : req.strategy === "force" ? t("；本地更改已丢弃") : "";
+    const smart = local.note || (req.strategy === "force" ? t("；本地更改已丢弃") : "");
     s.notify(where + smart + restartedText(res.restarted), "info", undefined, { output: o.output, life: o.output ? 6000 : undefined });
   }
   notifyDeps(res.deps);
@@ -254,14 +256,15 @@ export async function runUpdate(path: string, method: GitUpdateMethod): Promise<
   try {
     const res = await withOp(path, t("正在更新…"), (id) => api.gitUpdateProject(pid, path, method, id));
     const o = res.outcome;
-    if (o.sync.cancelled) s.notify(t("已取消更新"));
+    const local = localChanges(path, o, t("；本地更改已先储藏、更新后恢复"), o.conflicts);
+    if (o.sync.cancelled) s.notify(t("已取消更新") + (local.kept ? local.note : ""), local.kept ? "error" : "info", undefined, { actions: local.actions });
     else if (!o.sync.ok && !o.conflicts) {
-      const actions = o.sync.auth ? [{ label: t("在终端里打开"), fn: () => void s.openIn("terminal", [path]), primary: true }] : undefined;
-      s.notify(o.sync.auth ? t("更新失败：{AUTH_TEXT}", { AUTH_TEXT: AUTH_TEXT() }) : t("更新失败"), "error", undefined, { output: o.sync.output, actions });
-    } else if (o.conflicts || o.stash_conflict) {
-      s.notify(updateText(o), "error", undefined, { output: o.sync.output, actions: [{ label: t("查看更改"), fn: () => s.openGit("commit", undefined, path), primary: true }] });
+      const actions = o.sync.auth ? [{ label: t("在终端里打开"), fn: () => void s.openIn("terminal", [path]), primary: !local.actions.length }] : [];
+      s.notify((o.sync.auth ? t("更新失败：{AUTH_TEXT}", { AUTH_TEXT: AUTH_TEXT() }) : t("更新失败")) + (local.kept ? local.note : ""), "error", undefined, { output: o.sync.output, actions: [...local.actions, ...actions] });
+    } else if (o.conflicts || local.kept) {
+      s.notify(updateText(o) + local.note, "error", undefined, { output: o.sync.output, actions: [...local.actions, { label: t("查看更改"), fn: () => s.openGit("commit", undefined, path), primary: !local.actions.length }] });
     } else {
-      s.notify(updateText(o) + restartedText(res.restarted), "info", undefined, {
+      s.notify(updateText(o) + local.note + restartedText(res.restarted), "info", undefined, {
         output: o.sync.output,
         life: 8000,
         actions: o.commits ? [{ label: t("查看日志"), fn: () => s.openGit("log", undefined, path) }] : undefined,
@@ -292,18 +295,18 @@ export async function integrate(path: string, req: GitIntegrateRequest, what: st
       return ok ? integrate(path, { ...req, smart: true }, what) : false;
     }
     if (o.status === "conflict") {
-      s.notify(t("{what}遇到冲突：解决冲突后点页顶的「继续」，或「中止」", { what }), "error", undefined, {
+      s.notify(t("{what}遇到冲突：解决冲突后点页顶的「继续」，或「中止」", { what }) + localChanges(path, o, "", true).note, "error", undefined, {
         output: o.output,
         actions: [{ label: t("查看更改"), fn: () => s.openGit("commit", undefined, path), primary: true }],
       });
       refreshAll();
       return false;
     }
-    if (o.stash_conflict) s.notify(t("{what}完成，但本地更改恢复时有冲突：储藏保留着，冲突的文件在更改列表里", { what }), "error", undefined, { output: o.output });
-    else s.notify(t("{what}完成{p1}{restartedText}", { what, p1: o.stashed ? t("；本地更改已先储藏、完成后恢复") : "", restartedText: restartedText(res.restarted) }), "info", undefined, { output: o.output, life: o.output ? 6000 : undefined });
+    const local = localChanges(path, o, t("；本地更改已先储藏、完成后恢复"));
+    s.notify(t("{what}完成{p1}{restartedText}", { what, p1: local.note, restartedText: restartedText(res.restarted) }), local.kept ? "error" : "info", undefined, { output: o.output, life: o.output && !local.kept ? 6000 : undefined, actions: local.actions });
     notifyDeps(res.deps);
     refreshAll();
-    return !o.stash_conflict;
+    return !local.kept;
   } catch (e) {
     s.notify(msg(e), "error");
     refreshAll();
@@ -321,7 +324,8 @@ export async function abortOperation(path: string, kind: string): Promise<void> 
   if (!(await confirmRestart(path, t("中止{name}", { name })))) return;
   try {
     const res = await withOp(path, t("正在中止{name}…", { name }), () => api.gitOpAbort(pid, path));
-    st().notify(t("已中止{name}{restartedText}", { name, restartedText: restartedText(res.restarted) }));
+    const local = await localChangesAfter(path, res.outcome);
+    st().notify(t("已中止{name}{restartedText}", { name, restartedText: restartedText(res.restarted) }) + local.note, local.kept ? "error" : "info", undefined, { actions: local.actions });
   } catch (e) {
     st().notify(msg(e), "error");
   }
@@ -337,7 +341,8 @@ export async function skipOperation(path: string): Promise<void> {
     const o = res.outcome;
     if (o.status === "conflict") st().notify(t("下一个提交也有冲突，解决后再点「继续」，或「跳过」"), "error", undefined, { output: o.output });
     else {
-      st().notify(t("已跳过这个提交{restartedText}", { restartedText: restartedText(res.restarted) }), "info", undefined, { output: o.output });
+      const local: Awaited<ReturnType<typeof localChangesAfter>> = o.status === "ok" ? await localChangesAfter(path, o) : { note: "", kept: false, actions: [] };
+      st().notify(t("已跳过这个提交{restartedText}", { restartedText: restartedText(res.restarted) }) + local.note, local.kept ? "error" : "info", undefined, { output: o.output, actions: local.actions });
       notifyDeps(res.deps);
     }
   } catch (e) {
@@ -356,7 +361,8 @@ export async function continueOperation(path: string): Promise<void> {
     if (o.status === "conflict") st().notify(t("下一个提交也有冲突，解决后再点「继续」"), "error", undefined, { output: o.output });
     else if (o.status === "unresolved") st().notify(t("还有 {filesCount} 个文件有冲突，全部解决（标记为已解决）后才能继续", { filesCount: o.files.length }), "error");
     else {
-      st().notify(t("已完成{restartedText}", { restartedText: restartedText(res.restarted) }), "info", undefined, { output: o.output });
+      const local = await localChangesAfter(path, o);
+      st().notify(t("已完成{restartedText}", { restartedText: restartedText(res.restarted) }) + local.note, local.kept ? "error" : "info", undefined, { output: o.output, actions: local.actions });
       notifyDeps(res.deps);
     }
   } catch (e) {
