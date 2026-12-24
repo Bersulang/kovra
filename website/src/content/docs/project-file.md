@@ -53,6 +53,7 @@ settings:
 | `script` | 运行 `package.json` 里的哪个脚本。 |
 | `links` | 服务之间的连接，见下文。 |
 | `envs` | 每个环境用哪个目录。`members` 中为 `null` 的仓库借用主环境。 |
+| `envs[].leftovers` | 删除环境时没能删掉的目录，由 Kovra 维护，删干净后自动消失。 |
 | `ports` | 其它环境里服务的端口，按工作树目录记住。 |
 | `settings` | 新建环境的命名规则、要复制的本地配置文件、是否自动准备。 |
 

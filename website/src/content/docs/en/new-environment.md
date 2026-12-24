@@ -35,6 +35,25 @@ It also copies gitignored local configuration files into the new worktree. By de
 
 If any step fails, Kovra rolls back cleanly so no partial state is left behind.
 
+There is one exception: the repository's own `post-checkout` hook fails, for example because git-lfs or node can't be found. The worktree is complete at that point, so Kovra keeps the environment and tells you which repository's hook failed and what it printed. If you need what the hook was going to do, run it by hand in the worktree.
+
+While an environment is being created, other projects and the project's existing environments stay usable.
+
+## Environment names
+
+Each environment also has an id, used on the command line and in the log folders. It is made of the lowercase letters and digits of the name. When two names give the same id, the later environment gets `-2`, `-3` and so on.
+
+A name can't be the same as that of an existing environment, including hidden ones. You can show a hidden environment again in the project settings.
+
+## Deleting an environment
+
+Deleting an environment stops its services and deletes its worktree folders. The git branches stay. Kovra checks all worktrees first. In either of these cases it deletes nothing and tells you why:
+
+- There are uncommitted changes. Changes, stashes and unpushed commits inside a submodule count too.
+- A worktree is locked with `git worktree lock`.
+
+If a program is using a file in one of the folders, Kovra still deletes the other repositories' worktrees, and the environment stays in the list with what is left. Close the program and delete the environment again. If new files have appeared in the leftover folder, Kovra doesn't delete them; that is up to you.
+
 ## Missing local files in an existing environment
 
 If an existing environment is missing any of these local configuration files, you can sync them from the main directory in one click from the UI.

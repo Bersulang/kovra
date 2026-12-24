@@ -22,6 +22,7 @@ import {
 import { useStore } from "../lib/store";
 import type { CommandChoice, Launcher, ServiceDef } from "../lib/types";
 import { Button } from "./Button";
+import { warnPortClashes } from "./PortControl";
 import { Chip, FieldError, InfoTip, Modal, Segmented, Select, TextInput, type SelectOption } from "./ui";
 import { paren, sep, t, tr } from "../lib/i18n";
 
@@ -174,6 +175,7 @@ export function AddServiceDialog() {
       const first = list[0] && Object.keys(list[0].services)[0] ? `${list[0].name}/${Object.keys(list[0].services)[0]}` : null;
       const count = list.reduce((n, r) => n + Object.keys(r.services).length, 0);
       await finish(count === 1 && first ? first.split("/")[1] : t("{count} 个服务", { count }), first);
+      warnPortClashes();
     } catch (e) {
       setError(msg(e));
       setBusy(false);

@@ -91,7 +91,8 @@ impl Supervisor {
         let ctx: Vec<ProjectCtx> = projects
             .iter()
             .map(|p| {
-                let _g = self.inner.plan_lock.lock().unwrap();
+                let lock = self.inner.plan_lock(&p.id);
+                let _g = lock.lock().unwrap();
                 match plan_sync(&self.inner, &p.id) {
                     Ok((project, _, plan)) => ctx_from_plan(&project, &plan),
                     // a project whose repositories cannot be read still has its directories

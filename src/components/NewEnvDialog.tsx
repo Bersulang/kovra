@@ -46,8 +46,9 @@ export function NewEnvDialog() {
     };
   }, [projectId]);
 
-  const taken = useMemo(() => [...(view?.environments.map((e) => e.name) ?? []), ...(view?.hidden.map((h) => h.name) ?? [])], [view]);
-  const nameError = validateEnvName(name, taken);
+  const taken = useMemo(() => view?.environments.map((e) => e.name) ?? [], [view]);
+  const hidden = useMemo(() => view?.hidden.map((h) => h.name) ?? [], [view]);
+  const nameError = validateEnvName(name, taken, hidden);
   const chosen = form?.repos.filter((r) => picked[r.repo] && r.selectable) ?? [];
   const single = (form?.repos.length ?? 0) === 1;
   const preview = form ? envPreview(form, name, chosen.map((r) => r.repo)) : [];
@@ -67,7 +68,7 @@ export function NewEnvDialog() {
     setBusy(true);
     setError(null);
     try {
-      const id = await api.createEnv(
+      const { id, warnings } = await api.createEnv(
         projectId,
         name.trim(),
         chosen.map((r) => {
@@ -80,6 +81,7 @@ export function NewEnvDialog() {
       useStore.getState().setEnvFilter(id);
       selectEnv(id);
       notify(t("已新建环境“{p0}”", { p0: name.trim() }));
+      for (const w of warnings) notify(w, "error");
       setNewEnv(false);
     } catch (e) {
       setError(String(e instanceof Error ? e.message : e));

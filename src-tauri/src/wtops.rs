@@ -4,7 +4,7 @@
 //! is the supervisor's job.
 
 use crate::git;
-use crate::paths::norm_path;
+use crate::paths::{dir_key, future_dir_key};
 use serde::Serialize;
 use std::path::{Path, PathBuf};
 
@@ -316,35 +316,83 @@ pub struct Created {
     pub dir: PathBuf,
     pub branch: String,
     pub copied: Vec<String>,
+    /// The worktree is there, but something about it did not go well (its `post-checkout` hook failed).
+    pub warning: Option<String>,
 }
 
-fn undo(repo_path: &str, dir: &Path, branch: &str) {
+/// Remove a worktree that Kovra has just created, and its branch. (No `git worktree prune`: it would also forget worktrees of others
+/// whose drive is not plugged in.)
+pub fn undo(repo_path: &str, dir: &Path, branch: &str) {
     let _ = git::remove_worktree(repo_path, dir, true);
     if dir.exists() {
         let _ = std::fs::remove_dir_all(dir);
+        let _ = git::remove_worktree(repo_path, dir, true);
     }
     let _ = git::delete_branch(repo_path, branch);
-    let _ = git::git_command().arg("-C").arg(repo_path).args(["worktree", "prune"]).output();
+}
+
+/// The entry of the worktree at `dir` in `git worktree list`.
+fn listed(repo_path: &str, dir: &Path) -> Result<Option<git::Worktree>, String> {
+    let key = future_dir_key(dir);
+    Ok(git::list_worktrees(repo_path)?.into_iter().find(|w| future_dir_key(Path::new(&w.path)) == key))
+}
+
+/// What a hook printed: the end of git's error output, without git's own progress line.
+fn hook_words(e: &str) -> String {
+    let lines: Vec<&str> = e.lines().map(str::trim).filter(|l| !l.is_empty() && !l.starts_with("Preparing worktree") && !l.starts_with("HEAD is now at")).collect();
+    lines[lines.len().saturating_sub(3)..].join("\n")
+}
+
+/// `git worktree add -b`. Returns a warning when git reports an error although the worktree is finished.
+///
+/// Git takes a worktree back itself when it could not check it out. One that is still registered after an error is complete, and what
+/// failed is the repository's `post-checkout` hook, which runs last (git-lfs, husky or node is not on the PATH, say). Git keeps the
+/// worktree then, and so does Kovra: a hook that always fails would otherwise make every new environment impossible, and what it left
+/// undone can be done by hand.
+fn add_worktree(r: &CreateRequest) -> Result<Option<String>, String> {
+    if r.dir.exists() {
+        return Err(trf!("目录 {} 已存在", "The folder {} already exists", r.dir.display()));
+    }
+    if listed(&r.repo_path, &r.dir)?.is_some() {
+        // git remembers a worktree here whose folder was deleted by hand: its place is needed
+        git::remove_worktree(&r.repo_path, &r.dir, false)?;
+    }
+    let branch_was_there = git::branch_exists(&r.repo_path, &r.branch);
+    let Err(e) = git::add_worktree(&r.repo_path, &r.dir, &r.branch, &r.base) else { return Ok(None) };
+    let made = listed(&r.repo_path, &r.dir).ok().flatten().filter(|w| !w.prunable && w.branch.as_deref() == Some(r.branch.as_str()));
+    if !branch_was_there && made.is_some() {
+        return Ok(Some(trf!(
+            "{}：工作树已建好，但仓库的 post-checkout 钩子执行失败，它负责的事（例如下载 LFS 文件、安装依赖）没有做完，需要时请在工作树里手动运行。钩子的输出：{}",
+            "{}: the worktree is ready, but the repository's post-checkout hook failed. What it takes care of (downloading LFS files or installing dependencies, for example) isn't done; run it by hand in the worktree if you need it. The hook said: {}",
+            r.repo,
+            hook_words(&e)
+        )));
+    }
+    // git may have created the branch before it failed; the directory is not ours to touch
+    if !branch_was_there && git::branch_exists(&r.repo_path, &r.branch) {
+        let _ = git::delete_branch(&r.repo_path, &r.branch);
+    }
+    Err(e)
 }
 
 /// Create the worktrees (`git worktree add -b`) and copy the local configuration files. When any
-/// step fails, everything created so far is removed again (worktrees, directories, new branches).
+/// step fails, everything created so far is removed again (worktrees, directories, new branches). A `post-checkout` hook that fails is
+/// no such failure (see [`add_worktree`]).
 pub fn create_worktrees(reqs: &[CreateRequest], copy_patterns: &[String]) -> Result<Vec<Created>, String> {
-    let mut done: Vec<(CreateRequest, Vec<String>)> = vec![];
-    for r in reqs {
-        let step = (|| -> Result<Vec<String>, String> {
-            let branch_was_there = git::branch_exists(&r.repo_path, &r.branch);
-            if let Err(e) = git::add_worktree(&r.repo_path, &r.dir, &r.branch, &r.base) {
-                // git may have created the branch before it failed; the directory is not ours to touch
-                if !branch_was_there && git::branch_exists(&r.repo_path, &r.branch) {
-                    let _ = git::delete_branch(&r.repo_path, &r.branch);
-                }
-                let _ = git::git_command().arg("-C").arg(&r.repo_path).args(["worktree", "prune"]).output();
-                return Err(trf!("为 {} 创建工作树失败：{e}", "Couldn't create the worktree for {}: {e}", r.repo));
+    let mut done: Vec<Created> = vec![];
+    let undo_all = |done: Vec<Created>| {
+        for d in done.iter().rev() {
+            if let Some(r) = reqs.iter().find(|r| r.repo == d.repo) {
+                undo(&r.repo_path, &d.dir, &d.branch);
             }
+        }
+    };
+    for r in reqs {
+        let step = (|| -> Result<Created, String> {
+            let warning = add_worktree(r).map_err(|e| trf!("为 {} 创建工作树失败：{e}", "Couldn't create the worktree for {}: {e}", r.repo))?;
             // from here on the branch and the directory exist and must be undone on failure
             match copy_local_files(Path::new(&r.repo_path), &r.dir, copy_patterns) {
-                Ok(c) => Ok(c),
+                Ok(copied) => Ok(Created { repo: r.repo.clone(), dir: r.dir.clone(), branch: r.branch.clone(), copied, warning }),
                 Err(e) => {
                     undo(&r.repo_path, &r.dir, &r.branch);
                     Err(trf!("为 {} 复制本地配置文件失败：{e}", "Couldn't copy the local config files for {}: {e}", r.repo))
@@ -352,66 +400,161 @@ pub fn create_worktrees(reqs: &[CreateRequest], copy_patterns: &[String]) -> Res
             }
         })();
         match step {
-            Ok(copied) => done.push((r.clone(), copied)),
+            Ok(c) => done.push(c),
             Err(e) => {
                 let n = done.len();
-                for (d, _) in done.into_iter().rev() {
-                    undo(&d.repo_path, &d.dir, &d.branch);
-                }
+                undo_all(done);
                 return Err(if n > 0 { trf!("{e}（已撤销前面创建的 {n} 个工作树）", "{e} (the {n} worktrees created before it were removed again)") } else { e });
             }
         }
     }
-    Ok(done
-        .into_iter()
-        .map(|(r, copied)| Created { repo: r.repo, dir: r.dir, branch: r.branch, copied })
-        .collect())
+    Ok(done)
 }
 
-/// Refuse when any of the worktrees has uncommitted changes; otherwise remove them all. The
-/// branches stay. Nothing is touched when the check fails.
-pub fn remove_worktrees(items: &[(String, String, PathBuf)]) -> Result<(), String> {
-    // (repo name, repo path, worktree dir)
-    for (repo, _, dir) in items {
-        if !dir.is_dir() {
+// ---------------------------------------------------------------------------------------------
+// removing
+// ---------------------------------------------------------------------------------------------
+
+/// One worktree of an environment that is to be deleted.
+#[derive(Debug, Clone)]
+pub struct RemoveItem {
+    pub repo: String,
+    pub repo_path: String,
+    pub dir: PathBuf,
+    /// Git has given the worktree up already (at this moment, Unix milliseconds): only its folder is left.
+    pub leftover_since: Option<u64>,
+}
+
+/// Why a worktree is still there, or a part of it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct NotRemoved {
+    pub why: String,
+    /// Git has given it up, the folder could not be emptied: when that was.
+    pub leftover_since: Option<u64>,
+}
+
+/// Files below `dir` that appeared or changed after `since` (links are not followed), at most `max`.
+fn newer_files(dir: &Path, since: u64, max: usize, out: &mut Vec<String>) {
+    let Ok(rd) = std::fs::read_dir(dir) else { return };
+    for e in rd.flatten() {
+        if out.len() >= max {
+            return;
+        }
+        let Ok(md) = std::fs::symlink_metadata(e.path()) else { continue };
+        if md.is_dir() {
+            newer_files(&e.path(), since, max, out);
             continue;
         }
-        let dirty = git::dirty_files(dir)?;
-        if !dirty.is_empty() {
-            let shown: Vec<String> = dirty.iter().take(5).cloned().collect();
-            return Err(trf!(
-                "{repo} 的工作树 {} 里有未提交的改动，没有删除任何内容。请先提交或还原：\n{}{}", "The worktree {} of {repo} has uncommitted changes, so nothing was deleted. Commit or revert them first:\n{}{}",
-                dir.display(),
-                shown.join("\n"),
-                if dirty.len() > 5 { trf!("\n…共 {} 项", "\n… {} in total", dirty.len()) } else { String::new() }
-            ));
+        // a file that was copied here keeps the time it was changed: the time it was created (Windows, macOS) tells
+        let times = [md.modified().ok(), md.created().ok()];
+        let newest = times.into_iter().flatten().filter_map(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map(|d| d.as_millis() as u64).max();
+        if newest.is_none_or(|t| t > since) {
+            out.push(e.path().display().to_string());
         }
     }
-    for (repo, repo_path, dir) in items {
-        if norm_path(&dir.to_string_lossy()) == norm_path(repo_path) {
-            return Err(trf!("{repo} 的主目录不能删除", "The main folder of {repo} can't be deleted"));
+}
+
+/// Why this worktree cannot be deleted, as far as that can be known before anything is touched.
+fn obstacle(item: &RemoveItem, locked: &[(String, String)]) -> Result<Option<String>, String> {
+    let (repo, dir) = (&item.repo, &item.dir);
+    let shown = |l: &[String]| {
+        let more = if l.len() > 5 { trf!("\n…共 {} 项", "\n… {} in total", l.len()) } else { String::new() };
+        format!("{}{more}", l.iter().take(5).cloned().collect::<Vec<_>>().join("\n"))
+    };
+    if dir_key(&dir.to_string_lossy()) == dir_key(&item.repo_path) {
+        return Ok(Some(trf!("{repo} 的主目录不能删除", "The main folder of {repo} can't be deleted")));
+    }
+    if let Some(since) = item.leftover_since {
+        let mut newer = vec![];
+        newer_files(dir, since, 6, &mut newer);
+        return Ok((!newer.is_empty()).then(|| {
+            trf!("{repo} 剩下的目录 {} 里有上次删除之后新出现或改过的文件，请看过以后手动删除：\n{}", "The folder {} left over from {repo} has files that are new or changed since the last deletion; look at them and delete it by hand:\n{}", dir.display(), shown(&newer))
+        }));
+    }
+    let key = dir_key(&dir.to_string_lossy());
+    if let Some((_, why)) = locked.iter().find(|(p, _)| dir_key(p) == key) {
+        let why = if why.is_empty() { String::new() } else { trf!("（{why}）", " ({why})") };
+        return Ok(Some(trf!(
+            "{repo} 的工作树 {} 已被锁定{why}。要删除它，请先运行 git worktree unlock。",
+            "The worktree {} of {repo} is locked{why}. To delete it, run git worktree unlock first.",
+            dir.display()
+        )));
+    }
+    if !dir.is_dir() {
+        return Ok(None);
+    }
+    let dirty = git::unsaved(dir)?;
+    Ok((!dirty.is_empty()).then(|| {
+        trf!("{repo} 的工作树 {} 里有未提交的改动，请先提交或还原：\n{}", "The worktree {} of {repo} has uncommitted changes; commit or revert them first:\n{}", dir.display(), shown(&dirty))
+    }))
+}
+
+/// Can all of these be deleted? The error names every worktree that is in the way, and nothing has been touched.
+pub fn check_removable(items: &[RemoveItem]) -> Result<(), String> {
+    let mut problems = vec![];
+    for i in items {
+        // (a repository that cannot be read will not let go of its worktree either)
+        let found = git::locked_worktrees(&i.repo_path).and_then(|locked| obstacle(i, &locked));
+        problems.extend(found.unwrap_or_else(|e| Some(trf!("{}：{e}", "{}: {e}", i.repo))));
+    }
+    if problems.is_empty() {
+        return Ok(());
+    }
+    Err(trf!("没有删除任何内容。{}", "Nothing was deleted. {}", problems.join("\n")))
+}
+
+/// Delete the folder, for a while: an indexer or a program that is just ending lets go of a file after a moment.
+fn remove_folder(dir: &Path) -> bool {
+    for wait in [0, 100, 200, 400, 800, 1500] {
+        std::thread::sleep(std::time::Duration::from_millis(wait));
+        // (`remove_dir_all` removes links, not their targets)
+        let _ = std::fs::remove_dir_all(dir);
+        if !dir.exists() {
+            return true;
         }
-        if dir.is_dir() {
-            git::remove_worktree(repo_path, dir, false).map_err(|e| trf!("删除 {repo} 的工作树失败：{e}", "Couldn't delete the worktree of {repo}: {e}"))?;
-            // git (on Windows) can leave a `node_modules` behind when it holds symbolic links; the worktree is
-            // registered no more and was clean, so finish the job (`remove_dir_all` removes links, not their targets)
-            if dir.exists() {
-                let _ = std::fs::remove_dir_all(dir);
-                if dir.exists() {
-                    return Err(trf!(
-                        "{repo} 的工作树已从 git 里移除，但目录 {} 里还有文件没能删除（可能被某个程序占用），请手动删除。", "The worktree of {repo} was removed from git, but some files in {} couldn't be deleted (a program may be using them); delete them by hand.",
-                        dir.display()
-                    ));
-                }
+    }
+    false
+}
+
+fn remove_one(item: &RemoveItem) -> Result<(), NotRemoved> {
+    let intact = |why: String| NotRemoved { why, leftover_since: item.leftover_since };
+    if item.leftover_since.is_none() {
+        // git does not delete a worktree with submodules unless it is forced; `check_removable` has looked into them
+        let force = item.dir.is_dir() && !git::submodules(&item.dir).map_err(intact)?.is_empty();
+        if let Err(e) = git::remove_worktree(&item.repo_path, &item.dir, force) {
+            match listed(&item.repo_path, &item.dir) {
+                Ok(None) => {}
+                // the folder is not a worktree any more: only git's note of it is left
+                Ok(Some(w)) if w.prunable => {}
+                _ => return Err(intact(e)),
             }
         }
     }
+    // git gives a worktree up as soon as it begins to delete it. What it could not delete then (a file that a program has open; on
+    // Windows also a `node_modules` with links in it) was clean a moment ago: finish the job
+    if item.dir.exists() && !remove_folder(&item.dir) {
+        return Err(NotRemoved {
+            why: trf!("目录 {} 里还有文件没能删除，可能正被某个程序使用。关掉它以后再删除一次。", "Some files in {} couldn't be deleted; a program may be using them. Close it, then delete the environment again.", item.dir.display()),
+            leftover_since: Some(item.leftover_since.unwrap_or_else(crate::supervisor::now_ms)),
+        });
+    }
+    if item.leftover_since.is_none() && matches!(listed(&item.repo_path, &item.dir), Ok(Some(_))) {
+        let _ = git::remove_worktree(&item.repo_path, &item.dir, true);
+    }
     Ok(())
+}
+
+/// Delete the worktrees; their branches stay. Everything is checked once more first, and then nothing is touched if one of them is in
+/// the way (`Err`). After that each one is on its own: one that cannot be deleted does not stop the others.
+pub fn remove_worktrees(items: &[RemoveItem]) -> Result<Vec<Result<(), NotRemoved>>, String> {
+    check_removable(items)?;
+    Ok(items.iter().map(remove_one).collect())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::paths::norm_path;
 
     #[test]
     fn what_looks_like_configuration() {

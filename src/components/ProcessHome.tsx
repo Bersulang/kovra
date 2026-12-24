@@ -17,7 +17,7 @@ import { envMenu, serviceMenu } from "./menus";
 import { Notices } from "./Notices";
 import { OutboundChips } from "./Outbound";
 import { AddServiceButton, MissingFilesButton, SingleNote } from "./Overview";
-import { PortButton, UserPin } from "./PortControl";
+import { PortButton, PortClash, UserPin } from "./PortControl";
 import { sep, t, tr } from "../lib/i18n";
 
 const COLS = "grid items-center gap-x-3 px-3 [grid-template-columns:120px_minmax(180px,2.2fr)_minmax(76px,0.6fr)_minmax(88px,0.7fr)_minmax(128px,0.9fr)_124px] max-[1000px]:[grid-template-columns:112px_minmax(110px,2fr)_minmax(64px,1fr)_112px]";
@@ -47,6 +47,8 @@ export function ProcessHome() {
   const scoped = scope.map((e) => ({ ...e, services: e.services.filter((s) => matches({ env: e, s })) }));
   const counts = countRows(scoped.flatMap((e) => e.services.map((s) => ({ s }))), pending);
   const groups = groupRows(scoped.map((e) => all.find((x) => x.id === e.id) ?? e).map((e, i) => ({ ...e, services: scoped[i].services })), statusFilter, pending);
+  // an environment that is not fully deleted has no processes left, and has to be seen to
+  if (!filtering(text, statusFilter)) for (const e of scope) if (e.members.some((m) => m.leftover) && !groups.some((g) => g.env.id === e.id)) groups.push({ env: e, rows: [] });
   const procCount = all.reduce((n, e) => n + e.services.length, 0);
   const filterEnv = envFilter ? all.find((e) => e.id === envFilter) : undefined;
   const missingEnvs = useEnvsMissingFiles(scope);
@@ -112,7 +114,7 @@ export function ProcessHome() {
           </div>
         )}
         {groupBy === "env"
-          ? groups.map((g) => <GroupBlock key={g.env.id} g={g} full={all.find((e) => e.id === g.env.id) ?? g.env} folded={filtering(text, statusFilter) || !!envFilter || groups.length === 1 ? (collapsed[g.env.id] ?? false) : (collapsed[g.env.id] ?? defaultCollapsed(g.env.services.map((s) => ({ s }))))} onFold={(v) => setCollapsed(g.env.id, v)} single={!!envFilter} />)
+          ? groups.map((g) => <GroupBlock key={g.env.id} g={g} full={all.find((e) => e.id === g.env.id) ?? g.env} folded={filtering(text, statusFilter) || !!envFilter || groups.length === 1 ? (collapsed[g.env.id] ?? false) : (collapsed[g.env.id] ?? (!g.env.members.some((m) => m.leftover) && defaultCollapsed(g.env.services.map((s) => ({ s })))))} onFold={(v) => setCollapsed(g.env.id, v)} single={!!envFilter} />)
           : groups.length > 0 && <FlatRows groups={groups} all={all} />}
       </div>
       <MissingFilesButton entries={missingEnvs} />
@@ -282,6 +284,7 @@ function Row({ env, s, showEnv }: { env: EnvironmentInfo; s: ServiceInfo; showEn
             <PortButton env={env} s={s} className="inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 font-mono text-[13px] text-muted hover:bg-hover hover:text-fg" data-cell="port">
               {s.port}
               <UserPin s={s} />
+              <PortClash env={env} s={s} />
             </PortButton>
           ) : (
             <span className="px-1.5 text-faint" aria-label={t("没有端口")}>

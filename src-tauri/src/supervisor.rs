@@ -94,6 +94,8 @@ pub struct MemberInfo {
     /// Worktree assigned to the environment; `null`: the repository is not in this environment.
     pub worktree: Option<String>,
     pub branch: Option<String>,
+    /// The worktree was deleted, but files in its folder (this one) could not be removed: deleting the environment again tries once more.
+    pub leftover: Option<String>,
     /// "只能运行一份" services of this worktree: they only run in the main environment and are not listed here.
     pub single_omitted: Vec<envs::SingleOmitted>,
     /// Kovra is switching the branch of this directory right now.
@@ -231,8 +233,14 @@ pub(crate) struct Inner {
     start_lock: Mutex<Stops>,
     /// Who installs dependencies where, by normalised directory.
     installing: Mutex<HashMap<String, Arc<InstallTurn>>>,
-    /// Planning allocates and persists ports, and environment operations change worktrees: one at a time.
-    pub(crate) plan_lock: Mutex<()>,
+    /// See [`Inner::plan_lock`].
+    plan_locks: Mutex<HashMap<String, Arc<Mutex<()>>>>,
+    /// Ports are handed out by one planning at a time, whatever the project.
+    port_lock: Mutex<()>,
+    /// See [`Supervisor::env_op`].
+    env_ops: Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>,
+    /// The worktrees that an environment operation is working on right now.
+    pub(crate) moving: Mutex<Moving>,
     /// Normalised directories whose branch Kovra is switching at the moment.
     pub(crate) switching: Mutex<std::collections::HashSet<String>>,
     /// Normalised directories a git operation of the Git page (rollback, update) is working in at the moment (services stopped around it).
@@ -252,6 +260,42 @@ pub(crate) struct Inner {
     pub(crate) cfg: crate::cfgwatch::CfgWatches,
     /// Where the services' requests go (`outbound::ops`).
     pub(crate) outbound: crate::outbound::ops::Outbound,
+}
+
+/// The worktrees that are being created or deleted. Planning goes on meanwhile, and shows neither half.
+#[derive(Default)]
+pub(crate) struct Moving {
+    /// Keys (`paths::dir_key`) of the folders that are being created: git lists such a worktree long before it is finished.
+    pub creating: std::collections::HashSet<String>,
+    /// Environments that are being deleted, by project and environment id: their worktrees as they were, with the repository of each.
+    pub deleting: HashMap<(String, String), Vec<(String, git::Worktree)>>,
+}
+
+impl Moving {
+    /// What planning takes for the worktrees of `repo`: without the ones that are being created, and with all of an environment that is
+    /// being deleted until that is over.
+    fn settle(&self, project_id: &str, repo: &str, list: &mut Vec<git::Worktree>) {
+        if !self.creating.is_empty() {
+            list.retain(|w| !self.creating.contains(&crate::paths::dir_key(&w.path)));
+        }
+        for (_, wts) in self.deleting.iter().filter(|((p, _), _)| p == project_id) {
+            for (_, w) in wts.iter().filter(|(r, _)| r == repo) {
+                let n = norm_path(&w.path);
+                match list.iter_mut().find(|l| norm_path(&l.path) == n) {
+                    Some(l) => *l = w.clone(),
+                    None => list.push(w.clone()),
+                }
+            }
+        }
+    }
+}
+
+impl Inner {
+    /// Planning reads the project's file and worktrees and writes down what it decides: one at a time per project. It is held for
+    /// moments only: what takes long (creating and deleting worktrees) happens under [`Supervisor::env_op`].
+    pub(crate) fn plan_lock(&self, project_id: &str) -> Arc<Mutex<()>> {
+        self.plan_locks.lock().unwrap().entry(project_id.to_string()).or_default().clone()
+    }
 }
 
 #[derive(Clone)]
@@ -514,16 +558,17 @@ async fn wait_inactive(entry: &Arc<Entry>, limit: Duration) -> Result<(), String
     Ok(())
 }
 
-/// Planning, synchronous (`git worktree list` per repository, ports persisted). Callers hold
-/// `plan_lock` when they need the result to stay valid while they act on it.
+/// Planning, synchronous (`git worktree list` per repository, ports persisted). Callers hold the project's
+/// [`Inner::plan_lock`].
 pub(crate) fn plan_sync(inner: &Inner, project_id: &str) -> Result<(Project, Settings, ProjectPlan), String> {
     let mut project = inner.store.get_project(project_id)?;
-    let settings = inner.store.load_settings()?;
+    let settings = inner.store.load_settings().unwrap_or_default();
     let mut wts = HashMap::new();
     let mut broken = HashMap::new();
     for r in &project.repos {
         match git::list_worktrees(&r.path) {
-            Ok(l) => {
+            Ok(mut l) => {
+                inner.moving.lock().unwrap().settle(project_id, &r.name, &mut l);
                 wts.insert(r.name.clone(), l);
             }
             Err(e) => {
@@ -531,7 +576,15 @@ pub(crate) fn plan_sync(inner: &Inner, project_id: &str) -> Result<(Project, Set
             }
         }
     }
-    let plan = envs::plan_project(&project, &wts, &broken, &|p| !ready::port_in_use(p), cfg!(windows))?;
+    // ports are only looked at when one is needed: then no other planning hands out any, and those of the other projects count as used
+    let wanted = std::cell::Cell::new(false);
+    let mut plan = envs::plan_project(&project, &wts, &broken, &|_| { wanted.set(true); true }, cfg!(windows))?;
+    let mut _ports = None;
+    if wanted.get() {
+        _ports = Some(inner.port_lock.lock().unwrap());
+        let others = inner.store.ports_of_others(project_id);
+        plan = envs::plan_project(&project, &wts, &broken, &|p| !others.contains(&p) && !ready::port_in_use(p), cfg!(windows))?;
+    }
     if plan.ports != project.ports || plan.user_ports != project.user_ports || !plan.records.is_empty() {
         // ports and the grouping of newly found worktrees are remembered
         let ports = plan.ports.clone();
@@ -571,7 +624,10 @@ impl Supervisor {
                 log_seq: Mutex::new(HashMap::new()),
                 start_lock: Mutex::new(Stops::default()),
                 installing: Mutex::new(HashMap::new()),
-                plan_lock: Mutex::new(()),
+                plan_locks: Mutex::new(HashMap::new()),
+                port_lock: Mutex::new(()),
+                env_ops: Mutex::new(HashMap::new()),
+                moving: Mutex::new(Moving::default()),
                 switching: Mutex::new(Default::default()),
                 git_busy: Mutex::new(Default::default()),
                 git_hold: Mutex::new(Default::default()),
@@ -646,12 +702,28 @@ impl Supervisor {
 
     // ---- planning ----
 
+    /// Operations that change which worktrees and branches a project has exclude each other, for as long as they take. Always taken
+    /// before the project's [`Inner::plan_lock`].
+    pub(crate) fn env_op(&self, project_id: &str) -> Arc<tokio::sync::Mutex<()>> {
+        self.inner.env_ops.lock().unwrap().entry(project_id.to_string()).or_default().clone()
+    }
+
+    /// An error while the environment of the service `key` is being deleted: nothing starts in its folders then.
+    pub(crate) fn refuse_while_deleting(&self, key: &str) -> Result<(), String> {
+        let Some((p, env, _)) = envs::parse_key(key) else { return Ok(()) };
+        if self.inner.moving.lock().unwrap().deleting.contains_key(&(p.to_string(), env.to_string())) {
+            return Err(trf!("环境 {env} 正在删除", "The environment {env} is being deleted"));
+        }
+        Ok(())
+    }
+
     /// Load the project, run `git worktree list` for each repo, allocate ports and build the plan.
     pub async fn plan(&self, project_id: &str) -> Result<(Project, Settings, ProjectPlan), String> {
         let me = self.clone();
         let id = project_id.to_string();
         tokio::task::spawn_blocking(move || {
-            let _g = me.inner.plan_lock.lock().unwrap();
+            let lock = me.inner.plan_lock(&id);
+            let _g = lock.lock().unwrap();
             plan_sync(&me.inner, &id)
         })
         .await
@@ -719,6 +791,7 @@ impl Supervisor {
                     repo: m.repo.clone(),
                     worktree: m.worktree.clone(),
                     branch: m.branch.clone(),
+                    leftover: m.leftover.clone(),
                     single_omitted: m.single_omitted.clone(),
                     switching: m.worktree.as_deref().is_some_and(|w| switching.contains(&norm_path(w))),
                 })
@@ -810,6 +883,7 @@ impl Supervisor {
     /// Queue `roots` plus everything they wait for that is not already up, except what was stopped since `ticket`.
     /// Returns immediately; progress is reported through status events.
     pub(crate) fn start_keys(&self, project: &Project, plan: &ProjectPlan, roots: Vec<String>, ticket: u64) -> Result<(), String> {
+        roots.iter().try_for_each(|k| self.refuse_while_deleting(k))?;
         let deps_of = |k: &str| -> Result<Vec<String>, String> {
             let (env, s) = plan.owner_of(k).ok_or_else(|| trf!("服务 {} 不存在", "Service {} does not exist", short_of(k)))?;
             let mut deps = Vec::new();
@@ -1076,6 +1150,7 @@ impl Supervisor {
     pub async fn ensure_service_terminal(&self, key: &str, cols: u16, rows: u16) -> Result<ServiceTerm, String> {
         let (project_id, _env, short) = envs::parse_key(key).ok_or_else(|| trf!("无效的服务键：{key}", "Invalid service key: {key}"))?;
         let (project, _s, plan) = self.plan(project_id).await?;
+        self.refuse_while_deleting(key)?;
         let (env, svc) = plan.owner_of(key).ok_or_else(|| trf!("服务 {short} 不存在", "Service {short} does not exist"))?;
         let entry = self.entry(key);
         let had = entry.term_id().is_some_and(|t| self.inner.terms.info(&t).is_some_and(|i| !i.exited));

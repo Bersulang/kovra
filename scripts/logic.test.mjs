@@ -13,6 +13,7 @@ import {
   nameFound,
   rebaseDraft,
   newServiceDef,
+  portClashes,
   portTakenBy,
   repoInProject,
   uniqueRepoName,
@@ -211,6 +212,12 @@ test("repositories to add: detection stays unless another start method is chosen
   assert.deepEqual(buildRepos([cand("t", "/t", {})], {}, LS, {}), [], "an unrecognised one without an answer is not added");
 });
 
+test("ports that several services of an environment have", () => {
+  const svcs = [{ n: "a", port: 5173 }, { n: "b", port: 8080 }, { n: "c", port: 5173 }, { n: "d", port: null }, { n: "e", port: null }];
+  assert.deepEqual(portClashes(svcs).map((c) => [c.port, c.services.map((s) => s.n)]), [[5173, ["a", "c"]]]);
+  assert.deepEqual(portClashes([]), []);
+});
+
 // ---- new environment ----
 
 test("environment names", () => {
@@ -223,6 +230,8 @@ test("environment names", () => {
   assert.match(validateEnvName("-x", []), /不能以/);
   assert.match(validateEnvName("x".repeat(41), []), /最长/);
   assert.match(validateEnvName("Login", ["login", "main"]), /同名/);
+  assert.doesNotMatch(validateEnvName("Login", ["login"], ["old"]), /隐藏/);
+  assert.match(validateEnvName("OLD", ["login"], ["old"]), /同名.*隐藏/, "a hidden one has the name too, and cannot be seen");
 });
 
 test("the preview shows directory and branch of every ticked repository", () => {

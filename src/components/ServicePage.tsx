@@ -21,7 +21,7 @@ import { Button } from "./Button";
 import { MenuButton, useMenu, type MenuItem } from "./Menu";
 import { serviceMoreMenu } from "./menus";
 import { ServiceSettingsTab } from "./ServiceSettings";
-import { PortButton, UserPin } from "./PortControl";
+import { PortButton, PortClash, UserPin } from "./PortControl";
 import { InfoTip } from "./ui";
 import { t, tr } from "../lib/i18n";
 
@@ -551,6 +551,7 @@ function ServiceHeader({ env, s }: { env: EnvironmentInfo; s: ServiceInfo }) {
             <span className="font-sans max-[1000px]:hidden">{t("端口")}</span>
             {s.port}
             <UserPin s={s} />
+            <PortClash env={env} s={s} />
           </PortButton>
           {s.url && s.status === "running" ? (
             <a href={s.url} data-testid="svc-url" onClick={(e) => (e.preventDefault(), void api.openUrl(s.url!))} className="flex items-center rounded-r-full border-l border-line2 py-0 pl-1.5 pr-2 hover:text-fg" title={t("在浏览器打开 {url}", { url: s.url })} aria-label={t("在浏览器打开 {url}", { url: s.url })}>

@@ -188,6 +188,17 @@ pub struct EnvRecord {
     /// repo name -> worktree path of the environment's own worktree; `null`/absent: the repository is not in this environment.
     #[serde(default)]
     pub members: BTreeMap<String, Option<String>>,
+    /// repo name -> what is left of a worktree whose deletion could not finish: git has given it up, but files in the folder were in use.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub leftovers: BTreeMap<String, Leftover>,
+}
+
+/// The folder of a worktree that was deleted as far as possible.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct Leftover {
+    pub path: String,
+    /// When (Unix milliseconds) git had found the worktree clean and gave it up. A file that is newer is not part of what was deleted.
+    pub since_ms: u64,
 }
 
 fn default_dir_pattern() -> String {
@@ -367,6 +378,27 @@ pub struct Settings {
 impl Default for Settings {
     fn default() -> Self {
         Self { theme: Theme::System, language: Language::System, close_behavior: CloseBehavior::Ask, terminal_font_size: DEFAULT_TERMINAL_FONT, default_shell: None, auto_check_updates: true }
+    }
+}
+
+impl Settings {
+    pub fn is_valid(&self) -> bool {
+        (12..=18).contains(&self.terminal_font_size)
+    }
+
+    /// The settings made of every field that is valid, and the names of the ones that are not (they have their default).
+    pub fn from_fields(fields: serde_json::Map<String, serde_json::Value>) -> (Settings, Vec<String>) {
+        let mut good = serde_json::Map::new();
+        let mut bad = vec![];
+        for (k, v) in fields {
+            let one = serde_json::Map::from_iter([(k.clone(), v.clone())]);
+            if serde_json::from_value::<Settings>(one.into()).is_ok_and(|s| s.is_valid()) {
+                good.insert(k, v);
+            } else {
+                bad.push(k);
+            }
+        }
+        (serde_json::from_value(good.into()).unwrap_or_default(), bad)
     }
 }
 

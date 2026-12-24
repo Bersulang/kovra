@@ -118,10 +118,10 @@ impl Supervisor {
     /// `lock_plan`: the operation can change a branch name, which the plan reads.
     pub async fn flow<T: Send + 'static>(&self, project_id: &str, dir: &str, lock_plan: bool, f: impl FnOnce() -> Result<T, String> + Send + 'static) -> Result<Flow<T>, String> {
         let d = dir.to_string();
-        let me = self.clone();
+        let (op, plan) = (self.env_op(project_id), self.inner.plan_lock(project_id));
         let ((r, before, after, busy), restarted, held) = self
             .with_dir_stopped_hold(project_id, dir, move || {
-                let _g = lock_plan.then(|| me.inner.plan_lock.lock().unwrap());
+                let _g = lock_plan.then(|| (op.blocking_lock(), plan.lock().unwrap()));
                 let before = gitbranch::head_of(&d);
                 let r = f();
                 let after = gitbranch::head_of(&d);
@@ -164,11 +164,11 @@ impl Supervisor {
         dep_hints_for(&services, &files, Path::new(dir))
     }
 
-    /// Run `f` under the plan lock (a branch is created, renamed or deleted: the plan reads the branch names).
-    pub async fn locked<T: Send + 'static>(&self, f: impl FnOnce() -> T + Send + 'static) -> Result<T, String> {
-        let me = self.clone();
+    /// Run `f` under the project's locks (a branch is created, renamed or deleted: the plan reads the branch names).
+    pub async fn locked<T: Send + 'static>(&self, project_id: &str, f: impl FnOnce() -> T + Send + 'static) -> Result<T, String> {
+        let (op, plan) = (self.env_op(project_id), self.inner.plan_lock(project_id));
         tokio::task::spawn_blocking(move || {
-            let _g = me.inner.plan_lock.lock().unwrap();
+            let (_op, _g) = (op.blocking_lock(), plan.lock().unwrap());
             f()
         })
         .await
@@ -183,7 +183,7 @@ impl Supervisor {
     pub async fn git_checkout(&self, project_id: &str, dir: &str, req: CheckoutRequest) -> Result<Flow<CheckoutOutcome>, String> {
         let d = dir.to_string();
         // everything git or the checks would refuse is refused before anything is stopped
-        let prepared = self.locked(move || gitbranch::prepare_checkout(&d, &req)).await??;
+        let prepared = self.locked(project_id, move || gitbranch::prepare_checkout(&d, &req)).await??;
         match prepared {
             gitbranch::Prepared::Done(outcome) => {
                 self.emit_envs_changed(project_id);

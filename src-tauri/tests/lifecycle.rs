@@ -539,7 +539,7 @@ async fn a_new_environment_with_the_name_of_a_deleted_one_starts_from_nothing() 
     fx.save(&dir, vec![("worker", def("node -e \"console.log('old words'); process.exit(4)\"", None))]);
     // (the branch of a deleted environment stays, so each has its own)
     let new = |branch: &str| vec![NewEnvRepo { repo: "app".into(), base: Some("main".into()), branch: Some(branch.into()), dir: None }];
-    let id = fx.sup.create_env("t", "again", new("first")).await.unwrap();
+    let id = fx.sup.create_env("t", "again", new("first")).await.unwrap().id;
     let k = service_key("t", &id, "app/worker");
     fx.sup.start_service(&k).await.unwrap();
     fx.until("crashed", 40, || fx.sup.runtime_of(&k).status == ServiceStatus::Crashed).await;
@@ -548,7 +548,7 @@ async fn a_new_environment_with_the_name_of_a_deleted_one_starts_from_nothing() 
     fx.sup.delete_env("t", &id, true).await.unwrap();
     assert!(fx.sup.terminals().list().is_empty());
 
-    let id2 = fx.sup.create_env("t", "again", new("second")).await.unwrap();
+    let id2 = fx.sup.create_env("t", "again", new("second")).await.unwrap().id;
     assert_eq!(id2, id);
     assert_eq!(fx.sup.runtime_of(&k), ServiceRuntime::default());
     assert!(fx.sup.get_logs(&k, None, 1000).is_empty() && fx.sup.run_from(&k).is_none());

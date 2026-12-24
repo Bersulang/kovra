@@ -68,7 +68,8 @@ impl Supervisor {
             return Some(f.clone());
         }
         let facts = {
-            let _g = self.inner.plan_lock.lock().unwrap();
+            let lock = self.inner.plan_lock(project_id);
+            let _g = lock.lock().unwrap();
             plan_sync(&self.inner, project_id).ok().map(|(_, _, plan)| PlanFacts::from_plan(project_id, &plan))
         };
         let mut g = self.inner.outbound.plans.lock().unwrap();
