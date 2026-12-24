@@ -53,6 +53,7 @@ settings:
 | `script` | Which `package.json` script to execute. |
 | `links` | Connections between services (see below). |
 | `envs` | Directory mapping for each environment. Repositories set to `null` in `members` borrow from the main environment. |
+| `envs[].leftovers` | Folders that could not be fully removed when the environment was deleted. Kovra maintains this and removes it once they are gone. |
 | `ports` | Service ports for non-main environments, persisted per worktree path. |
 | `settings` | Naming patterns for new environments, local config files to copy, and auto-prepare preference. |
 

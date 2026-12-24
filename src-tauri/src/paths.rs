@@ -98,6 +98,46 @@ pub fn dir_key(p: &str) -> String {
     }
 }
 
+/// [`dir_key`] of a folder that may not exist yet: its nearest parent that does is resolved.
+pub fn future_dir_key(p: &std::path::Path) -> String {
+    let mut rest: Vec<String> = vec![];
+    let mut cur = p;
+    loop {
+        if let Ok(real) = std::fs::canonicalize(cur) {
+            let base = norm_path(&real.to_string_lossy());
+            rest.reverse();
+            return rest.iter().fold(base, |b, r| format!("{}/{}", b.trim_end_matches('/'), norm_path(r)));
+        }
+        match (cur.file_name(), cur.parent()) {
+            (Some(n), Some(up)) => {
+                rest.push(n.to_string_lossy().into_owned());
+                cur = up;
+            }
+            _ => return norm_path(&p.to_string_lossy()),
+        }
+    }
+}
+
+/// Is the drive, network share or volume of a path there? A folder on one that is not may be back tomorrow.
+pub fn volume_present(p: &str) -> bool {
+    let path = std::path::Path::new(p);
+    #[cfg(not(windows))]
+    {
+        // macOS mounts below /Volumes, Linux below /mnt and /media/<user>
+        let parts: Vec<_> = path.components().collect();
+        let first = parts.get(1).map(|c| c.as_os_str().to_string_lossy().into_owned()).unwrap_or_default();
+        let depth = match first.as_str() {
+            "Volumes" | "mnt" => 3,
+            "media" => 4,
+            _ => 1,
+        };
+        if parts.len() > depth {
+            return parts[..depth].iter().collect::<PathBuf>().exists();
+        }
+    }
+    path.ancestors().last().is_none_or(|root| root.as_os_str().is_empty() || root.exists())
+}
+
 /// Convert to the platform's native separator (backslashes on Windows).
 pub fn native_path(p: &str) -> String {
     if cfg!(windows) {
@@ -137,6 +177,30 @@ mod tests {
         }
         let gone = d.path().join("gone").to_string_lossy().into_owned();
         assert_eq!(dir_key(&gone), norm_path(&gone));
+    }
+
+    #[test]
+    fn a_folder_that_is_to_be_created_has_the_key_it_will_have() {
+        let d = tempfile::tempdir().unwrap();
+        let p = d.path().join("group").join("Web_x");
+        let before = future_dir_key(&p);
+        std::fs::create_dir_all(&p).unwrap();
+        assert_eq!(before, dir_key(&p.to_string_lossy()));
+        assert_eq!(before, future_dir_key(&p));
+    }
+
+    #[test]
+    fn a_drive_that_is_not_plugged_in_is_not_present() {
+        assert!(volume_present(&std::env::temp_dir().join("nope/x").to_string_lossy()));
+        #[cfg(windows)]
+        {
+            let free = (b'D'..=b'Z').rev().map(|c| format!("{}:\\", c as char)).find(|r| !std::path::Path::new(r).exists());
+            if let Some(root) = free {
+                assert!(!volume_present(&format!("{root}wt\\login")));
+            }
+        }
+        #[cfg(not(windows))]
+        assert!(!volume_present("/Volumes/not-plugged-in/wt/login") && !volume_present("/mnt/not-mounted/wt"));
     }
 
     #[test]

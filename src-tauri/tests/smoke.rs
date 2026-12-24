@@ -210,7 +210,8 @@ async fn demo_project_end_to_end() {
     let id = sup
         .create_env("demo", "e2e-new", vec![envops::NewEnvRepo { repo: "frontend".into(), base: None, branch: None, dir: None }])
         .await
-        .unwrap();
+        .unwrap()
+        .id;
     let wt = repos.join("frontend_e2e-new");
     assert!(wt.join(".env.local").is_file(), "ignored local file copied");
     sup.delete_env("demo", &id, true).await.unwrap();

@@ -150,13 +150,12 @@ impl Fx {
 
     /// Running with a known process; then a moment for the watcher to take its hashes.
     async fn running_pid(&self, service: &str, secs: u64) -> u32 {
-        let pid = self.until(secs, || {
+        self.until(secs, || {
             let r = self.rt(service);
             (r.status == ServiceStatus::Running).then_some(r.pid).flatten()
         })
         .await
-        .unwrap_or_else(|| panic!("{service} is not running: {:?}; logs: {:#?}", self.rt(service), self.logs(service)));
-        pid
+        .unwrap_or_else(|| panic!("{service} is not running: {:?}; logs: {:#?}", self.rt(service), self.logs(service)))
     }
 
     async fn until<T>(&self, secs: u64, mut f: impl FnMut() -> Option<T>) -> Option<T> {

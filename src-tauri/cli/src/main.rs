@@ -82,7 +82,7 @@ fn run() -> i32 {
                 }
             };
             let defaults = mcp::Defaults { cwd, project: cli.global.project.clone(), env: cli.global.env.clone() };
-            mcp::run(defaults, lang, &mcp::HomeApi { home })
+            mcp::run(defaults, lang, std::sync::Arc::new(mcp::HomeApi { home }))
         }
         _ => api_command(&cli, &home, lang),
     }

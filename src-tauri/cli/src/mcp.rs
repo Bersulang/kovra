@@ -6,7 +6,9 @@ use crate::lang::Lang;
 use serde_json::{Map, Value, json};
 use std::io::{BufRead, Write};
 use std::path::{Path, PathBuf};
-use std::time::Duration;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
 pub const SUPPORTED_VERSIONS: &[&str] = &["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"];
 pub const FALLBACK_VERSION: &str = "2025-06-18";
@@ -38,6 +40,7 @@ pub struct Defaults {
     pub env: Option<String>,
 }
 
+#[derive(Clone)]
 pub struct State {
     pub defaults: Defaults,
     pub lang: Lang,
@@ -239,29 +242,30 @@ fn reply_err(id: &Value, e: RpcError) -> Value {
     json!({ "jsonrpc": "2.0", "id": id, "error": { "code": e.code, "message": e.message } })
 }
 
-/// One line from the client → the line to answer with (`None` for notifications and responses).
-pub fn handle_message(state: &mut State, line: &str, api: &dyn Api) -> Option<String> {
+/// One line from the client, or the reply to one that cannot be read.
+fn parse_line(line: &str) -> Result<Option<Value>, String> {
     let line = line.trim();
     if line.is_empty() {
-        return None;
+        return Ok(None);
     }
-    let msg: Value = match serde_json::from_str(line) {
-        Ok(v) => v,
-        Err(e) => return Some(reply_err(&Value::Null, rpc_err(-32700, format!("Parse error: {e}"))).to_string()),
-    };
+    serde_json::from_str(line).map(Some).map_err(|e| reply_err(&Value::Null, rpc_err(-32700, format!("Parse error: {e}"))).to_string())
+}
+
+/// One message from the client → the line to answer with (`None` for notifications, responses and requests that were cancelled).
+fn answer(state: &mut State, msg: Value, api: &dyn Api, marks: &[Mark]) -> Option<String> {
     match msg {
         Value::Array(items) => {
             if items.is_empty() {
                 return Some(reply_err(&Value::Null, rpc_err(-32600, "Invalid Request: empty batch")).to_string());
             }
-            let replies: Vec<Value> = items.into_iter().filter_map(|m| handle_value(state, m, api)).collect();
+            let replies: Vec<Value> = items.into_iter().filter_map(|m| handle_value(state, m, api, marks)).collect();
             (!replies.is_empty()).then(|| Value::Array(replies).to_string())
         }
-        m => handle_value(state, m, api).map(|v| v.to_string()),
+        m => handle_value(state, m, api, marks).map(|v| v.to_string()),
     }
 }
 
-fn handle_value(state: &mut State, msg: Value, api: &dyn Api) -> Option<Value> {
+fn handle_value(state: &mut State, msg: Value, api: &dyn Api, marks: &[Mark]) -> Option<Value> {
     let Value::Object(obj) = msg else {
         return Some(reply_err(&Value::Null, rpc_err(-32600, "Invalid Request: not an object")));
     };
@@ -280,7 +284,14 @@ fn handle_value(state: &mut State, msg: Value, api: &dyn Api) -> Option<Value> {
         "initialize" => Ok(initialize(state, &params)),
         "ping" => Ok(json!({})),
         "tools/list" => Ok(json!({ "tools": tools().iter().map(tool_json).collect::<Vec<_>>() })),
-        "tools/call" => call_tool(state, &params, api),
+        "tools/call" => {
+            let cancelled = marks.iter().find(|(i, _)| *i == id).map(|(_, c)| c.clone()).unwrap_or_default();
+            let res = call_tool(state, &params, api, &cancelled);
+            if cancelled.load(Ordering::SeqCst) {
+                return None;
+            }
+            res
+        }
         other => Err(rpc_err(-32601, format!("Method not found: {other}"))),
     };
     Some(match res {
@@ -301,7 +312,7 @@ fn initialize(state: &mut State, params: &Value) -> Value {
     })
 }
 
-fn call_tool(state: &State, params: &Value, api: &dyn Api) -> Result<Value, RpcError> {
+fn call_tool(state: &State, params: &Value, api: &dyn Api, cancelled: &AtomicBool) -> Result<Value, RpcError> {
     let name = params.get("name").and_then(Value::as_str).ok_or_else(|| rpc_err(-32602, "Invalid params: \"name\" must be a string"))?;
     let all = tools();
     let tool = all.iter().find(|t| t.name == name).ok_or_else(|| rpc_err(-32602, format!("Invalid params: unknown tool {name}")))?;
@@ -366,7 +377,7 @@ fn call_tool(state: &State, params: &Value, api: &dyn Api) -> Result<Value, RpcE
         }
         "start" | "restart" => {
             let first = api.call(tool.method, &Value::Object(p.clone()), client::DEFAULT_READ_TIMEOUT);
-            if first.is_ok() && arg_bool("wait", true) {
+            if first.is_ok() && arg_bool("wait", true) && !cancelled.load(Ordering::SeqCst) {
                 p.insert("timeout_ms".into(), json!(timeout_s * 1000));
                 api.call("wait", &Value::Object(p), client::wait_read_timeout(timeout_s))
             } else {
@@ -403,32 +414,118 @@ fn absolute_from(base: &Path, path: &str) -> PathBuf {
     std::path::absolute(&joined).unwrap_or(joined)
 }
 
+/// A tool call that is being worked on: its request id, and whether the client no longer wants the answer.
+type Mark = (Value, Arc<AtomicBool>);
+
+#[derive(Default)]
+struct Calls(Mutex<Vec<Mark>>);
+
+impl Calls {
+    fn locked(&self) -> std::sync::MutexGuard<'_, Vec<Mark>> {
+        self.0.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    fn begin(&self, id: &Value) -> Mark {
+        let mark = (id.clone(), Arc::default());
+        self.locked().push(mark.clone());
+        mark
+    }
+
+    fn done(&self, mark: &Mark) {
+        self.locked().retain(|(_, c)| !Arc::ptr_eq(c, &mark.1));
+    }
+
+    /// `notifications/cancelled`: the answer is dropped, and nobody waits for the call any more.
+    fn cancel(&self, id: &Value) {
+        self.locked().retain(|(i, c)| {
+            if i == id {
+                c.store(true, Ordering::SeqCst);
+            }
+            i != id
+        });
+    }
+}
+
+/// The ids of the tool calls in a message (a batch may have several).
+fn tool_calls(msg: &Value) -> Vec<&Value> {
+    let one = std::slice::from_ref(msg);
+    let items = msg.as_array().map_or(one, Vec::as_slice);
+    items.iter().filter(|m| m.get("method").and_then(Value::as_str) == Some("tools/call")).filter_map(|m| m.get("id")).collect()
+}
+
+/// How long calls that are still running may finish after the client closed stdin (`printf ... | kovra mcp`).
+const LAST_CALLS: Duration = Duration::from_secs(3);
+
 /// Serve stdin until it ends. Returns the exit code.
-pub fn run(defaults: Defaults, lang: Lang, api: &dyn Api) -> i32 {
+///
+/// Every message with a tool call is answered on a thread of its own: a call can wait for minutes, and meanwhile the client may ping,
+/// cancel it or make other calls. Everything else is answered here, in order.
+pub fn run(defaults: Defaults, lang: Lang, api: Arc<dyn Api + Send + Sync>) -> i32 {
     let mut state = State::new(defaults, lang);
+    let calls = Arc::new(Calls::default());
+    // one whole line at a time; `false`: the client is gone
+    let out = Arc::new(Mutex::new(std::io::stdout()));
+    let send = move |reply: &str| -> bool {
+        let mut line = Vec::with_capacity(reply.len() + 1);
+        line.extend_from_slice(reply.as_bytes());
+        line.push(b'\n');
+        let mut o = out.lock().unwrap_or_else(|e| e.into_inner());
+        o.write_all(&line).and_then(|_| o.flush()).is_ok()
+    };
     let stdin = std::io::stdin();
     let mut input = stdin.lock();
-    let stdout = std::io::stdout();
     let mut buf = Vec::new();
     loop {
         buf.clear();
         match input.read_until(b'\n', &mut buf) {
-            Ok(0) => return 0,
+            Ok(0) => break,
             Ok(_) => {}
             Err(e) => {
                 eprintln!("kovra mcp: stdin: {e}");
                 return 1;
             }
         }
-        let line = String::from_utf8_lossy(&buf);
-        if let Some(reply) = handle_message(&mut state, &line, api) {
-            let mut out = stdout.lock();
-            if out.write_all(reply.as_bytes()).and_then(|_| out.write_all(b"\n")).and_then(|_| out.flush()).is_err() {
-                // the client is gone
+        let msg = match parse_line(&String::from_utf8_lossy(&buf)) {
+            Ok(Some(m)) => m,
+            Ok(None) => continue,
+            Err(reply) => {
+                if !send(&reply) {
+                    return 0;
+                }
+                continue;
+            }
+        };
+        if msg.get("method").and_then(Value::as_str) == Some("notifications/cancelled") {
+            if let Some(id) = msg.pointer("/params/requestId") {
+                calls.cancel(id);
+            }
+            continue;
+        }
+        let ids: Vec<Value> = tool_calls(&msg).into_iter().cloned().collect();
+        if ids.is_empty() {
+            if answer(&mut state, msg, &*api, &[]).is_some_and(|r| !send(&r)) {
                 return 0;
             }
+            continue;
         }
+        // (known before the next line is read: that may be the cancellation)
+        let marks: Vec<Mark> = ids.iter().map(|id| calls.begin(id)).collect();
+        let (mut state, api, calls, send) = (state.clone(), api.clone(), calls.clone(), send.clone());
+        std::thread::spawn(move || {
+            let reply = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| answer(&mut state, msg, &*api, &marks)));
+            let reply = reply.unwrap_or_else(|_| Some(reply_err(&ids[0], rpc_err(-32603, "Internal error")).to_string()));
+            if let Some(r) = reply {
+                send(&r);
+            }
+            // (only now: the process may end as soon as no call is left)
+            marks.iter().for_each(|m| calls.done(m));
+        });
     }
+    let end = Instant::now() + LAST_CALLS;
+    while !calls.locked().is_empty() && Instant::now() < end {
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    0
 }
 
 #[cfg(test)]
@@ -452,6 +549,13 @@ mod tests {
         fn call(&self, method: &str, params: &Value, read_timeout: Duration) -> Result<Value, CallError> {
             self.calls.borrow_mut().push((method.to_string(), params.clone(), read_timeout));
             self.answers.iter().find(|(m, _)| *m == method).map(|(_, r)| r.clone()).unwrap_or_else(|| Err(CallError::NotRunning("no answer".into())))
+        }
+    }
+
+    fn handle_message(state: &mut State, line: &str, api: &dyn Api) -> Option<String> {
+        match parse_line(line) {
+            Ok(m) => answer(state, m?, api, &[]),
+            Err(reply) => Some(reply),
         }
     }
 

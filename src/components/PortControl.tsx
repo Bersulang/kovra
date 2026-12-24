@@ -1,13 +1,14 @@
-import { Pin } from "lucide-react";
+import { Pin, TriangleAlert } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { api } from "../lib/api";
 import { isImeKey } from "../lib/keys";
-import { isActive } from "../lib/status";
+import { portClashes } from "../lib/project";
+import { isActive, serviceLabel } from "../lib/status";
 import { useStore } from "../lib/store";
 import type { EnvironmentInfo, PortCheck, ServiceInfo } from "../lib/types";
 import { Button } from "./Button";
 import { anchorOf, Popup } from "./popup";
-import { labels, t } from "../lib/i18n";
+import { labels, list, t } from "../lib/i18n";
 
 /** Where the number came from, in the popover's words. */
 const SOURCE: Record<ServiceInfo["port_source"], string> = labels({ user: "你指定的", default: "项目默认端口", auto: "自动分配" });
@@ -51,6 +52,28 @@ export function PortButton({ env, s, className, children, ...rest }: { env: Envi
 
 /** A small pin after a port the user chose. */
 export const UserPin = ({ s }: { s: ServiceInfo }) => (s.port_source === "user" ? <Pin size={10} className="shrink-0 text-pine" aria-label={t("你指定的端口")} /> : null);
+
+/** A warning mark after a port that another service of the environment has too: started together, one of them fails. */
+export function PortClash({ env, s }: { env: EnvironmentInfo; s: ServiceInfo }) {
+  const others = portClashes(env.services).find((c) => c.port === s.port)?.services.filter((x) => x.key !== s.key) ?? [];
+  if (!others.length) return null;
+  const text = t("{names} 也用端口 {port}，不能同时运行。点端口可以换一个", { names: list(others.map((x) => serviceLabel(x, env.services))), port: s.port });
+  return (
+    <span data-testid="port-clash" data-tip={text} role="img" aria-label={text} className="inline-flex shrink-0">
+      <TriangleAlert size={12} className="text-warn" />
+    </span>
+  );
+}
+
+/** Say it after services were added (nothing is changed: the ports are the ones the projects are configured with). */
+export function warnPortClashes() {
+  const st = useStore.getState();
+  const main = st.view?.environments.find((e) => e.is_main);
+  for (const c of portClashes(main?.services ?? [])) {
+    const names = list(c.services.map((x) => serviceLabel(x, main!.services)));
+    st.notify(t("{names} 的默认端口都是 {port}，不能同时运行。点其中一个的端口，换成别的", { names, port: c.port }), "error");
+  }
+}
 
 function PortPopover({ env, s, anchor, onClose, ignore }: { env: EnvironmentInfo; s: ServiceInfo; anchor: ReturnType<typeof anchorOf>; onClose: (focus?: boolean) => void; ignore: Element | null }) {
   const { setServicePort, openService } = useStore();

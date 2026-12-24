@@ -475,7 +475,8 @@ async fn a_fixed_port_service_only_exists_in_the_main_environment() {
         .sup
         .create_env("t", "code-only", vec![NewEnvRepo { repo: "auth".into(), base: None, branch: None, dir: None }])
         .await
-        .unwrap();
+        .unwrap()
+        .id;
     let e = fx.env(&id).await;
     assert!(e.services.is_empty(), "the worktree exists, its service does not run here");
     assert!(e.members.iter().find(|m| m.repo == "auth").unwrap().worktree.is_some());
@@ -661,7 +662,8 @@ async fn creating_an_environment_makes_worktree_branch_and_copies_local_files() 
         .sup
         .create_env("t", "682-pay", vec![NewEnvRepo { repo: "frontend".into(), base: None, branch: None, dir: None }])
         .await
-        .unwrap();
+        .unwrap()
+        .id;
     assert_eq!(id, "682-pay");
     let wt = fx.root.join("repos/frontend_682-pay");
     assert!(wt.join("README.md").is_file(), "worktree created next to the repository");
@@ -1386,7 +1388,7 @@ package-lock.json
     fx.git(&app, &["commit", "-q", "-m", "package"]);
     let server = node_script(&fx.root, "server.js", SERVER_JS);
     fx.save(vec![fx.repo("app", &app, vec![("web", def(&server, Some(free_port())))])]);
-    let id = fx.sup.create_env("t", "linked", vec![NewEnvRepo { repo: "app".into(), base: None, branch: None, dir: None }]).await.unwrap();
+    let id = fx.sup.create_env("t", "linked", vec![NewEnvRepo { repo: "app".into(), base: None, branch: None, dir: None }]).await.unwrap().id;
     // starting the environment installs the dependencies into its worktree (a symlink / junction in node_modules)
     fx.sup.start_env("t", &id, false, None).await.unwrap();
     fx.wait_status(&id, "app/web", ServiceStatus::Running, 120).await;
@@ -1610,7 +1612,7 @@ async fn a_new_environment_gets_the_ignored_dot_env_and_the_committed_example_is
     assert_eq!(preview.len(), 1);
     assert_eq!(preview[0].files, vec![".env".to_string()], "no .env.example (committed), nothing from node_modules/.venv/logs");
 
-    let id = fx.sup.create_env("t", "682-pay", vec![NewEnvRepo { repo: "api".into(), base: None, branch: None, dir: None }]).await.unwrap();
+    let id = fx.sup.create_env("t", "682-pay", vec![NewEnvRepo { repo: "api".into(), base: None, branch: None, dir: None }]).await.unwrap().id;
     assert_eq!(id, "682-pay");
     let wt = fx.root.join("repos/api_682-pay");
     assert!(std::fs::read_to_string(wt.join(".env")).unwrap().contains("DIFY_API_KEY_PROMPT=k2"), ".env was copied");
@@ -2025,7 +2027,7 @@ async fn the_new_environment_form_offers_remote_branches_as_bases_after_the_loca
     assert!(!r.branches.iter().any(|b| b == "origin/HEAD" || b == "origin/main"), "{:?}", r.branches);
 
     // and such a base really works
-    let id = fx.sup.create_env("t", "from-remote", vec![NewEnvRepo { repo: "app".into(), base: Some("origin/feature/remote".into()), branch: None, dir: None }]).await.unwrap();
+    let id = fx.sup.create_env("t", "from-remote", vec![NewEnvRepo { repo: "app".into(), base: Some("origin/feature/remote".into()), branch: None, dir: None }]).await.unwrap().id;
     let wt = fx.root.join("repos/app_from-remote");
     assert_eq!(std::fs::read_to_string(wt.join("marker.txt")).unwrap(), "remote-content", "the worktree starts at the remote branch ({id})");
 }

@@ -20,6 +20,7 @@ import {
 import { useStore } from "../lib/store";
 import type { Launcher } from "../lib/types";
 import { Button } from "./Button";
+import { warnPortClashes } from "./PortControl";
 import { Chip, FieldError, InfoTip, Modal, Select, TextInput } from "./ui";
 import { t, tr } from "../lib/i18n";
 
@@ -29,7 +30,7 @@ import { t, tr } from "../lib/i18n";
  * start method of the ones that were not recognised. Nothing else is asked.
  */
 export function AddProject({ onClose }: { onClose: () => void }) {
-  const { projects, reloadProjects, selectProject, notify } = useStore();
+  const { projects, unreadable, reloadProjects, selectProject, notify } = useStore();
   const [items, setItems] = useState<Candidate[]>([]);
   const [answers, setAnswers] = useState<Record<string, Answer>>({});
   const [name, setName] = useState("");
@@ -42,7 +43,7 @@ export function AddProject({ onClose }: { onClose: () => void }) {
   const itemsRef = useRef<Candidate[]>([]);
   itemsRef.current = items;
 
-  const existing = projects.map((p) => p.name);
+  const existing = [...projects, ...unreadable].map((p) => p.name);
 
   const create = useCallback(
     async (list: Candidate[], ans: Record<string, Answer>, projectName: string, ls: Launcher[]) => {
@@ -57,7 +58,7 @@ export function AddProject({ onClose }: { onClose: () => void }) {
         notify(t("已添加项目“{name}”：{reposCount} 个仓库", { name: p.name, reposCount: p.repos.length }));
         // (the dialog goes first: opening the project may ask about unsaved settings)
         onClose();
-        await selectProject(p.id);
+        if (await selectProject(p.id)) warnPortClashes();
       } catch (e) {
         setError(msg(e));
         setPhase("review");

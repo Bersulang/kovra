@@ -119,6 +119,8 @@ interface MRepo {
   localFiles?: string[];
 }
 interface MEnv {
+  /** what is left of a deleted worktree, by repository */
+  leftover?: Record<string, string>;
   id: string;
   name: string;
   /** repo -> worktree path (null/absent: the repository is not in this environment) */
@@ -339,6 +341,7 @@ function buildEnv(p: MProject, env: MEnv | null): EnvironmentInfo {
       repo: r.name,
       worktree: path,
       branch: path ? branchOf(r, path) : null,
+      leftover: env?.leftover?.[r.name] ?? null,
       single_omitted: omitted.map((s) => ({ service: `${r.name}/${s.name}`, single: s.single as SingleReason, single_basis: s.basis })),
       switching: !!path && mockSwitching.has(path),
     });
@@ -1700,11 +1703,21 @@ async function mockGitCmd(cmd: string, p: MProject, a: Record<string, unknown>):
   return mockGitWork(cmd, { path: dir, branch: w ? w.branch : "main", running: () => servicesIn(p, r.name, dir).filter((s) => isActiveKey(s.key)).map((s) => `${s.repo}/${s.service}`), emit, hooks }, a);
 }
 
+const unreadableNow = () => (window as unknown as { __mockUnreadable?: Record<string, string> }).__mockUnreadable ?? {};
+
 async function handle(cmd: string, a: Record<string, unknown>): Promise<unknown> {
   const pid = (a.projectId ?? a.id) as string;
   switch (cmd) {
-    case "list_projects":
-      return projects.map(toProject);
+    case "list_projects": {
+      // window.__mockUnreadable = { demo: "why" }: the files of these projects cannot be read
+      const bad = unreadableNow();
+      return {
+        projects: projects.filter((p) => !bad[p.id]).map(toProject),
+        unreadable: projects.filter((p) => bad[p.id]).map((p) => ({ id: p.id, name: p.name, path: `C:\\Users\\demo\\.kovra\\projects\\${p.id}.yaml`, error: bad[p.id] })),
+      };
+    }
+    case "settings_notice":
+      return (window as unknown as { __mockSettingsNotice?: string }).__mockSettingsNotice ?? null;
     case "get_project": {
       const p = proj(a.id as string);
       if (!p) throw ZE(`项目 ${a.id} 不存在`, `Project ${a.id} does not exist`);
@@ -1849,6 +1862,8 @@ async function handle(cmd: string, a: Record<string, unknown>): Promise<unknown>
     case "get_environments": {
       const p = proj(a.projectId as string);
       if (!p) throw ZE(`项目 ${a.projectId} 不存在`, `Project ${a.projectId} does not exist`);
+      const why = unreadableNow()[p.id];
+      if (why) throw why;
       return view(p);
     }
     case "new_env_form":
@@ -1872,7 +1887,7 @@ async function handle(cmd: string, a: Record<string, unknown>): Promise<unknown>
       p.settings.last_repos = repos.map((x) => x.repo);
       p.envs.push({ id: slug(name) || "env", name, members, source: "record" });
       emit("envs-changed", { project_id: p.id });
-      return slug(name) || "env";
+      return { id: slug(name) || "env", warnings: [] };
     }
     case "rename_env": {
       const e = proj(pid)!.envs.find((x) => x.id === a.env);
@@ -1893,6 +1908,15 @@ async function handle(cmd: string, a: Record<string, unknown>): Promise<unknown>
         const at = p.envs.findIndex((e) => e.id === a.env);
         if (at >= 0) {
           const env = p.envs[at];
+          // window.__mockHeld = "web": a program uses a file in the worktree of that repository
+          const held = (window as unknown as { __mockHeld?: string }).__mockHeld;
+          const dir = held ? (env.members[held] ?? env.leftover?.[held]) : null;
+          if (held && dir) {
+            env.members = Object.fromEntries(p.repos.map((r) => [r.name, null]));
+            env.leftover = { [held]: dir };
+            emit("envs-changed", { project_id: p.id });
+            throw ZE(`环境没有删干净，剩下的部分还留在列表里，处理好以后可以再删除一次。\n${held}：目录 ${dir} 里还有文件没能删除`, `The environment isn't fully deleted.\n${held}: some files in ${dir} couldn't be deleted`);
+          }
           for (const r of p.repos) r.worktrees = r.worktrees.filter((w) => w.path !== env.members[r.name]);
           p.envs.splice(at, 1);
         }

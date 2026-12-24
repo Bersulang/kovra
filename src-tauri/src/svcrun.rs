@@ -146,6 +146,8 @@ pub(crate) struct ShState {
     pub prompt_lines: Vec<String>,
     /// The command line the shell reported with the last `E` (it belongs to the next `C`).
     pub pending_cmd: Option<String>,
+    /// The line that was typed last, by Kovra or (as the shell reports it) by the user.
+    pub typed: String,
     /// Everything that ran below the shell during the run (a child whose parent has gone is still part of the service).
     pub known: Vec<Seen>,
     /// What was below the shell before the run began and is no part of it: the real shell behind Git Bash's `bash.exe`, and what
@@ -744,6 +746,7 @@ impl Entry {
         }
         match note {
             TermNote::Output(data) => {
+                collector.set_typed(&self.sh.lock().unwrap().typed);
                 let lines = collector.feed(&data);
                 // the last output as text, including a prompt that has no line break after it (cmd: "Terminate batch job (Y/N)?")
                 let plain = strip_for_tail(&data);
@@ -848,7 +851,10 @@ impl Entry {
                 g.survey = true;
             }
             Osc::PromptEnd => {}
-            Osc::CommandLine(t) => g.pending_cmd = Some(t),
+            Osc::CommandLine(t) => {
+                g.typed = t.trim_end().to_string();
+                g.pending_cmd = Some(t);
+            }
             Osc::CommandStart => {
                 if let Some(code) = g.held_end.take() {
                     drop(g);
@@ -1396,6 +1402,7 @@ impl Entry {
             g.busy_at = None;
             g.ctrl_c_at = None;
             g.pending_cmd = None;
+            g.typed = line.clone();
             line
         };
         *self.usage.lock().unwrap() = Some(usage);

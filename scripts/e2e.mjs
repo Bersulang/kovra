@@ -39,6 +39,8 @@ const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 // E2E_QUICK=1: only add the project, start 682-login and run the terminal checks (while working on the terminals);
 // with E2E_GIT3=1 / E2E_GIT4=1 / E2E_GIT5=1 / E2E_GIT6=1 it runs only that phase of the Git page
 const QUICK = process.env.E2E_QUICK === "1";
+// E2E_NO_MOUSE=1: without the checks that move the real mouse and press real keys (they cannot work while the screen is locked)
+const NO_MOUSE = process.env.E2E_NO_MOUSE === "1";
 const tmp = mkdtempSync(join(tmpdir(), "kovra-e2e-"));
 const home = join(tmp, "home");
 const demo = join(tmp, "demo");
@@ -184,7 +186,7 @@ try {
   // ---- 0. the integrated title bar (decorations: false), in the real window ----
   // The window API answers through the Tauri internals; real mouse input (drag, resize from the edges) goes through Win32 `mouse_event`
   // for a moment, because a drag started with startDragging() needs the physical button, not a synthetic page event.
-  {
+  if (!NO_MOUSE) {
     const win = (cmd, args = {}) => page.evaluate(([c, a]) => window.__TAURI_INTERNALS__.invoke(`plugin:window|${c}`, { label: "main", ...a }), [cmd, args]);
     // moving / sizing the window of THIS run (the debug build of this repository) with Win32, outer rectangle in physical pixels
     const placeExe = join(root, "src-tauri", "target", "debug", "kovra.exe");
@@ -1098,7 +1100,8 @@ if (!QUICK) {
         // pay-page's worktree lacks the git-ignored local files: the question comes first, then the start
         const miss = page.getByRole("dialog", { name: "缺少本地配置文件" });
         if (await miss.waitFor({ timeout: 10000 }).then(() => true, () => false)) await miss.getByRole("button", { name: "复制并启动" }).click();
-        blockedBar = await page.getByTestId("ext-bar").waitFor({ timeout: 8000 }).then(() => true, () => false);
+        // (the scan may have put up the bar of an external service first)
+        blockedBar = await page.locator('[data-testid="ext-bar"][data-variant="blocked"]').waitFor({ timeout: 8000 }).then(() => true, () => false);
       }
       if (!blockedBar) {
         endMine(pid);
@@ -1817,7 +1820,8 @@ if (!QUICK) {
     ok(/feature\/x2 ↔ main/.test(await tab.innerText()) && (await page.getByTestId("ref-file").count()) === expectedFiles.length, `比较: a tab 「feature/x2 ↔ main」 lists the ${expectedFiles.length} files git diff main...feature/x2 names`);
     ok((await page.getByTestId("compare-only-x-count").innerText()).includes("1") && (await page.getByTestId("compare-only-cur-count").innerText()).includes("0"), "…one commit only feature/x2 has, none only main has");
     await page.getByTestId("git-diff").waitFor();
-    ok((await page.getByTestId("diff-left").count()) + (await page.getByTestId("diff-unified").count()) >= 1 && (await page.getByTestId("hunk-check").count()) === 0, "the diff of a file is shown, read only");
+    const cmpDiff = await page.locator('[data-testid="diff-left"], [data-testid="diff-unified"]').first().waitFor({ timeout: 10000 }).then(() => true, () => false);
+    ok(cmpDiff && (await page.getByTestId("hunk-check").count()) === 0, "the diff of a file is shown, read only");
     await page.getByTestId("git-tab-cmp-close").click();
 
     // 7. 获取 and 更新项目: somebody else pushed; a local commit and a local edit
@@ -1961,7 +1965,7 @@ if (!QUICK) {
     await con2.waitFor();
     await con2.getByTestId("console-entry").first().waitFor();
     const cmds2 = (await con2.getByTestId("console-command").allInnerTexts()).join("\n");
-    ok(/git switch/.test(cmds2) && /git stash push/.test(cmds2) && /git pull/.test(cmds2) && /git push/.test(cmds2) && /--force-with-lease/.test(cmds2) && /git merge/.test(cmds2) && /git rebase/.test(cmds2) && /git fetch --all --prune/.test(cmds2), "the Git console lists the switches, the stash, the pull, the pushes (also the forced one), the merge, the rebase and the fetch");
+    ok(/git switch/.test(cmds2) && /git stash push/.test(cmds2) && /git fetch --progress/.test(cmds2) && /git push/.test(cmds2) && /--force-with-lease/.test(cmds2) && /git merge/.test(cmds2) && /git rebase/.test(cmds2) && /git fetch --all --prune/.test(cmds2), "the Git console lists the switches, the stash, the fetch of the update, the pushes (also the forced one), the merge, the rebase and the fetch");
     await page.keyboard.press("Escape");
 
     // done: the repository leaves the project
@@ -2898,7 +2902,8 @@ if (!QUICK) {
     await sq.getByTestId("squash-message").fill("features three and four");
     await sq.getByTestId("squash-message").press("Control+Enter");
     ok(await until6(() => Number(g6("rev-list", "--count", "HEAD")) === before6 - 1, 40000), "git: one commit less");
-    ok(g6("log", "-1", "--format=%s") === "features three and four" && g6("show", "HEAD:p3.txt") === "p3.txt" && g6("show", "HEAD:p4.txt") === "p4.txt", "…it has the new message and the files of both");
+    // (the message is written a moment after the commits are one)
+    ok((await until6(() => g6("log", "-1", "--format=%s") === "features three and four", 10000)) && g6("show", "HEAD:p3.txt") === "p3.txt" && g6("show", "HEAD:p4.txt") === "p4.txt", "…it has the new message and the files of both");
     ok(await says6(/已压缩提交：2 个提交变成 1 个/), "the toast says so");
 
     // 3. shelve ONE block of a.txt, restore: byte for byte

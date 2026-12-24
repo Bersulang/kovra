@@ -46,7 +46,9 @@ Kovra determines whether a service is ready using the following order:
 2. Otherwise, if the service has a port, Kovra probes the TCP port until it accepts connections;
 3. If neither applies, the service is marked ready immediately after launch.
 
-If a service is still not ready after 60 seconds, it is marked as crashed. When a background service crashes, a toast notification appears in the bottom-right corner with a **Restart** button.
+If a service isn't ready and for 60 seconds has neither printed anything nor done any work, the start is ended and marked as crashed. Working without output is allowed for up to 10 minutes, and installing dependencies doesn't count.
+
+When a background service crashes, a toast notification appears in the bottom-right corner with a **Restart** button.
 
 ## Stopping and restarting
 

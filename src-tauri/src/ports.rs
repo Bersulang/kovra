@@ -154,7 +154,8 @@ impl Supervisor {
         let me = self.clone();
         let (id, env, service) = (project_id.to_string(), env.to_string(), service.to_string());
         let change = tokio::task::spawn_blocking(move || -> Result<PortChange, String> {
-            let _g = me.inner.plan_lock.lock().unwrap();
+            let lock = me.inner.plan_lock(&id);
+            let _g = lock.lock().unwrap();
             let (_p, _s, before) = plan_sync(&me.inner, &id)?;
             let (_, s) = plan_service(&before, &env, &service)?;
             let mut warnings = vec![];

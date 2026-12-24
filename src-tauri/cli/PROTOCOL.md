@@ -20,7 +20,9 @@ When the app starts, it binds a TCP listener to `127.0.0.1:0` (a free port) and 
 - The file is written atomically: a temporary file in the same directory, then a rename. On Unix its mode is `0600`.
 - The token is 32 random bytes from the OS (`getrandom`), hex-encoded. It is new on every start.
 - On exit (`RunEvent::Exit`) the app deletes the file, but only if it still holds the app's own `pid`.
-- A file can be stale after a crash. The CLI treats "connection refused" or "pid not alive" as *Kovra is not running*.
+- A file can be stale after a crash. The CLI treats a refused connection as *Kovra is not
+  running*; it does not check the `pid`. If another program has taken the port since, its answer is not one of this
+  protocol and the CLI fails with exit code 1. The token it was sent is worthless: every start makes a new one.
 
 ## Framing
 
@@ -63,7 +65,7 @@ On failure:
 |------------------|-----------------------------------------------------------------------------------------------------------------------------------------|----------|
 | `unauthorized`   | The token is wrong or missing.                                                                                                          | 1        |
 | `bad_request`    | Malformed JSON, wrong `v`, an unknown method, or a param of the wrong type or out of range.                                            | 2        |
-| `no_environment` | No `project` or `env` was given, and `cwd` is inside no environment's worktree. `details: { cwd, projects: [{id, name}] }`             | 2        |
+| `no_environment` | No `project` or `env` was given, and `cwd` is inside no environment's worktree. `details: { cwd, projects: [{id, name}], hidden: {project, id, name} \| null, unreadable: [UnreadableProject] }` | 2 |
 | `not_found`      | A named project, environment or service does not exist. `details: { kind: "project"\|"environment"\|"service", name, candidates: [..] }` | 2        |
 | `ambiguous`      | A name or an omitted `service` matches several. `details: { kind, name, candidates: [..] }`                                             | 2        |
 | `blocked`        | A start was refused. `details: { conflicts: [Conflict], external: [{service, port, pid, name}] }`                                        | 1        |
@@ -73,8 +75,8 @@ On failure:
 | `failed`         | The supervisor returned an error. The message is its text.                                                                              | 1        |
 | `internal`       | Anything else (a bug).                                                                                                                  | 1        |
 
-Exit code 3 belongs to the CLI alone: *Kovra is not running*. That covers a missing discovery file, a refused
-connection, or a process that is gone.
+Exit code 3 belongs to the CLI alone: *Kovra is not running*. That covers a missing discovery file and a refused
+connection.
 
 ## Scope
 
@@ -85,9 +87,14 @@ Most methods act on one **environment**. Its params:
   searched. Two matches give `ambiguous`.
 - `cwd`: an absolute path. It is used only when neither `project` nor `env` is given. The environment is the one with a
   member worktree that contains `cwd`; with nested worktrees, the deepest one wins. Paths are compared after
-  normalisation (`paths::norm_path`: separators, and case on Windows). Hidden environments are not matched. No match
-  gives `no_environment`.
+  normalisation (`paths::norm_path`: separators, and case on Windows). Only when that finds nothing are they compared by
+  where the folders really are (`paths::dir_key`: junctions, symbolic links and short names resolved). No match gives
+  `no_environment`.
+- The worktrees of hidden environments take part in that comparison. When the deepest one belongs to a hidden
+  environment, the result is `no_environment` too, and `details.hidden` names it. It is never the environment around it.
 - `project` without `env` means the project's main environment.
+- A project whose file cannot be read is skipped. Naming it as `project` gives `failed`, with the reason. When `cwd`
+  matches nothing, the message and `details.unreadable` say which projects were not searched.
 
 When `service` is given, it selects one service of that environment, tried in this order:
 
@@ -167,8 +174,13 @@ interface language.
 There are no params. The result:
 
 ```json
-{ "projects": [ { "id", "name", "environments": [ { "id", "name", "is_main", "status", "worktrees": [ { "repo", "path", "branch" } ] } ] } ] }
+{ "projects": [ { "id", "name", "environments": [ { "id", "name", "is_main", "status", "worktrees": [ { "repo", "path", "branch" } ] } ] } ],
+  "unreadable": [ { "id", "name", "path", "error" } ] }
 ```
+
+`unreadable` lists the projects that cannot be used right now, usually because their file has a syntax error. They do
+not affect the others. `name` is the project's name when the file still gives it away, and its id otherwise. `path` is
+the project file, and `error` is a sentence in the interface language.
 
 ### `status`
 

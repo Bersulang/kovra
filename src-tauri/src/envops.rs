@@ -2,12 +2,12 @@
 //! worktree, plus project-level helpers (create from a draft, service
 //! options, link rescanning).
 
-use crate::envs::{self, slugify, EnvPlan, PortControl, MAIN_ENV};
+use crate::envs::{self, EnvPlan, PortControl, MAIN_ENV};
 use crate::git;
 use crate::hints;
 use crate::launchers::{self, Category, Ctx};
 use crate::model::*;
-use crate::paths::{dir_key, native_path, norm_path};
+use crate::paths::{dir_key, future_dir_key, native_path, norm_path};
 use crate::store::Store;
 use crate::supervisor::{plan_sync, Supervisor};
 use crate::wtops;
@@ -141,7 +141,7 @@ pub fn add_repos(store: &Store, project_id: &str, mut repos: Vec<Repo>) -> Resul
     }
     store.update_project(project_id, |p| {
         p.repos.extend(repos.clone());
-        hints::fill_links(p, cfg!(windows));
+        hints::fill_links_of(p, cfg!(windows), &|r, _| repos.iter().any(|n| n.name == r));
         Ok(p.clone())
     })
 }
@@ -172,7 +172,7 @@ pub fn add_service(store: &Store, project_id: &str, repo: &str, service: &str, m
             return Err(trf!("{repo} 里已经有名为 {service} 的服务", "{repo} already has a service named {service}"));
         }
         r.services.insert(service.to_string(), def);
-        hints::fill_links(p, cfg!(windows));
+        hints::fill_links_of(p, cfg!(windows), &|r, s| r == repo && s == service);
         Ok(())
     })
 }
@@ -479,6 +479,10 @@ mod tests {
     }
 }
 
+#[cfg(test)]
+#[path = "envops_tests.rs"]
+mod env_tests;
+
 pub fn save_project_settings(store: &Store, project_id: &str, s: ProjectSettings) -> Result<(), String> {
     for (label, pat) in [(tr!("目录", "folder"), &s.dir_pattern), (tr!("分支", "branch"), &s.branch_pattern)] {
         if !pat.contains("{env}") {
@@ -585,6 +589,14 @@ pub struct NewEnvRepo {
     pub dir: Option<String>,
 }
 
+/// A new environment, and what the user should know about it.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct CreatedEnv {
+    pub id: String,
+    /// One per repository whose worktree is there although something went wrong.
+    pub warnings: Vec<String>,
+}
+
 #[derive(Debug, Clone, Serialize)]
 pub struct WorktreeOption {
     pub path: String,
@@ -611,8 +623,96 @@ fn freeze(project: &mut Project, env: &EnvPlan) -> usize {
         hidden: false,
         auto: env.source == envs::EnvSource::Auto,
         members,
+        ..Default::default()
     });
     project.envs.len() - 1
+}
+
+/// Is there an environment with this name already, also a hidden one? Names differ in more than their case: they become folders.
+fn check_new_name(plan: &envs::ProjectPlan, name: &str) -> Result<(), String> {
+    let same = |n: &str| n.to_lowercase() == name.to_lowercase();
+    if plan.envs.iter().any(|e| same(&e.name)) {
+        return Err(trf!("已经有名为“{name}”的环境", "An environment named “{name}” already exists"));
+    }
+    if plan.hidden.iter().any(|h| same(&h.name)) {
+        return Err(trf!("已经有名为“{name}”的环境，它被隐藏了。可以在项目设置里重新显示它，或者换一个名字。", "An environment named “{name}” already exists, but it is hidden. Show it again in the project settings, or pick another name."));
+    }
+    if same(MAIN_ENV) {
+        return Err(trf!("“{name}”指的是主环境，请换一个名字", "“{name}” means the main environment; pick another name"));
+    }
+    Ok(())
+}
+
+/// Take what a new environment needs from remembered ones that are not in the list (their folders are missing): the name, and the
+/// folders its worktrees are in.
+fn make_room(p: &mut Project, name: &str, reqs: &[wtops::CreateRequest]) {
+    let taken: Vec<(&str, String)> = reqs.iter().map(|r| (r.repo.as_str(), norm_path(&r.dir.to_string_lossy()))).collect();
+    p.envs.retain_mut(|e| {
+        for (repo, dir) in &taken {
+            if let Some(m) = e.members.get_mut(*repo)
+                && m.as_deref().map(norm_path).as_ref() == Some(dir)
+            {
+                *m = None;
+            }
+        }
+        e.name.as_deref().is_none_or(|n| n.to_lowercase() != name.to_lowercase()) && (e.members.values().any(|m| m.is_some()) || !e.leftovers.is_empty())
+    });
+}
+
+/// Folders of worktrees that are being created, for as long as this lives (see `supervisor::Moving`).
+struct Creating<'a> {
+    inner: &'a crate::supervisor::Inner,
+    keys: Vec<String>,
+}
+
+impl<'a> Creating<'a> {
+    fn new(inner: &'a crate::supervisor::Inner, keys: Vec<String>) -> Self {
+        inner.moving.lock().unwrap().creating.extend(keys.iter().cloned());
+        Self { inner, keys }
+    }
+}
+
+impl Drop for Creating<'_> {
+    fn drop(&mut self) {
+        let mut m = self.inner.moving.lock().unwrap();
+        for k in &self.keys {
+            m.creating.remove(k);
+        }
+    }
+}
+
+/// An environment that is being deleted, for as long as this lives: planning shows it as it was, nothing starts in it, and no git
+/// operation begins in its folders.
+struct Deleting {
+    inner: std::sync::Arc<crate::supervisor::Inner>,
+    env: (String, String),
+    dirs: Vec<String>,
+}
+
+impl Deleting {
+    fn new(sup: &Supervisor, env: (String, String), worktrees: Vec<(String, git::Worktree)>) -> Result<Self, String> {
+        let dirs: Vec<String> = worktrees.iter().map(|(_, w)| norm_path(&w.path)).collect();
+        {
+            let switching = sup.inner.switching.lock().unwrap();
+            let mut busy = sup.inner.git_busy.lock().unwrap();
+            if let Some((_, w)) = worktrees.iter().find(|(_, w)| switching.contains(&norm_path(&w.path)) || busy.contains(&norm_path(&w.path))) {
+                return Err(trf!("{} 正在进行一项 Git 操作，请等它结束再删除", "A Git operation is running in {}; delete the environment when it is done", w.path));
+            }
+            busy.extend(dirs.iter().cloned());
+        }
+        sup.inner.moving.lock().unwrap().deleting.insert(env.clone(), worktrees);
+        Ok(Self { inner: sup.inner.clone(), env, dirs })
+    }
+}
+
+impl Drop for Deleting {
+    fn drop(&mut self) {
+        self.inner.moving.lock().unwrap().deleting.remove(&self.env);
+        let mut busy = self.inner.git_busy.lock().unwrap();
+        for d in &self.dirs {
+            busy.remove(d);
+        }
+    }
 }
 
 impl Supervisor {
@@ -621,7 +721,8 @@ impl Supervisor {
         let id = project_id.to_string();
         tokio::task::spawn_blocking(move || {
             let (project, _s, plan) = {
-                let _g = me.inner.plan_lock.lock().unwrap();
+                let lock = me.inner.plan_lock(&id);
+                let _g = lock.lock().unwrap();
                 plan_sync(&me.inner, &id)?
             };
             let main = plan.main().ok_or(tr!("项目没有主环境", "The project has no main environment"))?;
@@ -663,99 +764,93 @@ impl Supervisor {
     }
 
     /// Create an environment: a worktree and branch in every ticked repository (`git worktree add -b`),
-    /// local configuration files copied, ports allocated by the next planning. Returns the new id.
-    pub async fn create_env(&self, project_id: &str, name: &str, repos: Vec<NewEnvRepo>) -> Result<String, String> {
+    /// local configuration files copied, ports allocated by the next planning.
+    pub async fn create_env(&self, project_id: &str, name: &str, repos: Vec<NewEnvRepo>) -> Result<CreatedEnv, String> {
+        let _op = self.env_op(project_id).lock_owned().await;
         let me = self.clone();
         let id = project_id.to_string();
         let name = name.to_string();
-        let new_id = tokio::task::spawn_blocking(move || -> Result<String, String> {
-            let name = wtops::validate_env_name(&name)?;
-            if repos.is_empty() {
-                return Err(tr!("请至少勾选一个仓库", "Check at least one repository").into());
-            }
-            let _g = me.inner.plan_lock.lock().unwrap();
-            let (project, _s, plan) = plan_sync(&me.inner, &id)?;
-            plan.main().ok_or(tr!("项目没有主环境", "The project has no main environment"))?;
+        let created = tokio::task::spawn_blocking(move || me.create_env_sync(&id, &name, &repos)).await.map_err(|e| trf!("内部错误：{e}", "Internal error: {e}"))??;
+        self.emit_envs_changed(project_id);
+        Ok(created)
+    }
 
-            // the id must be new
-            let mut env_id = slugify(&name);
-            if env_id.is_empty() {
-                env_id = "env".into();
-            }
-            let taken: Vec<String> = plan.envs.iter().map(|e| e.id.clone()).chain(plan.hidden.iter().map(|h| h.id.clone())).collect();
-            if env_id == MAIN_ENV || taken.contains(&env_id) {
-                return Err(trf!("已经有名为“{name}”的环境", "An environment named “{name}” already exists"));
-            }
-            if plan.envs.iter().any(|e| e.name == name) || plan.hidden.iter().any(|h| h.name == name) {
-                return Err(trf!("已经有名为“{name}”的环境", "An environment named “{name}” already exists"));
-            }
+    fn create_env_sync(&self, id: &str, name: &str, repos: &[NewEnvRepo]) -> Result<CreatedEnv, String> {
+        let name = wtops::validate_env_name(name)?;
+        if repos.is_empty() {
+            return Err(tr!("请至少勾选一个仓库", "Check at least one repository").into());
+        }
+        let plan_lock = self.inner.plan_lock(id);
+        let (project, _s, plan) = {
+            let _g = plan_lock.lock().unwrap();
+            plan_sync(&self.inner, id)?
+        };
+        plan.main().ok_or(tr!("项目没有主环境", "The project has no main environment"))?;
+        check_new_name(&plan, &name)?;
 
-            // validate everything before touching git
-            let mut reqs = vec![];
-            for nr in &repos {
-                let repo = project.repos.iter().find(|r| r.name == nr.repo).ok_or_else(|| trf!("仓库 {} 不存在", "Repository {} does not exist", nr.repo))?;
-                let base = match nr.base.as_deref().map(str::trim).filter(|b| !b.is_empty()) {
-                    Some(b) => b.to_string(),
-                    None => git::default_branch(&repo.path).map_err(|e| trf!("{}：{e}", "{}: {e}", repo.name))?,
-                };
-                let given = |v: &Option<String>| v.as_deref().map(str::trim).filter(|x| !x.is_empty()).map(String::from);
-                let branch = given(&nr.branch).unwrap_or_else(|| wtops::render_pattern(&project.settings.branch_pattern, &repo.name, &name));
-                if !git::valid_branch_name(&branch) {
-                    return Err(trf!("分支名“{branch}”不合法", "The branch name “{branch}” is invalid"));
-                }
-                if git::branch_exists(&repo.path, &branch) {
-                    return Err(trf!("{} 里已经有分支 {branch}，请换一个环境名", "{} already has a branch {branch}; pick another environment name", repo.name));
-                }
-                let dir = match given(&nr.dir) {
-                    Some(d) => wtops::worktree_dir(&repo.path, &d, &repo.name, &name).map_err(|_| trf!("目录名“{d}”不合法（只能是仓库旁边的一个文件夹名，不能含 ..）", "The folder name “{d}” is invalid (it must be a single folder next to the repository, without ..)"))?,
-                    None => wtops::worktree_dir(&repo.path, &project.settings.dir_pattern, &repo.name, &name)?,
-                };
-                if dir.exists() {
-                    return Err(trf!("目录 {} 已存在，请换一个环境名", "The folder {} already exists; pick another environment name", dir.display()));
-                }
-                reqs.push(wtops::CreateRequest { repo: repo.name.clone(), repo_path: repo.path.clone(), base, branch, dir });
+        // validate everything before touching git
+        let mut reqs = vec![];
+        for nr in repos {
+            let repo = project.repos.iter().find(|r| r.name == nr.repo).ok_or_else(|| trf!("仓库 {} 不存在", "Repository {} does not exist", nr.repo))?;
+            let base = match nr.base.as_deref().map(str::trim).filter(|b| !b.is_empty()) {
+                Some(b) => b.to_string(),
+                None => git::default_branch(&repo.path).map_err(|e| trf!("{}：{e}", "{}: {e}", repo.name))?,
+            };
+            let given = |v: &Option<String>| v.as_deref().map(str::trim).filter(|x| !x.is_empty()).map(String::from);
+            let branch = given(&nr.branch).unwrap_or_else(|| wtops::render_pattern(&project.settings.branch_pattern, &repo.name, &name));
+            if !git::valid_branch_name(&branch) {
+                return Err(trf!("分支名“{branch}”不合法", "The branch name “{branch}” is invalid"));
             }
-            let created = wtops::create_worktrees(&reqs, &project.settings.copy_files)?;
+            if git::branch_exists(&repo.path, &branch) {
+                return Err(trf!("{} 里已经有分支 {branch}，请换一个环境名", "{} already has a branch {branch}; pick another environment name", repo.name));
+            }
+            let dir = match given(&nr.dir) {
+                Some(d) => wtops::worktree_dir(&repo.path, &d, &repo.name, &name).map_err(|_| trf!("目录名“{d}”不合法（只能是仓库旁边的一个文件夹名，不能含 ..）", "The folder name “{d}” is invalid (it must be a single folder next to the repository, without ..)"))?,
+                None => wtops::worktree_dir(&repo.path, &project.settings.dir_pattern, &repo.name, &name)?,
+            };
+            if dir.exists() {
+                return Err(trf!("目录 {} 已存在，请换一个环境名", "The folder {} already exists; pick another environment name", dir.display()));
+            }
+            reqs.push(wtops::CreateRequest { repo: repo.name.clone(), repo_path: repo.path.clone(), base, branch, dir });
+        }
 
-            let selected: Vec<String> = repos.iter().map(|r| r.repo.clone()).collect();
-            let bases: Vec<(String, String)> = reqs.iter().map(|r| (r.repo.clone(), r.base.clone())).collect();
-            let rec_id = env_id.clone();
-            let res = me.store().update_project(&id, |p| {
-                let members = p
-                    .repos
-                    .iter()
-                    .map(|r| {
-                        (
-                            r.name.clone(),
-                            created.iter().find(|c| c.repo == r.name).map(|c| native_path(&c.dir.to_string_lossy())),
-                        )
-                    })
-                    .collect();
-                p.envs.push(EnvRecord { id: rec_id.clone(), name: Some(name.clone()), hidden: false, auto: false, members });
-                p.settings.last_repos = Some(selected.clone());
-                for (r, b) in &bases {
-                    p.settings.base_branches.insert(r.clone(), b.clone());
-                }
-                Ok(())
-            });
-            if let Err(e) = res {
+        // planning goes on while git works, and does not take the half-finished worktrees for ones that somebody else made
+        let hidden = Creating::new(&self.inner, reqs.iter().map(|r| future_dir_key(&r.dir)).collect());
+        let created = wtops::create_worktrees(&reqs, &project.settings.copy_files)?;
+
+        let _g = plan_lock.lock().unwrap();
+        let res = self.store().update_project(id, |p| {
+            make_room(p, &name, &reqs);
+            let used = p.envs.iter().map(|e| e.id.clone()).collect();
+            let env_id = envs::free_env_id(&name, &used);
+            let members = p
+                .repos
+                .iter()
+                .map(|r| (r.name.clone(), created.iter().find(|c| c.repo == r.name).map(|c| native_path(&c.dir.to_string_lossy()))))
+                .collect();
+            p.envs.push(EnvRecord { id: env_id.clone(), name: Some(name.clone()), members, ..Default::default() });
+            p.settings.last_repos = Some(repos.iter().map(|r| r.repo.clone()).collect());
+            for r in &reqs {
+                p.settings.base_branches.insert(r.repo.clone(), r.base.clone());
+            }
+            Ok(env_id)
+        });
+        let env_id = match res {
+            Ok(env_id) => env_id,
+            Err(e) => {
                 // could not record it: do not leave unreferenced worktrees behind
-                for c in created.iter().rev() {
-                    if let Some(r) = reqs.iter().find(|r| r.repo == c.repo) {
-                        let _ = git::remove_worktree(&r.repo_path, &c.dir, true);
-                        let _ = git::delete_branch(&r.repo_path, &c.branch);
-                    }
+                for r in reqs.iter().rev() {
+                    wtops::undo(&r.repo_path, &r.dir, &r.branch);
                 }
                 return Err(e);
             }
-            // allocate the ports right away
-            plan_sync(&me.inner, &id)?;
-            Ok(env_id)
-        })
-        .await
-        .map_err(|e| trf!("内部错误：{e}", "Internal error: {e}"))??;
-        self.emit_envs_changed(project_id);
-        Ok(new_id)
+        };
+        drop(hidden);
+        // an environment that had this id before is no part of the new one
+        self.forget(&format!("{id}::{env_id}::"));
+        // allocate the ports right away
+        plan_sync(&self.inner, id)?;
+        Ok(CreatedEnv { id: env_id, warnings: created.into_iter().filter_map(|c| c.warning).collect() })
     }
 
     pub async fn rename_env(&self, project_id: &str, env: &str, name: &str) -> Result<(), String> {
@@ -766,10 +861,12 @@ impl Supervisor {
         if name.chars().count() > 60 {
             return Err(tr!("环境名最长 60 个字符", "The environment name can be at most 60 characters").into());
         }
+        let _op = self.env_op(project_id).lock_owned().await;
         let me = self.clone();
         let (id, env) = (project_id.to_string(), env.to_string());
         tokio::task::spawn_blocking(move || {
-            let _g = me.inner.plan_lock.lock().unwrap();
+            let lock = me.inner.plan_lock(&id);
+            let _g = lock.lock().unwrap();
             let (_p, _s, plan) = plan_sync(&me.inner, &id)?;
             let e = find_env(&plan, &env)?;
             if e.is_main {
@@ -789,6 +886,7 @@ impl Supervisor {
 
     /// Hide an environment (its services are stopped; the worktrees stay).
     pub async fn hide_env(&self, project_id: &str, env: &str) -> Result<(), String> {
+        let _op = self.env_op(project_id).lock_owned().await;
         {
             let (_p, _s, plan) = self.plan(project_id).await?;
             if find_env(&plan, env)?.is_main {
@@ -801,7 +899,8 @@ impl Supervisor {
         let me = self.clone();
         let (id, env) = (project_id.to_string(), env.to_string());
         tokio::task::spawn_blocking(move || {
-            let _g = me.inner.plan_lock.lock().unwrap();
+            let lock = me.inner.plan_lock(&id);
+            let _g = lock.lock().unwrap();
             let (_p, _s, plan) = plan_sync(&me.inner, &id)?;
             let e = find_env(&plan, &env)?;
             me.store().update_project(&id, |p| {
@@ -817,10 +916,12 @@ impl Supervisor {
     }
 
     pub async fn unhide_env(&self, project_id: &str, env: &str) -> Result<(), String> {
+        let _op = self.env_op(project_id).lock_owned().await;
         let (id, env) = (project_id.to_string(), env.to_string());
         let me = self.clone();
         tokio::task::spawn_blocking(move || {
-            let _g = me.inner.plan_lock.lock().unwrap();
+            let lock = me.inner.plan_lock(&id);
+            let _g = lock.lock().unwrap();
             me.store().update_project(&id, |p| {
                 let r = p.envs.iter_mut().find(|r| r.id == env).ok_or_else(|| trf!("环境 {env} 不存在", "Environment {env} does not exist"))?;
                 r.hidden = false;
@@ -863,10 +964,12 @@ impl Supervisor {
     /// Manual adjustment: give the environment another worktree of `repo`, or (`None`) take the
     /// repository out of the environment. The result is remembered and wins over the automatic rules.
     pub async fn set_member(&self, project_id: &str, env: &str, repo: &str, worktree: Option<String>) -> Result<(), String> {
+        let _op = self.env_op(project_id).lock_owned().await;
         let me = self.clone();
         let (id, env, repo) = (project_id.to_string(), env.to_string(), repo.to_string());
         tokio::task::spawn_blocking(move || {
-            let _g = me.inner.plan_lock.lock().unwrap();
+            let lock = me.inner.plan_lock(&id);
+            let _g = lock.lock().unwrap();
             let (project, _s, plan) = plan_sync(&me.inner, &id)?;
             let e = find_env(&plan, &env)?;
             if e.is_main {
@@ -915,68 +1018,107 @@ impl Supervisor {
     }
 
     /// Delete an environment: stop its services; with `remove_worktrees` also delete its worktrees
-    /// (refused when one of them has uncommitted changes; branches stay), otherwise just hide it.
+    /// (refused when one of them has uncommitted changes or is locked; branches stay), otherwise just hide it.
+    /// A worktree that cannot be deleted does not stop the others: the environment stays with what is left, and the error says for
+    /// every repository what happened.
     pub async fn delete_env(&self, project_id: &str, env: &str, remove_worktrees: bool) -> Result<(), String> {
         if !remove_worktrees {
             return self.hide_env(project_id, env).await;
         }
+        let _op = self.env_op(project_id).lock_owned().await;
+        let internal = |e: tokio::task::JoinError| trf!("内部错误：{e}", "Internal error: {e}");
         let (project, _s, plan) = self.plan(project_id).await?;
         let e = find_env(&plan, env)?;
         if e.is_main {
             return Err(tr!("主环境不能删除", "The main environment can't be deleted").into());
         }
-        // check before stopping anything: a refusal must leave the environment as it is
-        let mut items: Vec<(String, String, PathBuf)> = vec![];
+        let mut items: Vec<wtops::RemoveItem> = vec![];
+        let mut worktrees: Vec<(String, git::Worktree)> = vec![];
+        let since = |repo: &str| project.envs.iter().find(|r| r.id == e.id).and_then(|r| r.leftovers.get(repo)).map(|l| l.since_ms);
         for m in &e.members {
-            if let Some(w) = &m.worktree
-                && let Some(r) = project.repos.iter().find(|r| r.name == m.repo)
-            {
-                if norm_path(w) == norm_path(&r.path) {
-                    continue; // the main directory is never removed
+            let Some(r) = project.repos.iter().find(|r| r.name == m.repo) else { continue };
+            let item = |dir: &str, leftover_since| wtops::RemoveItem { repo: m.repo.clone(), repo_path: r.path.clone(), dir: PathBuf::from(dir), leftover_since };
+            match (&m.worktree, &m.leftover) {
+                (Some(w), _) if norm_path(w) == norm_path(&r.path) => {} // the main directory is never removed
+                (Some(w), _) => {
+                    items.push(item(w, None));
+                    worktrees.push((m.repo.clone(), git::Worktree { path: w.clone(), head: None, branch: m.branch.clone(), bare: false, detached: m.branch.is_none(), prunable: false }));
                 }
-                items.push((m.repo.clone(), r.path.clone(), PathBuf::from(w)));
+                (None, Some(l)) => items.push(item(l, Some(since(&m.repo).unwrap_or(0)))),
+                (None, None) => {}
             }
         }
+        // check before stopping anything: a refusal must leave the environment as it is
         {
             let items = items.clone();
-            tokio::task::spawn_blocking(move || -> Result<(), String> {
-                for (repo, _, dir) in &items {
-                    if dir.is_dir() {
-                        let dirty = git::dirty_files(dir)?;
-                        if !dirty.is_empty() {
-                            return Err(trf!(
-                                "{repo} 的工作树 {} 里有未提交的改动，没有删除任何内容。请先提交或还原后再删除。", "The worktree {} of {repo} has uncommitted changes, so nothing was deleted. Commit or revert them first.",
-                                dir.display()
-                            ));
-                        }
-                    }
-                }
-                Ok(())
-            })
-            .await
-            .map_err(|e| trf!("内部错误：{e}", "Internal error: {e}"))??;
+            tokio::task::spawn_blocking(move || wtops::check_removable(&items)).await.map_err(internal)??;
         }
+        let deleting = Deleting::new(self, (project_id.to_string(), e.id.clone()), worktrees)?;
         self.stop_env(project_id, env).await?;
         // a shell keeps its directory in use: the shells of the services and the terminals opened in the worktrees go first
         self.close_env_shells(project_id, env);
-        self.close_terminals_in(&items.iter().map(|(_, _, d)| d.clone()).collect::<Vec<_>>());
+        self.close_terminals_in(&items.iter().map(|i| i.dir.clone()).collect::<Vec<_>>());
         // let Windows let go of the directories
         tokio::time::sleep(std::time::Duration::from_millis(300)).await;
-        let me = self.clone();
-        let (id, env_id) = (project_id.to_string(), env.to_string());
-        tokio::task::spawn_blocking(move || {
-            let _g = me.inner.plan_lock.lock().unwrap();
-            wtops::remove_worktrees(&items)?;
-            me.store().update_project(&id, |p| {
-                p.envs.retain(|r| r.id != env_id);
-                Ok(())
+        let results = {
+            let items = items.clone();
+            tokio::task::spawn_blocking(move || wtops::remove_worktrees(&items)).await.map_err(internal)??
+        };
+
+        let all_gone = results.iter().all(|r| r.is_ok());
+        {
+            let me = self.clone();
+            let (id, planned) = (project_id.to_string(), e.clone());
+            let done: Vec<_> = items.iter().cloned().zip(results.iter().cloned()).collect();
+            tokio::task::spawn_blocking(move || {
+                let lock = me.inner.plan_lock(&id);
+                let _g = lock.lock().unwrap();
+                // (from here on planning sees what is really there)
+                drop(deleting);
+                me.store().update_project(&id, |p| {
+                    if all_gone {
+                        p.envs.retain(|r| r.id != planned.id);
+                        return Ok(());
+                    }
+                    let i = freeze(p, &planned);
+                    for (item, result) in &done {
+                        let since = match result {
+                            Ok(()) => None,
+                            // still a worktree
+                            Err(n) if n.leftover_since.is_none() => continue,
+                            Err(n) => n.leftover_since,
+                        };
+                        p.envs[i].members.insert(item.repo.clone(), None);
+                        p.envs[i].leftovers.remove(&item.repo);
+                        if let Some(since_ms) = since {
+                            p.envs[i].leftovers.insert(item.repo.clone(), Leftover { path: item.dir.to_string_lossy().into_owned(), since_ms });
+                        }
+                    }
+                    Ok(())
+                })
             })
-        })
-        .await
-        .map_err(|e| trf!("内部错误：{e}", "Internal error: {e}"))??;
-        self.forget(&format!("{project_id}::{env}::"));
+            .await
+            .map_err(internal)??;
+        }
+        if all_gone {
+            self.forget(&format!("{project_id}::{env}::"));
+        }
+        for (item, _) in items.iter().zip(&results).filter(|(_, r)| r.is_ok() || r.as_ref().is_err_and(|n| n.leftover_since.is_some())) {
+            self.forget(&format!("{project_id}::{env}::{}/", item.repo));
+        }
         self.emit_envs_changed(project_id);
-        Ok(())
+        if all_gone {
+            return Ok(());
+        }
+        let lines: Vec<String> = items
+            .iter()
+            .zip(&results)
+            .map(|(i, r)| match r {
+                Ok(()) => trf!("{}：已删除", "{}: deleted", i.repo),
+                Err(n) => trf!("{}：{}", "{}: {}", i.repo, n.why),
+            })
+            .collect();
+        Err(trf!("环境没有删干净，剩下的部分还留在列表里，处理好以后可以再删除一次。\n{}", "The environment isn't fully deleted. What is left stays in the list, so you can delete it again once this is sorted out.\n{}", lines.join("\n")))
     }
 }
 

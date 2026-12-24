@@ -278,9 +278,10 @@ impl Supervisor {
             Some(e) => Err(e),
             None => {
                 let me = self.clone();
-                let d = dir.to_path_buf();
+                let (d, id) = (dir.to_path_buf(), project_id.to_string());
                 tokio::task::spawn_blocking(move || {
-                    let _g = me.inner.plan_lock.lock().unwrap();
+                    let (op, plan) = (me.env_op(&id), me.inner.plan_lock(&id));
+                    let (_op, _g) = (op.blocking_lock(), plan.lock().unwrap());
                     match change {
                         Change::Local(b) => git::switch_branch(&d, &b).map(|_| b),
                         Change::Track { remote, local } => git::switch_tracking(&d, &remote).map(|_| local),

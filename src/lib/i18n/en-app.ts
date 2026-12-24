@@ -343,4 +343,21 @@ export const enApp = {
   "打开工作树": "Open worktree",
   "项目设置里的复制规则选中了它": "Picked by the copy rules in the project settings",
   "复制规则": "Copy rule",
+
+  // projects whose file cannot be read, environments that are not fully deleted
+  "{name}（文件读不出来）": "{name} (file can't be read)",
+  "项目“{name}”的文件读不出来": "The file of the project “{name}” can't be read",
+  "多半是格式写错了，或者没有存成 UTF-8。改好并保存后，这里会自动恢复；其它项目不受影响。": "It probably has a syntax error, or wasn't saved as UTF-8. Once you save a corrected file, the project comes back by itself. Other projects aren't affected.",
+  "项目文件读不出来，这里显示的是改动之前的内容。正在运行的服务不受影响，但改好之前不能启动服务。": "The project file can't be read, so this shows what it said before. Running services aren't affected, but none can be started until the file is fixed.",
+  "已经有同名的环境，它被隐藏了。可以在项目设置里重新显示它，或者换一个名字": "An environment with this name already exists, but it is hidden. Show it again in the project settings, or pick another name",
+  "没有删干净": "Not fully deleted",
+  "没有删干净：{dir}": "Not fully deleted: {dir}",
+  "这个环境没有删干净：{dirs} 里还有文件没能删除，可能正被某个程序使用。关掉它以后再删除一次。": "This environment isn't fully deleted: some files in {dirs} couldn't be removed; a program may be using them. Close it, then delete the environment again.",
+  "{names} 也用端口 {port}，不能同时运行。点端口可以换一个": "{names} also uses port {port}, so they can't run at the same time. Click the port to change it",
+  "{names} 的默认端口都是 {port}，不能同时运行。点其中一个的端口，换成别的": "{names} have the same default port {port}, so they can't run at the same time. Click the port of one of them to change it",
+  "服务之间的连接": "Service links",
+  "从配置文件里重新找出哪些环境变量指向其它服务，例如接口地址和 WebSocket 地址": "Look through the config files again for environment variables that point to other services, such as API and WebSocket addresses",
+  "重新识别": "Rescan",
+  "找到 {n} 个指向其它服务的变量，相关服务重启后生效": (v) => `Found ${plural(v.n, "variable")} pointing to other services; restart the services to apply`,
+  "没有找到指向其它服务的变量": "Found no variables pointing to other services",
 } satisfies Dict;

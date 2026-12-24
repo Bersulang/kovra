@@ -26,6 +26,19 @@ pub fn slugify(s: &str) -> String {
     mapped.trim_matches('-').to_string()
 }
 
+/// An id for an environment called `name` that is not among `used`: its slug (`env` when nothing is left of the name, as for a
+/// Chinese one), with `-2`, `-3` … when another environment has that.
+pub fn free_env_id(name: &str, used: &HashSet<String>) -> String {
+    let base = Some(slugify(name)).filter(|s| !s.is_empty()).unwrap_or_else(|| "env".into());
+    let mut id = base.clone();
+    let mut k = 2;
+    while id == MAIN_ENV || used.contains(&id) {
+        id = format!("{base}-{k}");
+        k += 1;
+    }
+    id
+}
+
 /// `<project-id>::<env id>::<repo>/<service>`
 pub fn service_key(project_id: &str, env: &str, short: &str) -> String {
     format!("{project_id}::{env}::{short}")
@@ -353,6 +366,8 @@ pub struct MemberPlan {
     /// Worktree assigned to the environment (`None`: the repository is not in this environment).
     pub worktree: Option<String>,
     pub branch: Option<String>,
+    /// The folder of its deleted worktree, when files in it could not be removed.
+    pub leftover: Option<String>,
     /// Services of the repo that are "只能运行一份": they only exist in the main environment, so they are not listed here.
     pub single_omitted: Vec<SingleOmitted>,
 }
@@ -387,6 +402,7 @@ impl EnvPlan {
 pub struct HiddenEnv {
     pub id: String,
     pub name: String,
+    pub worktrees: Vec<String>,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -410,8 +426,10 @@ pub enum RecordUpdate {
     Add(EnvRecord),
     /// A newly discovered worktree joined an environment that was grouped automatically earlier.
     Attach { id: String, repo: String, path: String },
-    /// Every worktree of an automatically grouped environment is gone.
-    Remove(String),
+    /// The worktrees of this environment are gone for good, or a record before it has them all.
+    Drop(EnvRecord),
+    /// Another environment has the id of this one.
+    NewId { of: EnvRecord, id: String },
 }
 
 impl RecordUpdate {
@@ -435,7 +453,17 @@ impl RecordUpdate {
                     rec.members.insert(repo.clone(), Some(path.clone()));
                 }
             }
-            RecordUpdate::Remove(id) => envs.retain(|e| !(&e.id == id && e.auto)),
+            // (of two that are the same in everything the later one goes)
+            RecordUpdate::Drop(r) => {
+                if let Some(i) = envs.iter().rposition(|e| e == r) {
+                    envs.remove(i);
+                }
+            }
+            RecordUpdate::NewId { of, id } => {
+                if let Some(e) = envs.iter_mut().rfind(|e| *e == of) {
+                    e.id = id.clone();
+                }
+            }
         }
     }
 }
@@ -474,6 +502,20 @@ struct EnvDraft {
     source: EnvSource,
     /// Per repo (project order): the worktree, if the environment has its own.
     wts: Vec<Option<Worktree>>,
+    /// Per repo name: what is left of a deleted worktree.
+    leftovers: BTreeMap<String, String>,
+}
+
+/// What is known about the worktrees of a remembered environment.
+#[derive(PartialEq)]
+enum RecordState {
+    /// At least one is there, or something is left of one.
+    Here,
+    /// None is there, but they may come back: git still lists one (its folder is missing), the repository cannot be read, or the
+    /// drive is not plugged in.
+    Away,
+    /// Git no longer knows any of them, and their folders are gone.
+    Gone,
 }
 
 /// Port to start from when a service has no default port but accepts one.
@@ -539,7 +581,7 @@ pub fn plan_project(
     for (ri, repo) in project.repos.iter().enumerate() {
         let path = native_path(&repo.path);
         let branch = main_wt[ri].as_ref().and_then(|w| w.branch.clone());
-        main_members.push(MemberPlan { repo: repo.name.clone(), worktree: Some(path.clone()), branch: branch.clone(), single_omitted: vec![] });
+        main_members.push(MemberPlan { repo: repo.name.clone(), worktree: Some(path.clone()), branch: branch.clone(), leftover: None, single_omitted: vec![] });
         let (defs, error) = defs_or_error(repo, &path, broken.get(&repo.name));
         for (sname, def) in defs {
             let resolved = resolve(&def, Path::new(&path), windows);
@@ -582,36 +624,80 @@ pub fn plan_project(
     for rec in &project.envs {
         used_ids.insert(rec.id.clone());
     }
-    for rec in &project.envs {
-        let mut wts: Vec<Option<Worktree>> = vec![];
-        for (ri, repo) in project.repos.iter().enumerate() {
-            let w = match rec.members.get(&repo.name) {
-                Some(Some(p)) => {
-                    let n = norm_path(p);
-                    let w = all.get(&(ri, n.clone())).cloned();
-                    if w.is_some() {
-                        claimed.insert((ri, n));
-                    }
-                    w
-                }
-                _ => None,
-            };
-            wts.push(w);
+    // (also the ones whose folder is missing right now)
+    let listed: HashSet<(usize, String)> =
+        project.repos.iter().enumerate().flat_map(|(ri, r)| worktrees.get(&r.name).into_iter().flatten().map(move |w| (ri, norm_path(&w.path)))).collect();
+    let state_of = |rec: &EnvRecord, wts: &[Option<Worktree>], leftovers: &BTreeMap<String, String>| {
+        if !leftovers.is_empty() || wts.iter().any(|w| w.is_some()) {
+            return RecordState::Here;
         }
-        if wts.iter().all(|w| w.is_none()) {
-            // every worktree of it is gone (a repository that cannot be read says nothing about that)
-            let unreadable = rec.members.keys().any(|r| broken.contains_key(r));
-            if rec.auto && !unreadable {
-                updates.push(RecordUpdate::Remove(rec.id.clone()));
-            }
+        let away = rec.members.iter().any(|(repo, p)| {
+            let Some(p) = p else { return false };
+            let Some(ri) = repo_names.iter().position(|n| n == repo) else { return !rec.auto };
+            broken.contains_key(repo) || (listed.contains(&(ri, norm_path(p))) && !all.contains_key(&(ri, norm_path(p)))) || !crate::paths::volume_present(p)
+        });
+        if away { RecordState::Away } else { RecordState::Gone }
+    };
+    struct Known<'a> {
+        rec: &'a EnvRecord,
+        wts: Vec<Option<Worktree>>,
+        leftovers: BTreeMap<String, String>,
+        here: bool,
+    }
+    let mut known: Vec<Known> = vec![];
+    for rec in &project.envs {
+        let leftovers: BTreeMap<String, String> = rec
+            .leftovers
+            .iter()
+            .filter(|(repo, l)| {
+                let ri = repo_names.iter().position(|n| n == *repo);
+                ri.is_some_and(|ri| !listed.contains(&(ri, norm_path(&l.path)))) && Path::new(&l.path).exists()
+            })
+            .map(|(repo, l)| (repo.clone(), native_path(&l.path)))
+            .collect();
+        // a worktree belongs to the first environment that names it (a main directory can be in several)
+        let wts: Vec<Option<Worktree>> = project
+            .repos
+            .iter()
+            .enumerate()
+            .map(|(ri, repo)| {
+                let k = (ri, norm_path(rec.members.get(&repo.name)?.as_deref()?));
+                let w = all.get(&k).cloned()?;
+                let main = k.1 == norm_path(&repo.path);
+                (claimed.insert(k) || main).then_some(w)
+            })
+            .collect();
+        match state_of(rec, &wts, &leftovers) {
+            RecordState::Gone => updates.push(RecordUpdate::Drop(rec.clone())),
+            state => known.push(Known { rec, wts, leftovers, here: state == RecordState::Here }),
+        }
+    }
+    // an id belongs to one environment: to one that is there before one that is away, then to the first
+    let mut ids: Vec<String> = vec![String::new(); known.len()];
+    let mut has_id: HashSet<&str> = HashSet::from([MAIN_ENV]);
+    for here in [true, false] {
+        for (i, k) in known.iter().enumerate().filter(|(_, k)| k.here == here) {
+            ids[i] = if has_id.insert(&k.rec.id) {
+                k.rec.id.clone()
+            } else {
+                let id = free_env_id(&k.rec.id, &used_ids);
+                used_ids.insert(id.clone());
+                updates.push(RecordUpdate::NewId { of: k.rec.clone(), id: id.clone() });
+                id
+            };
+        }
+    }
+    for (Known { rec, wts, leftovers, here }, id) in known.into_iter().zip(ids) {
+        if !here {
             continue;
         }
         let name = rec.name.clone().filter(|n| !n.trim().is_empty()).unwrap_or_else(|| {
-            let first = wts.iter().enumerate().find_map(|(i, w)| w.clone().map(|w| GroupMember { repo: i, wt: w })).unwrap();
-            group_name(&[&first])
+            let first = wts.iter().enumerate().find_map(|(i, w)| w.clone().map(|w| GroupMember { repo: i, wt: w }));
+            first.map(|m| group_name(&[&m])).unwrap_or_else(|| id.clone())
         });
         if rec.hidden {
-            hidden.push(HiddenEnv { id: rec.id.clone(), name });
+            let worktrees = wts.iter().flatten().map(|w| native_path(&w.path)).collect();
+            hidden.push(HiddenEnv { id, name, worktrees });
         } else {
             if rec.auto {
                 let members = wts
@@ -622,7 +708,7 @@ pub fn plan_project(
                 seeds.push((drafts.len(), members));
             }
             let source = if rec.auto { EnvSource::Auto } else { EnvSource::Record };
-            drafts.push(EnvDraft { id: rec.id.clone(), name, source, wts });
+            drafts.push(EnvDraft { id, name, source, wts, leftovers });
         }
     }
     // pool: worktrees that are neither a main directory nor claimed by a record
@@ -661,16 +747,7 @@ pub fn plan_project(
             continue;
         }
         let name = group_name(&members);
-        let mut id = slugify(&name);
-        if id.is_empty() {
-            id = "env".into();
-        }
-        let base = id.clone();
-        let mut k = 2;
-        while used_ids.contains(&id) {
-            id = format!("{base}-{k}");
-            k += 1;
-        }
+        let id = free_env_id(&name, &used_ids);
         used_ids.insert(id.clone());
         let mut wts: Vec<Option<Worktree>> = vec![None; project.repos.len()];
         for m in members {
@@ -687,8 +764,9 @@ pub fn plan_project(
                 .enumerate()
                 .map(|(i, r)| (r.name.clone(), wts[i].as_ref().map(|w| native_path(&w.path))))
                 .collect(),
+            leftovers: BTreeMap::new(),
         }));
-        drafts.push(EnvDraft { id, name, source: EnvSource::Auto, wts });
+        drafts.push(EnvDraft { id, name, source: EnvSource::Auto, wts, leftovers: BTreeMap::new() });
     }
 
     // ---- ports: keep what is remembered for worktrees that still exist (and repos currently broken) ----
@@ -747,7 +825,7 @@ pub fn plan_project(
         let mut services: Vec<PlannedService> = vec![];
         for (ri, repo) in project.repos.iter().enumerate() {
             let Some(w) = &d.wts[ri] else {
-                members.push(MemberPlan { repo: repo.name.clone(), worktree: None, branch: None, single_omitted: vec![] });
+                members.push(MemberPlan { repo: repo.name.clone(), worktree: None, branch: None, leftover: d.leftovers.get(&repo.name).cloned(), single_omitted: vec![] });
                 continue;
             };
             let path = native_path(&w.path);
@@ -803,6 +881,7 @@ pub fn plan_project(
                 repo: repo.name.clone(),
                 worktree: Some(path),
                 branch: w.branch.clone(),
+                leftover: None,
                 single_omitted,
             });
         }
@@ -1658,19 +1737,103 @@ mod tests {
         let gone = [("web", vec![wt("/code/web", Some("main"))])];
         let pl = plan(&p, &gone);
         assert_eq!(pl.envs.len(), 1);
-        assert_eq!(pl.records, vec![RecordUpdate::Remove("a".into())]);
+        assert_eq!(pl.records, vec![RecordUpdate::Drop(p.envs[0].clone())]);
         // a repository that could not be read says nothing about its worktrees
         let map: HashMap<String, Vec<Worktree>> = HashMap::new();
         let broken: HashMap<String, String> = [("web".to_string(), "boom".to_string())].into();
         let pl = plan_project(&p, &map, &broken, &|_| true, false).unwrap();
         assert!(pl.records.is_empty());
-        // manual records are never dropped automatically
+        // one that was created in Kovra goes the same way
         let mut p2 = p.clone();
         p2.envs[0].auto = false;
-        assert!(plan(&p2, &gone).records.is_empty());
-        let mut envs = p.envs.clone();
-        RecordUpdate::Remove("a".into()).apply(&mut envs);
-        assert!(envs.is_empty());
+        let pl = plan(&p2, &gone);
+        assert_eq!(pl.records, vec![RecordUpdate::Drop(p2.envs[0].clone())]);
+        remember(&mut p2, &pl);
+        assert!(p2.envs.is_empty());
+        // a folder that is only missing (git still lists the worktree) or whose drive is not there may come back
+        let mut missing = wt("/code/web_a", Some("feature/a"));
+        missing.prunable = true;
+        for auto in [true, false] {
+            p.envs[0].auto = auto;
+            let pl = plan(&p, &[("web", vec![wt("/code/web", Some("main")), missing.clone()])]);
+            assert!(pl.records.is_empty() && pl.envs.len() == 1, "remembered, not shown");
+        }
+        let away = if cfg!(windows) { (b'D'..=b'Z').rev().map(|c| format!("{}:\\", c as char)).find(|r| !Path::new(r).exists()) } else { Some("/Volumes/not-plugged-in/".into()) };
+        if let Some(root) = away {
+            p.envs[0].members.insert("web".into(), Some(format!("{root}web_a")));
+            assert!(plan(&p, &gone).records.is_empty());
+        }
+    }
+
+    fn rec(id: &str, name: &str, web: &str) -> EnvRecord {
+        EnvRecord { id: id.into(), name: Some(name.into()), members: [("web".to_string(), Some(web.to_string()))].into(), ..Default::default() }
+    }
+
+    #[test]
+    fn leftover_and_doubled_records_heal() {
+        let base = project(vec![repo("web", &[("dev", vite())])]);
+        let live = [("web", vec![wt("/code/web", Some("main")), wt("/code/web_b", Some("feature/b")), wt("/code/web_c", Some("feature/c"))])];
+        let healed = |envs: Vec<EnvRecord>| {
+            let mut p = Project { envs, ..base.clone() };
+            let pl = plan(&p, &live);
+            remember(&mut p, &pl);
+            let again = plan(&p, &live);
+            assert!(again.records.is_empty(), "healed once: {:?}", again.records);
+            assert_eq!(names(&pl), names(&again));
+            let ids: Vec<&String> = pl.envs.iter().map(|e| &e.id).collect();
+            assert_eq!(ids.iter().collect::<HashSet<_>>().len(), ids.len(), "{ids:?}");
+            p.envs
+        };
+        let c = || rec("c", "c", "/code/web_c");
+        // the worktree was removed outside, then the environment was created again: in another folder, or in the same one
+        assert_eq!(healed(vec![rec("login", "login", "/code/web_a"), rec("login", "login", "/code/web_b"), c()]), [rec("login", "login", "/code/web_b"), c()]);
+        let first = EnvRecord { hidden: true, ..rec("login", "Renamed", "/code/web_b") };
+        assert_eq!(healed(vec![first.clone(), rec("login", "login", "/code/web_b"), c()]), [first, c()], "the one that took the renaming and hiding stays");
+        assert_eq!(healed(vec![rec("login", "login", "/code/web_b"), rec("login", "login", "/code/web_b"), c()]).len(), 2);
+        // two that are both there keep their worktrees, the second one gets an id of its own
+        assert_eq!(healed(vec![rec("x", "x", "/code/web_b"), rec("x", "y", "/code/web_c")]), [rec("x", "x", "/code/web_b"), rec("x-2", "y", "/code/web_c")]);
+    }
+
+    #[test]
+    fn a_record_that_is_away_gives_its_id_to_the_one_that_is_there() {
+        let mut p = project(vec![repo("web", &[("dev", vite())])]);
+        p.envs = vec![rec("x", "x", "/code/web_a"), rec("x", "x", "/code/web_b")];
+        let mut missing = wt("/code/web_a", Some("feature/a"));
+        missing.prunable = true;
+        let pl = plan(&p, &[("web", vec![wt("/code/web", Some("main")), missing, wt("/code/web_b", Some("feature/b"))])]);
+        assert_eq!(pl.find_env("x").unwrap().members[0].worktree.clone(), Some(native_path("/code/web_b")));
+        remember(&mut p, &pl);
+        assert_eq!(p.envs, [rec("x-2", "x", "/code/web_a"), rec("x", "x", "/code/web_b")], "nothing is forgotten");
+    }
+
+    #[test]
+    fn what_is_left_of_a_deleted_worktree_keeps_its_environment_in_the_list() {
+        let d = tempfile::tempdir().unwrap();
+        let left = d.path().join("web_a");
+        std::fs::create_dir(&left).unwrap();
+        let mut p = project(vec![repo("web", &[("dev", vite())])]);
+        p.envs = vec![EnvRecord {
+            id: "a".into(),
+            name: Some("a".into()),
+            members: [("web".to_string(), None)].into(),
+            leftovers: [("web".to_string(), Leftover { path: left.to_string_lossy().into(), since_ms: 1 })].into(),
+            ..Default::default()
+        }];
+        let main = [("web", vec![wt("/code/web", Some("main"))])];
+        let pl = plan(&p, &main);
+        let e = pl.find_env("a").unwrap();
+        assert!(e.services.is_empty() && e.members[0].worktree.is_none() && e.members[0].leftover.is_some());
+        std::fs::remove_dir(&left).unwrap();
+        assert_eq!(plan(&p, &main).records, [RecordUpdate::Drop(p.envs[0].clone())], "removed by hand: nothing to keep it for");
+    }
+
+    #[test]
+    fn ids_of_new_environments_are_free() {
+        let used: HashSet<String> = ["env", "a-b"].map(String::from).into();
+        assert_eq!(free_env_id("登录", &used), "env-2");
+        assert_eq!(free_env_id("a.b", &used), "a-b-2");
+        assert_eq!(free_env_id("Main", &used), "main-2");
+        assert_eq!(free_env_id("682-login", &used), "682-login");
     }
 
     #[test]
@@ -1701,6 +1864,7 @@ mod tests {
             hidden: false,
             auto: false,
             members: BTreeMap::from([("web".into(), Some("/code/web_a".into())), ("api".into(), None)]),
+            ..Default::default()
         });
         let pl = plan(&p, &list);
         assert_eq!(names(&pl), vec!["主环境", "登录", "login"], "api_a leaves the group and stands alone");
@@ -1723,6 +1887,7 @@ mod tests {
             hidden: true,
             auto: false,
             members: BTreeMap::from([("web".into(), Some("/code/web_a".into()))]),
+            ..Default::default()
         });
         let pl = plan(&p, &[("web", vec![wt("/code/web", Some("main")), wt("/code/web_a", Some("feature/a"))])]);
         assert_eq!(pl.envs.len(), 1);
@@ -1739,6 +1904,7 @@ mod tests {
             hidden: false,
             auto: false,
             members: BTreeMap::from([("web".into(), Some("/code/web_a".into())), ("api".into(), Some("/code/api".into()))]),
+            ..Default::default()
         });
         let pl = plan(
             &p,

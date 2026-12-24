@@ -6,8 +6,10 @@ use std::io::{BufRead, BufReader, Write};
 use std::net::TcpListener;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread;
+use std::time::{Duration, Instant};
 
 const BIN: &str = env!("CARGO_BIN_EXE_kovra-cli");
 const TOKEN: &str = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
@@ -30,16 +32,21 @@ impl FakeApp {
         thread::spawn(move || {
             for stream in listener.incoming() {
                 let Ok(s) = stream else { continue };
-                let mut line = String::new();
-                BufReader::new(&s).read_line(&mut line).unwrap();
-                assert!(line.ends_with('\n') && !line.trim_end().contains('\n'), "one line: {line:?}");
-                let req: Value = serde_json::from_str(&line).unwrap();
-                assert_eq!(req["v"], 1);
-                assert_eq!(req["token"], TOKEN);
-                let reply = if req["token"] == TOKEN { handler(&req) } else { json!({ "ok": false, "error": { "code": "unauthorized", "message": "bad token" } }) };
-                rec.lock().unwrap().push(req);
-                let mut w = &s;
-                w.write_all(format!("{reply}\n").as_bytes()).unwrap();
+                let (handler, rec) = (handler.clone(), rec.clone());
+                // (each connection on its own, as the app does it)
+                thread::spawn(move || {
+                    let mut line = String::new();
+                    BufReader::new(&s).read_line(&mut line).unwrap();
+                    assert!(line.ends_with('\n') && !line.trim_end().contains('\n'), "one line: {line:?}");
+                    let req: Value = serde_json::from_str(&line).unwrap();
+                    assert_eq!(req["v"], 1);
+                    assert_eq!(req["token"], TOKEN);
+                    rec.lock().unwrap().push(req.clone());
+                    let reply = handler(&req);
+                    let mut w = &s;
+                    // (the other side may be gone by now)
+                    let _ = w.write_all(format!("{reply}\n").as_bytes());
+                });
             }
         });
         let home = tempfile::tempdir().unwrap();
@@ -324,4 +331,151 @@ fn mcp_over_stdio() {
     let mut rest = String::new();
     std::io::Read::read_to_string(&mut stdout, &mut rest).unwrap();
     assert_eq!(rest, "", "nothing else on stdout");
+}
+
+#[test]
+fn projects_mentions_the_files_that_cannot_be_read() {
+    let app = FakeApp::start("en", |_| {
+        ok(json!({
+            "projects": [{ "id": "shop", "name": "Shop", "environments": [{ "id": "main", "name": "Main", "is_main": true, "status": "stopped", "worktrees": [{ "repo": "web", "path": "/w/web", "branch": "main" }] }] }],
+            "unreadable": [{ "id": "blog", "name": "My Blog", "path": "/h/projects/blog.yaml", "error": "Couldn't parse /h/projects/blog.yaml: line 3" }]
+        }))
+    });
+    let o = kovra(app.home.path(), app.home.path(), &["projects"]);
+    assert_eq!(o.status.code(), Some(0));
+    assert_eq!(text(&o.stdout), "Shop  [shop]\n  Main  stopped\n    web  /w/web  (main)\nMy Blog  [blog]  (the project file can't be read)\n  Couldn't parse /h/projects/blog.yaml: line 3\n");
+}
+
+/// `kovra mcp` with its pipes; what it prints comes line by line, with a limit on how long that may take.
+struct Mcp {
+    child: std::process::Child,
+    stdin: Option<std::process::ChildStdin>,
+    lines: std::sync::mpsc::Receiver<String>,
+}
+
+impl Mcp {
+    fn start(home: &Path) -> Mcp {
+        let mut child = Command::new(BIN).arg("mcp").env("KOVRA_HOME", home).current_dir(home).stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().unwrap();
+        let out = BufReader::new(child.stdout.take().unwrap());
+        let (tx, lines) = std::sync::mpsc::channel();
+        thread::spawn(move || out.lines().map_while(Result::ok).for_each(|l| drop(tx.send(l))));
+        Mcp { stdin: child.stdin.take(), child, lines }
+    }
+
+    fn send(&mut self, msg: Value) {
+        let w = self.stdin.as_mut().unwrap();
+        w.write_all(format!("{msg}\n").as_bytes()).unwrap();
+        w.flush().unwrap();
+    }
+
+    fn call(&mut self, id: impl Into<Value>, tool: &str, args: Value) {
+        self.send(json!({ "jsonrpc": "2.0", "id": id.into(), "method": "tools/call", "params": { "name": tool, "arguments": args } }));
+    }
+
+    fn next(&self) -> Value {
+        let l = self.lines.recv_timeout(Duration::from_secs(20)).expect("an answer in time");
+        serde_json::from_str(&l).unwrap_or_else(|e| panic!("not a whole line ({e}): {l:?}"))
+    }
+
+    /// Close stdin; how long the process took to end after that, and what it still printed.
+    fn end(mut self) -> (Duration, Vec<String>) {
+        drop(self.stdin.take());
+        let at = Instant::now();
+        while self.child.try_wait().unwrap().is_none() {
+            if at.elapsed() > Duration::from_secs(20) {
+                let _ = self.child.kill();
+                panic!("still running 20 s after stdin was closed");
+            }
+            thread::sleep(Duration::from_millis(20));
+        }
+        (at.elapsed(), self.lines.iter().collect())
+    }
+}
+
+/// An app whose `wait` answers when the test says so.
+fn app_that_waits() -> (FakeApp, Arc<AtomicBool>) {
+    let go = Arc::new(AtomicBool::new(false));
+    let g = go.clone();
+    let app = FakeApp::start("en", move |req| {
+        let began = Instant::now();
+        while req["method"] == "wait" && !g.load(Ordering::SeqCst) && began.elapsed() < Duration::from_secs(60) {
+            thread::sleep(Duration::from_millis(10));
+        }
+        ok(status_result())
+    });
+    (app, go)
+}
+
+#[test]
+fn mcp_answers_other_messages_while_a_call_waits() {
+    let (app, go) = app_that_waits();
+    let mut m = Mcp::start(app.home.path());
+    m.call("w", "kovra_wait", json!({ "timeout_seconds": 600 }));
+    m.send(json!({ "jsonrpc": "2.0", "id": 2, "method": "ping" }));
+    assert_eq!(m.next(), json!({ "jsonrpc": "2.0", "id": 2, "result": {} }));
+    m.call(3, "kovra_status", json!({}));
+    assert_eq!(m.next()["id"], 3, "a second call in parallel");
+    go.store(true, Ordering::SeqCst);
+    let r = m.next();
+    assert_eq!((r["id"].as_str(), &r["result"]["structuredContent"]), (Some("w"), &status_result()));
+    assert_eq!(m.end().1, Vec::<String>::new());
+}
+
+#[test]
+fn a_cancelled_mcp_call_is_not_answered() {
+    let (app, go) = app_that_waits();
+    let mut m = Mcp::start(app.home.path());
+    // a start that waits for readiness: cancelled while it does
+    m.call(7, "kovra_start", json!({}));
+    let until = Instant::now() + Duration::from_secs(20);
+    while app.requests().len() < 2 {
+        assert!(Instant::now() < until);
+        thread::sleep(Duration::from_millis(20));
+    }
+    m.send(json!({ "jsonrpc": "2.0", "method": "notifications/cancelled", "params": { "requestId": 7, "reason": "changed my mind" } }));
+    m.send(json!({ "jsonrpc": "2.0", "id": 8, "method": "ping" }));
+    assert_eq!(m.next()["id"], 8);
+    go.store(true, Ordering::SeqCst);
+    m.call(9, "kovra_status", json!({}));
+    assert_eq!(m.next()["id"], 9);
+    // the same id again is a new call
+    m.call(7, "kovra_status", json!({}));
+    assert_eq!(m.next()["id"], 7);
+    thread::sleep(Duration::from_millis(300));
+    assert_eq!(m.end().1, Vec::<String>::new(), "no late answer");
+}
+
+#[test]
+fn many_mcp_calls_at_once_are_answered_in_whole_lines() {
+    let app = FakeApp::start("en", |_| {
+        let mut r = status_result();
+        r["filler"] = json!("长".repeat(60_000));
+        ok(r)
+    });
+    let mut m = Mcp::start(app.home.path());
+    for id in 0..24 {
+        m.call(id, "kovra_status", json!({}));
+        m.send(json!({ "jsonrpc": "2.0", "id": 100 + id, "method": "ping" }));
+    }
+    let mut ids: Vec<u64> = (0..48).map(|_| m.next()["id"].as_u64().unwrap()).collect();
+    ids.sort();
+    assert_eq!(ids, (0..24).chain(100..124).collect::<Vec<_>>());
+    m.end();
+}
+
+#[test]
+fn mcp_ends_when_stdin_is_closed() {
+    // nothing to do: at once; an answer on its way is still given; a long wait does not hold it up
+    let (app, _go) = app_that_waits();
+    assert!(Mcp::start(app.home.path()).end().0 < Duration::from_secs(3));
+    let mut m = Mcp::start(app.home.path());
+    m.call(1, "kovra_status", json!({}));
+    let last = m.end().1;
+    assert!(last.len() == 1 && last[0].contains("\"id\":1"), "{last:?}");
+    let mut m = Mcp::start(app.home.path());
+    m.call(1, "kovra_wait", json!({ "timeout_seconds": 600 }));
+    m.send(json!({ "jsonrpc": "2.0", "id": 2, "method": "ping" }));
+    assert_eq!(m.next()["id"], 2);
+    let (took, last) = m.end();
+    assert!(took < Duration::from_secs(12) && last.is_empty(), "{took:?} {last:?}");
 }

@@ -14,8 +14,14 @@ pub struct TextCollector {
     /// Row the cursor was last put on with an absolute position (conpty paints by position).
     row: u32,
     /// Width of the terminal in cells (0: not known). A line that fills it and is then broken is one line that wrapped:
-    /// ConPTY ends every wrapped row with a line break of its own. (A line whose length is a multiple of the width counts as wrapped.)
+    /// ConPTY ends every wrapped row with a line break of its own. (A printed line whose length is a multiple of the width counts as
+    /// wrapped: the bytes are the same.)
     cols: usize,
+    /// The command line that was typed last. It is complete where it ends, also when that is the end of a row.
+    typed: String,
+    /// A backspace came right after a full row. The cursor only stepped back onto the last character, which is still there: the
+    /// next text replaces it, a line break leaves it.
+    on_last: bool,
 }
 
 /// Cells a character takes in a terminal.
@@ -42,6 +48,17 @@ const MAX_PENDING: usize = 16 * 1024;
 impl TextCollector {
     pub fn set_width(&mut self, cols: usize) {
         self.cols = cols;
+    }
+
+    pub fn set_typed(&mut self, line: &str) {
+        if self.typed != line {
+            self.typed = line.to_string();
+        }
+    }
+
+    /// The row the line is on is filled to its end.
+    fn row_full(&self) -> bool {
+        self.cols > 0 && !self.line.is_empty() && self.line.chars().map(cell_width).sum::<usize>().is_multiple_of(self.cols)
     }
 
     fn save_pending(&mut self, tail: &str) {
@@ -107,11 +124,19 @@ impl TextCollector {
                 }
                 '\r' => self.cr = true,
                 '\n' => {
-                    self.finish(&mut out);
+                    // the row is full: the break after it is ConPTY's wrap on Windows, the line goes on
+                    if !(cfg!(windows) && self.row_full() && !self.typed_ends_here()) {
+                        self.finish(&mut out);
+                    }
+                    self.on_last = false;
                     self.cr = false;
                     self.row += 1;
                 }
+                '\x08' if !self.on_last && self.row_full() => self.on_last = true,
                 '\x08' => {
+                    if std::mem::take(&mut self.on_last) {
+                        self.line.pop();
+                    }
                     self.line.pop();
                 }
                 c if (c as u32) < 0x20 && c != '\t' => {}
@@ -119,7 +144,10 @@ impl TextCollector {
                     if self.cr {
                         self.line.clear();
                         self.cr = false;
+                    } else if self.on_last {
+                        self.line.pop();
                     }
+                    self.on_last = false;
                     self.line.push(c);
                 }
             }
@@ -127,20 +155,19 @@ impl TextCollector {
         out
     }
 
+    fn typed_ends_here(&self) -> bool {
+        !self.typed.is_empty() && self.line.ends_with(&self.typed)
+    }
+
     fn finish(&mut self, out: &mut Vec<String>) {
-        // the row is full: the break after it is ConPTY's wrap on Windows, the line goes on
-        if cfg!(windows) && self.cols > 0 {
-            let width: usize = self.line.chars().map(cell_width).sum();
-            if width > 0 && width.is_multiple_of(self.cols) {
-                self.cr = false;
-                return;
-            }
-        }
         out.push(self.line.trim_end().to_string());
         self.line.clear();
     }
 
     fn csi(&mut self, params: &str, fin: char, out: &mut Vec<String>) {
+        if fin != 'm' {
+            self.on_last = false;
+        }
         let num = |s: &str, d: u32| s.split(';').next().and_then(|p| p.parse().ok()).unwrap_or(d);
         match fin {
             // position the cursor: another row below ends the line, the same row starts it over
@@ -149,6 +176,7 @@ impl TextCollector {
                 let row = p.next().and_then(|r| r.parse::<u32>().ok()).unwrap_or(1);
                 let col = p.next().and_then(|c| c.parse::<u32>().ok()).unwrap_or(1);
                 if row > self.row && self.row != 0 {
+                    // (the line is over also when its row is full: a wrapped row goes on after a line break, never by position)
                     if !self.line.trim().is_empty() {
                         self.finish(out);
                     }
@@ -219,6 +247,43 @@ mod tests {
         assert_eq!(out, ["abcdefghijklmno", "01234567890123456789end", "中文中文中x"]);
         // without a width every row is a line
         assert_eq!(all(&["abcdefghij\r\nklmno\r\n"]), ["abcdefghij", "klmno"]);
+    }
+
+    #[test]
+    fn a_typed_line_that_fills_the_row_is_a_line_of_its_own() {
+        // as the shells draw it: the line, then the cursor goes to the row below, where the program prints
+        let mut c = TextCollector::default();
+        c.set_width(10);
+        let mut out = c.feed("\x1b[HPS> \x1b[93mab\x1b[m\r\nPS> node\x1b[97m x\x1b[m");
+        out.extend(c.feed("\x1b[3;1H\x1b[?25h"));
+        out.extend(c.feed("SELF 42\r\n"));
+        assert_eq!(out, ["PS> ab", "PS> node x", "SELF 42"]);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_typed_line_that_fills_the_last_row_of_the_screen_is_a_line_of_its_own() {
+        // the screen scrolls: a line break comes after it, as after a row that wrapped
+        let mut c = TextCollector::default();
+        c.set_width(10);
+        c.set_typed("node abcdefghijk");
+        assert_eq!(c.feed("PS> node a\r\nbcdefghijk\r\nSELF 42\r\n"), ["PS> node abcdefghijk", "SELF 42"]);
+        // what the program prints is joined as before
+        assert_eq!(c.feed("0123456789\r\nab\r\n"), ["0123456789ab"]);
+    }
+
+    #[test]
+    fn a_backspace_after_a_full_row_takes_nothing_away() {
+        let fed = |chunks: &[&str]| {
+            let mut c = TextCollector::default();
+            c.set_width(4);
+            chunks.iter().flat_map(|x| c.feed(x)).collect::<Vec<_>>()
+        };
+        if cfg!(windows) {
+            assert_eq!(fed(&["abcd\x08", "\r\nef\r\n"]), ["abcdef"], "the wrap, as ConPTY sends it now and then");
+        }
+        assert_eq!(fed(&["abcd\x08 \x08xy\r\n"]), ["abcxy"], "the last character rubbed out, then two more");
+        assert_eq!(fed(&["ab\x08 \x08\r\n"]), ["a"]);
     }
 
     #[test]

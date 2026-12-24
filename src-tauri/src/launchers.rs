@@ -485,28 +485,152 @@ fn first_port_after(text: &str, from: usize, min_digits: usize) -> Option<u16> {
     re.captures(&text[from..end]).and_then(|c| c[1].parse().ok())
 }
 
-/// A port number written into a Python script (`port=8000`, `PORT = 5000`).
-pub fn py_hard_port(text: &str) -> Option<u16> {
-    let hard = Regex::new(r"(?m)(?:\bport\s*=\s*|^\s*([A-Z_]*PORT)\s*=\s*)(\d{2,5})\b").unwrap();
-    for c in hard.captures_iter(text) {
-        if let Some(var) = c.get(1)
-            && is_infra_port_env(var.as_str())
-        {
+/// Ports of databases, caches and queues: a `port=` with one of them is a connection to it, not what a service listens on.
+const INFRA_PORTS: &[u16] = &[1433, 1521, 3306, 5432, 5672, 6379, 9092, 9200, 11211, 27017];
+
+/// The text with its whole-line comments left empty.
+fn without_py_comments(text: &str) -> String {
+    text.lines().map(|l| if l.trim_start().starts_with('#') { "" } else { l }).collect::<Vec<_>>().join("\n")
+}
+
+/// What is between the parenthesis at `open` and the one that closes it.
+fn call_args(text: &str, open: usize) -> &str {
+    let (mut depth, mut quote) = (0usize, None::<u8>);
+    let bytes = text.as_bytes();
+    let mut i = open;
+    while i < bytes.len() {
+        let b = bytes[i];
+        match quote {
+            Some(_) if b == b'\\' => i += 1,
+            Some(q) if b == q => quote = None,
+            Some(_) => {}
+            None => match b {
+                b'\'' | b'"' => quote = Some(b),
+                b'(' | b'[' | b'{' => depth += 1,
+                b')' | b']' | b'}' => {
+                    depth -= 1;
+                    if depth == 0 {
+                        return &text[open + 1..i];
+                    }
+                }
+                _ => {}
+            },
+        }
+        i += 1;
+    }
+    &text[(open + 1).min(text.len())..]
+}
+
+/// The arguments of a call, cut at the commas between them.
+fn split_args(args: &str) -> Vec<&str> {
+    let (mut depth, mut quote, mut from, mut escaped) = (0i32, None::<char>, 0, false);
+    let mut out = vec![];
+    for (i, c) in args.char_indices() {
+        if std::mem::take(&mut escaped) {
             continue;
         }
-        if let Ok(p) = c[2].parse() {
+        match (quote, c) {
+            (Some(_), '\\') => escaped = true,
+            (Some(q), _) if c == q => quote = None,
+            (Some(_), _) => {}
+            (None, '\'' | '"') => quote = Some(c),
+            (None, '(' | '[' | '{') => depth += 1,
+            (None, ')' | ']' | '}') => depth -= 1,
+            (None, ',') if depth == 0 => {
+                out.push(args[from..i].trim());
+                from = i + 1;
+            }
+            _ => {}
+        }
+    }
+    out.push(args[from..].trim());
+    out
+}
+
+/// The function that the argument at `at` is given to: `redis.Redis` for `redis.Redis(host="x", port=6379)`.
+fn callee_at(text: &str, at: usize) -> &str {
+    let mut depth = 0;
+    for (i, c) in text[..at].char_indices().rev() {
+        match c {
+            ')' | ']' | '}' => depth += 1,
+            '(' | '[' | '{' if depth > 0 => depth -= 1,
+            '(' => {
+                let before = text[..i].trim_end();
+                let from = before.rfind(|c: char| !(c.is_alphanumeric() || c == '_' || c == '.')).map(|k| k + before[k..].chars().next().map_or(1, char::len_utf8)).unwrap_or(0);
+                return &before[from..];
+            }
+            '[' | '{' => return "",
+            _ => {}
+        }
+    }
+    ""
+}
+
+/// A port number written into a Python script (`port=8000`, `PORT = 5000`), other than the port of a database, cache or queue the
+/// program connects to.
+pub fn py_hard_port(text: &str) -> Option<u16> {
+    let hard = Regex::new(r"(?m)(?:\bport\s*=\s*|^\s*([A-Z_]*PORT)\s*=\s*)(\d{2,5})\b").unwrap();
+    let client = Regex::new(r"(?i)redis|connect|client|engine|pool|smtp|mongo|kafka|rabbit|sentinel|database|^dict$").unwrap();
+    for c in hard.captures_iter(text) {
+        let Ok(p) = c[2].parse::<u16>() else { continue };
+        let other = match c.get(1) {
+            Some(var) => is_infra_port_env(var.as_str()),
+            None => INFRA_PORTS.contains(&p) || client.is_match(callee_at(text, c.get(0).unwrap().start())),
+        };
+        if !other {
             return Some(p);
         }
     }
     None
 }
 
-/// `os.environ.get("APP_PORT", "8001")`, `uvicorn.run(app, port=8000)` and similar in a Python entry script.
+/// The variable names that can carry a port, as Python reads them: `environ.get("APP_PORT"`, `getenv('PORT'`, `environ["PORT"`.
+const PY_ENV_PORT: &str = r#"(?:environ\.get|getenv|environ\s*\[)\s*\(?\s*["']((?:[A-Za-z][A-Za-z0-9_]*_)?PORT(?:_[A-Za-z0-9_]+)?)["']"#;
+
+/// The port an expression stands for: a number, a variable of the environment with its default, or a name the script gives one of
+/// these (`PORT = int(os.getenv("APP_PORT", 8001))`).
+fn py_port_value(text: &str, expr: &str, hops: u8) -> Option<PortFound> {
+    if let Some(c) = Regex::new(PY_ENV_PORT).unwrap().captures(expr) {
+        let after = &expr[c.get(0).unwrap().end()..];
+        let def = Regex::new(r"\b(\d{2,5})\b").unwrap().captures(after).and_then(|d| d[1].parse().ok());
+        return Some(PortFound { env: Some(c[1].to_string()), port: def });
+    }
+    if let Some(c) = Regex::new(r#"^\s*(?:int\s*\(\s*)?["']?(\d{2,5})\b"#).unwrap().captures(expr) {
+        return c[1].parse().ok().map(|p| PortFound { env: None, port: Some(p) });
+    }
+    if hops == 0 {
+        return None;
+    }
+    let name = Regex::new(r"^\s*(?:int\s*\(\s*)?([A-Za-z_]\w*)\s*\)?\s*$").unwrap().captures(expr)?[1].to_string();
+    let given = Regex::new(&format!(r"(?m)^[ \t]*{name}\s*(?::[^=\n]+)?=[ \t]*([^=\n][^\n]*)")).ok()?;
+    given.captures_iter(text).find_map(|c| py_port_value(text, &c[1], hops - 1))
+}
+
+/// Where a Python script starts its server: `None` when it does not, `Some(None)` when the call says nothing (readable) about the port.
+fn py_server_port(text: &str) -> Option<Option<PortFound>> {
+    let call = Regex::new(r"\b(?:(?:uvicorn|app|application|server|socketio)\.run|uvicorn\.Config|web\.run_app|(serve)|(run_simple|make_server))\s*\(").unwrap();
+    let named = Regex::new(r"(?s)^port\s*=\s*(.+)$").unwrap();
+    let mut started = None;
+    for m in call.captures_iter(text) {
+        let args = split_args(call_args(text, m.get(0).unwrap().end() - 1));
+        let port = args.iter().find_map(|a| named.captures(a).map(|c| c.get(1).unwrap().as_str())).or_else(|| m.get(2).and_then(|_| args.get(1).copied()));
+        if let Some(found) = port.and_then(|e| py_port_value(text, e, 3)) {
+            return Some(Some(found));
+        }
+        started = Some(None);
+    }
+    started
+}
+
+/// `os.environ.get("APP_PORT", "8001")`, `uvicorn.run(app, port=8000)` and similar in a Python entry script. What the call that starts
+/// the server is given counts first: the script may connect to other services, and their ports are not its own.
 pub fn scan_py_port(text: &str) -> PortFound {
-    let env_re = Regex::new(
-        r#"(?:environ\.get|getenv|environ\s*\[)\s*\(?\s*["']((?:[A-Za-z][A-Za-z0-9_]*_)?PORT(?:_[A-Za-z0-9_]+)?)["']"#,
-    )
-    .unwrap();
+    let text = &without_py_comments(text);
+    let server = py_server_port(text);
+    if let Some(Some(found)) = server {
+        return found;
+    }
+    let env_re = Regex::new(PY_ENV_PORT).unwrap();
     // `, "8001"` / `, 8001` right behind the name
     let def_re = Regex::new(r#"^\s*,\s*["']?(\d{2,5})["']?"#).unwrap();
     for c in env_re.captures_iter(text) {
@@ -524,14 +648,118 @@ pub fn scan_py_port(text: &str) -> PortFound {
         return PortFound { env: None, port: Some(port) };
     }
     // a server is started but nothing about the port is written down: framework default
-    if Regex::new(r"(?:uvicorn|app|server)\.run\(|serve\(|run_simple\(").unwrap().is_match(text) {
-        return PortFound { env: None, port: Some(8000) };
+    if server.is_some() {
+        let flask = Regex::new(r"\bFlask\s*\(").unwrap().is_match(text) && !text.contains("uvicorn.");
+        return PortFound { env: None, port: Some(if flask { 5000 } else { 8000 }) };
     }
     PortFound::default()
 }
 
 const JS_CONFIG_STEMS: &[&str] = &["vite.config", "nuxt.config", "astro.config", "vue.config", "rsbuild.config"];
 const JS_CONFIG_EXTS: &[&str] = &["ts", "js", "mjs", "mts", "cjs"];
+
+/// The value of `name` right inside the object that opens at `open` (a `{` of code without comments); `name` itself for the short
+/// form `{ port }`. Objects further in (`hmr: { port: 24678 }`) do not count.
+fn object_value<'a>(code: &'a str, open: usize, name: &'a str) -> Option<&'a str> {
+    let (mut depth, mut quote, mut escaped) = (0usize, None::<char>, false);
+    // where the current entry of the object begins
+    let mut from = open + 1;
+    let entry = |e: &'a str| -> Option<&'a str> {
+        let e = e.trim();
+        let rest = e.strip_prefix(['\'', '"']).unwrap_or(e).strip_prefix(name)?;
+        let rest = rest.strip_prefix(['\'', '"']).unwrap_or(rest).trim_start();
+        if rest.is_empty() { Some(name) } else { rest.strip_prefix(':').map(str::trim) }
+    };
+    for (i, c) in code[open..].char_indices().map(|(i, c)| (i + open, c)) {
+        if std::mem::take(&mut escaped) {
+            continue;
+        }
+        match (quote, c) {
+            (Some(_), '\\') => escaped = true,
+            (Some(q), _) if c == q => quote = None,
+            (Some(_), _) => {}
+            (None, '\'' | '"' | '`') => quote = Some(c),
+            (None, '{' | '(' | '[') => depth += 1,
+            (None, '}' | ')' | ']') => {
+                depth -= 1;
+                if depth == 0 {
+                    return entry(&code[from..i]);
+                }
+            }
+            (None, ',') if depth == 1 => {
+                if let Some(v) = entry(&code[from..i]) {
+                    return Some(v);
+                }
+                from = i + 1;
+            }
+            _ => {}
+        }
+    }
+    None
+}
+
+/// The port an expression of a JS config stands for: a number, a variable of the environment with its default
+/// (`Number(env.VITE_PORT) || 3000`), or a name the file gives one of these.
+fn js_port_value(code: &str, expr: &str, hops: u8) -> Option<PortFound> {
+    let number = |t: &str| Regex::new(r"\b(\d{4,5})\b").unwrap().captures(t).and_then(|c| c[1].parse::<u16>().ok());
+    // `env.X`, `process.env.X`, `viteEnv['X']`, `loadEnv(mode, process.cwd()).X`
+    let env_re = Regex::new(r#"\b\w*[eE]nv(?:\((?:[^()]|\([^()]*\))*\))?(?:\.|\[\s*['"])([A-Z][A-Z0-9_]*)"#).unwrap();
+    let named = Regex::new(r"[A-Za-z_$][\w$]*").unwrap();
+    let lookup = |t: &str| (hops > 0).then(|| named.find_iter(t).find_map(|n| js_named_port(code, n.as_str(), hops - 1))).flatten();
+    if let Some(c) = env_re.captures_iter(expr).find(|c| c[1].contains("PORT")) {
+        let rest = &expr[c.get(0).unwrap().end()..];
+        return Some(PortFound { env: Some(c[1].to_string()), port: number(rest).or_else(|| lookup(rest).and_then(|f| f.port)) });
+    }
+    if let Ok(p) = expr.trim().parse::<u16>() {
+        return (p > 0).then_some(PortFound { env: None, port: Some(p) });
+    }
+    // the name first: `port || 3000` with `const port = Number(env.PORT)`
+    let own = number(expr);
+    match lookup(expr) {
+        Some(f) => Some(PortFound { port: f.port.or(own), ..f }),
+        None => own.map(|p| PortFound { env: None, port: Some(p) }),
+    }
+}
+
+/// The port that `name` stands for in a JS config: `const name = Number(env.VITE_PORT) || 3000`, or
+/// `const { VITE_PORT: name = 3000 } = loadEnv(...)`.
+fn js_named_port(code: &str, name: &str, hops: u8) -> Option<PortFound> {
+    let n = regex::escape(name);
+    let given = Regex::new(&format!(r"\b(?:const|let|var)\s+{n}\s*(?::\s*[\w.]+\s*)?=\s*([^;\n]+)")).ok()?;
+    if let Some(c) = given.captures(code) {
+        return js_port_value(code, &c[1], hops);
+    }
+    let unpacked = Regex::new(r"\{([^{}]*)\}\s*(?::[^=;]+)?=\s*[^;\n]*[eE]nv\b").unwrap();
+    let one = Regex::new(&format!(r"^\s*(?:([A-Z][A-Z0-9_]*)\s*:\s*{n}|({n}))\s*(?:=\s*\D{{0,2}}(\d{{2,5}}).*)?$")).ok()?;
+    unpacked.captures_iter(code).flat_map(|c| c.get(1).unwrap().as_str().split(',')).find_map(|part| {
+        let c = one.captures(part)?;
+        let var = c.get(1).or(c.get(2))?.as_str();
+        var.contains("PORT").then(|| PortFound { env: Some(var.to_string()), port: c.get(3).and_then(|p| p.as_str().parse().ok()) })
+    })
+}
+
+/// The dev server's port in a config file: `server.port` (Vite, Astro), `devServer.port` (Vue CLI, Nuxt). Only what is given there is
+/// the port of this program: a proxy target, `preview` or the HMR socket have ports (and variables) of their own.
+fn scan_js_config(text: &str) -> Option<PortFound> {
+    let code = &crate::hints::blank_comments(text);
+    for key in ["devServer", "server"] {
+        let block = Regex::new(&format!(r"\b{key}\s*(?::\s*[\w.]+\s*)?[:=]\s*(?:\([^()]*\)\s*=>\s*)?\(?\s*\{{")).unwrap();
+        let mut opens: Vec<usize> = block.find_iter(code).map(|m| m.end() - 1).collect();
+        // `server: serverOptions`
+        let named = Regex::new(&format!(r"\b{key}\s*:\s*([A-Za-z_$][\w$]*)\s*[,}}\n]")).unwrap();
+        for c in named.captures_iter(code) {
+            let given = Regex::new(&format!(r"\b{}\s*(?::\s*[\w.]+\s*)?=\s*\{{", regex::escape(&c[1]))).unwrap();
+            opens.extend(given.find_iter(code).map(|m| m.end() - 1));
+        }
+        if let Some(found) = opens.into_iter().filter_map(|at| object_value(code, at, "port")).find_map(|e| js_port_value(code, e, 3)) {
+            return Some(found);
+        }
+    }
+    // put together in a way this does not follow: a plain number that is not one of the others'
+    let others = crate::hints::named_blocks(code, "proxy|preview|hmr");
+    let static_re = Regex::new(r"\bport\s*:\s*(\d{4,5})\b").unwrap();
+    static_re.captures_iter(code).find(|c| !others.iter().any(|(a, b)| (*a..*b).contains(&c.get(0).unwrap().start()))).map(|c| PortFound { env: None, port: c[1].parse().ok() })
+}
 
 fn scan_js_text(text: &str) -> Option<PortFound> {
     let env_re = Regex::new(r"(?:process\.env|import\.meta\.env|\benv)\.((?:[A-Z][A-Z0-9_]*_)?PORT(?:_[A-Z0-9_]+)?)\b").unwrap();
@@ -551,7 +779,7 @@ fn scan_js_text(text: &str) -> Option<PortFound> {
 pub fn js_config_port(cx: &Ctx) -> PortFound {
     for stem in JS_CONFIG_STEMS {
         for ext in JS_CONFIG_EXTS {
-            if let Some(mut f) = cx.read(&format!("{stem}.{ext}")).and_then(|t| scan_js_text(&t)) {
+            if let Some(mut f) = cx.read(&format!("{stem}.{ext}")).and_then(|t| scan_js_config(&t)) {
                 if let (Some(env_name), Some(dir)) = (&f.env, cx.dir) {
                     let (root, cwd) = match cx.root.and_then(|r| dir.strip_prefix(r).ok().map(|p| (r, p))) {
                         Some((r, rel)) => (r, rel.to_string_lossy().replace('\\', "/")),
@@ -658,7 +886,7 @@ fn find_py_entry(cx: &Ctx, markers: &[&str], files: &[&str]) -> Option<(String, 
 // Spring Boot port
 // ---------------------------------------------------------------------------------------------
 
-/// `server.port` from application.{yml,yaml,properties}; 8080 when absent.
+/// `server.port` from application.{yml,yaml,properties}; 8080 when absent, or 0 (a random port on every start).
 pub fn spring_port(dir: &Path) -> u16 {
     for sub in ["config", "src/main/resources/config", "src/main/resources"] {
         let res = dir.join(sub);
@@ -680,12 +908,12 @@ pub fn spring_port(dir: &Path) -> u16 {
 
 fn parse_port_value(v: &str) -> Option<u16> {
     let v = v.split('#').next().unwrap_or("").trim().trim_matches(|c| c == '"' || c == '\'');
-    if let Ok(p) = v.parse::<u16>() {
-        return Some(p);
-    }
-    // ${SERVER_PORT:8081}
-    let inner = v.strip_prefix("${")?.strip_suffix('}')?;
-    inner.split_once(':')?.1.trim().parse().ok()
+    let number = v.parse::<u16>().ok().or_else(|| {
+        // ${SERVER_PORT:8081}
+        let inner = v.strip_prefix("${")?.strip_suffix('}')?;
+        inner.split_once(':')?.1.trim().parse().ok()
+    });
+    number.filter(|p| *p > 0)
 }
 
 pub fn port_from_properties(text: &str) -> Option<u16> {
@@ -806,6 +1034,11 @@ mod tests {
         assert_eq!(port_from_yaml("server.port: 8300\n"), Some(8300));
         assert_eq!(port_from_yaml("server:\n  port: ${SERVER_PORT:8400}\n"), Some(8400));
         assert_eq!(port_from_yaml("other:\n  port: 1\n"), None);
+        // 0 is a random port on every start: not a port to know the service by
+        assert_eq!(port_from_yaml("server:\n  port: 0\n"), None);
+        assert_eq!(port_from_yaml("server:\n  port: ${PORT:0}\n"), None);
+        assert_eq!(port_from_properties("server.port=0"), None);
+        assert_eq!(port_from_properties("server.port=${PORT:0}"), None);
         assert_eq!(port_from_yaml("server:\n  servlet:\n    x: 1\n  port: 8500 # comment\n"), Some(8500));
         assert_eq!(port_from_yaml("server:\n  ssl:\n    port: 8443\n  port: 8600\n"), Some(8600));
         assert_eq!(port_from_yaml("server:\n  tomcat:\n    port: 9999\n"), None);
@@ -881,6 +1114,71 @@ mod tests {
         assert_eq!((def.cmd.as_str(), def.port), ("python start.py", Some(8123)));
     }
 
+    fn found(env: Option<&str>, port: Option<u16>) -> PortFound {
+        PortFound { env: env.map(Into::into), port }
+    }
+
+    #[test]
+    fn the_port_of_a_dev_server_comes_from_its_own_block() {
+        let load = "import { defineConfig, loadEnv } from 'vite'\nexport default defineConfig(({ mode }) => {\n  const env = loadEnv(mode, process.cwd(), '')\n";
+        let proxy = "proxy: { '/api': { target: `http://localhost:${env.VITE_API_PORT || 8000}`, changeOrigin: true } }";
+        for (what, file, text, want) in [
+            ("vite, proxy with a port variable, own port", "vite.config.ts", format!("{load}  return {{ server: {{ port: 5173, {proxy} }} }}\n}})"), found(None, Some(5173))),
+            ("the proxy first", "vite.config.ts", format!("{load}  return {{ server: {{ {proxy}, port: 5174 }} }}\n}})"), found(None, Some(5174))),
+            ("no port of its own", "vite.config.ts", format!("{load}  return {{ server: {{ {proxy} }} }}\n}})"), found(None, None)),
+            ("both from variables", "vite.config.ts", format!("{load}  return {{ server: {{ {proxy}, port: Number(env.VITE_PORT) || 3000 }} }}\n}})"), found(Some("VITE_PORT"), Some(3000))),
+            ("parseInt with a radix", "vite.config.ts", format!("{load}  return {{ server: {{ host: true, port: parseInt(env.VITE_PORT || '3100', 10) }} }}\n}})"), found(Some("VITE_PORT"), Some(3100))),
+            ("radix only", "vite.config.ts", format!("{load}  return {{ server: {{ port: parseInt(env.VITE_PORT, 10) || 3200 }} }}\n}})"), found(Some("VITE_PORT"), Some(3200))),
+            ("through a constant", "vite.config.ts", format!("{load}  const port = Number(env.VITE_PORT ?? 3300)\n  const apiPort = env.VITE_API_PORT || 8000\n  return {{ server: {{ port, {proxy} }} }}\n}})"), found(Some("VITE_PORT"), Some(3300))),
+            ("unpacked", "vite.config.ts", "export default ({ mode }) => {\n  const { VITE_API_PORT, VITE_PORT = '3400' } = loadEnv(mode, '.')\n  return { server: { port: Number(VITE_PORT) } }\n}".into(), found(Some("VITE_PORT"), Some(3400))),
+            ("a condition", "vite.config.ts", format!("{load}  return {{ server: {{ port: env.NODE_ENV === 'test' ? 4100 : 4200 }} }}\n}})"), found(None, Some(4100))),
+            ("hmr and preview", "vite.config.js", "export default { preview: { port: 4173 }, server: { hmr: { port: 24678 } } }".into(), found(None, None)),
+            ("options in a constant", "vite.config.ts", "const serverOptions: ServerOptions = {\n  port: 4300,\n}\nexport default { server: serverOptions }".into(), found(None, Some(4300))),
+            ("commented out", "vite.config.js", "export default { server: { // port: 4400\n  port: 4500 } }".into(), found(None, Some(4500))),
+            ("nuxt 3", "nuxt.config.ts", "export default defineNuxtConfig({ devServer: { port: 3001 }, nitro: { devProxy: { '/api': { target: `http://localhost:${process.env.API_PORT || 8080}` } } }, vite: { server: { port: 5999 } } })".into(), found(None, Some(3001))),
+            ("nuxt 2", "nuxt.config.js", "export default { server: { port: process.env.NUXT_PORT || 3002, host: '0.0.0.0' }, proxy: { '/api': `http://localhost:${process.env.API_PORT}` } }".into(), found(Some("NUXT_PORT"), Some(3002))),
+            ("astro", "astro.config.mjs", "export default defineConfig({ server: { port: 4322, host: true }, vite: { server: { proxy: { '/api': `http://localhost:${process.env.API_PORT}` } } } })".into(), found(None, Some(4322))),
+            ("astro, a function", "astro.config.mjs", "export default defineConfig({ server: ({ command }) => ({ port: command === 'dev' ? 4323 : 4000 }) })".into(), found(None, Some(4323))),
+            ("vue-cli", "vue.config.js", "module.exports = { devServer: { proxy: { '^/api': { target: 'http://localhost:' + (process.env.VUE_APP_API_PORT || 8000) } }, port: process.env.DEV_PORT || 8081 } }".into(), found(Some("DEV_PORT"), Some(8081))),
+            ("vue-cli, a constant", "vue.config.js", "const port = process.env.port || process.env.npm_config_port || 9528\nmodule.exports = { devServer: { port: port, open: true } }".into(), found(None, Some(9528))),
+        ] {
+            let d = tempfile::tempdir().unwrap();
+            std::fs::write(d.path().join(file), &text).unwrap();
+            assert_eq!(js_config_port(&Ctx::at(d.path(), d.path(), false)), want, "{what}: {text}");
+        }
+    }
+
+    #[test]
+    fn a_frontend_does_not_take_the_port_of_the_backend_it_proxies_to() {
+        let d = tempfile::tempdir().unwrap();
+        std::fs::write(d.path().join("vite.config.ts"), "export default { server: { proxy: { '/api': `http://localhost:${env.VITE_API_PORT || 8000}` } } }").unwrap();
+        std::fs::write(d.path().join(".env"), "VITE_API_PORT=8000\n").unwrap();
+        let def = build("vite", &Ctx::at(d.path(), d.path(), false)).unwrap();
+        assert_eq!((def.port, def.port_env), (Some(5173), None));
+    }
+
+    #[test]
+    fn the_port_of_a_python_server_is_not_that_of_its_database() {
+        for (what, text, want) in [
+            ("redis before", "r = redis.Redis(host='localhost', port=6379)\nuvicorn.run(app, port=8000)\n", found(None, Some(8000))),
+            ("redis after", "uvicorn.run(\n    'main:app',\n    host='0.0.0.0',\n    port=8010,\n)\nr = redis.Redis(port=6379)\n", found(None, Some(8010))),
+            ("a database with a port of its own", "db = psycopg2.connect(host='x', port=6543)\nif __name__ == '__main__':\n    app.run(debug=True, port=5001)\n", found(None, Some(5001))),
+            ("a variable for the database", "db = connect(port=int(os.getenv('DATABASE_PORT', 5432)))\nuvicorn.run(app, port=int(os.environ.get('APP_PORT', '8002')))\n", found(Some("APP_PORT"), Some(8002))),
+            ("through a name", "AUTH_PORT = os.getenv('AUTH_PORT', 9000)\nPORT = int(os.getenv('APP_PORT', 8003))\nuvicorn.run(app, host='0.0.0.0', port=PORT)\n", found(Some("APP_PORT"), Some(8003))),
+            ("another service's variable, own number", "AUTH_PORT = os.getenv('AUTH_PORT', 9000)\nuvicorn.run(app, port=8004)\n", found(None, Some(8004))),
+            ("flask without a port", "app = Flask(__name__)\ncache = Redis(host='h', port=6380)\napp.run(debug=True)\n", found(None, Some(5000))),
+            ("uvicorn without a port", "pool = create_pool(host='h', port=3307)\nuvicorn.run(app)\n", found(None, Some(8000))),
+            ("commented out", "# uvicorn.run(app, port=9999)\nuvicorn.run(app, port=8005)\n", found(None, Some(8005))),
+            ("a config object", "config = uvicorn.Config(app, port=8006)\nuvicorn.Server(config).run()\n", found(None, Some(8006))),
+            ("werkzeug", "run_simple('localhost', 4000, app)\n", found(None, Some(4000))),
+            ("clients only", "r = redis.Redis(host='h', port=6379)\ndb = pymysql.connect(port=3310)\nwhile True: pass\n", found(None, None)),
+            ("a server of another kind", "r = redis.Redis(port=6379)\nsrv = MyServer(host='', port=7000)\n", found(None, Some(7000))),
+            ("strings with brackets", "print('(')\nuvicorn.run(app, log_config=cfg('a)b'), port=8007)\n", found(None, Some(8007))),
+        ] {
+            assert_eq!(scan_py_port(text), want, "{what}: {text}");
+        }
+    }
+
     #[test]
     fn js_config_port_reads_env_value_before_fallback() {
         let d = tempfile::tempdir().unwrap();
@@ -915,6 +1213,8 @@ mod tests {
         std::fs::create_dir_all(d.path().join("config")).unwrap();
         std::fs::write(d.path().join("config/application.yml"), "server:\n  port: 9091\n").unwrap();
         assert_eq!(spring_port(d.path()), 9091);
+        std::fs::write(d.path().join("config/application.yml"), "server:\n  port: 0\n").unwrap();
+        assert_eq!(spring_port(d.path()), 8080);
     }
 
     #[test]

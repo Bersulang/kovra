@@ -26,7 +26,9 @@ Before starting a service, Kovra checks whether the port is actually free and no
 
 ## Service never becomes ready and is marked as crashed
 
-If a service does not become ready within 60 seconds, Kovra marks it as crashed. Readiness is determined by:
+If a service isn't ready and for 60 seconds has neither printed anything nor done any work (used the CPU), Kovra ends the start and marks it as crashed. Working without output, such as compiling one very large module, is allowed for up to 10 minutes. Installing dependencies before the start doesn't count.
+
+Readiness is determined by:
 
 - **`ready_log` configured**: Waits for the matching pattern to appear in logs.
 - **Port configured**: Probes whether the TCP port accepts connections.
@@ -38,7 +40,13 @@ If your app is slow to start or does not listen on a port, check the log output 
 
 - Kovra only injects environment variables—it does not edit your files or read/inject `.env` files in your repo. If your app reads URLs from `.env`, make sure those values match what Kovra sets.
 - Links Kovra cannot recognize are left untouched and flagged in the UI. You can define them manually under `links` in the project YAML (see [Project YAML Reference](/en/docs/project-file/)).
-- Keep the environment variable merge order in mind: later values override earlier ones, and Kovra's port variable is applied last.
+- Keep the environment variable order in mind: the `env` you write in the service settings wins over service links and the port variable. See [Ports & Service Links](/en/docs/ports-and-links/).
+
+## Kovra says a project file can't be read after I edited it
+
+The file has a syntax error, or it wasn't saved as UTF-8. Only that project is affected; the others keep working. The project menu marks it. Select it to see the reason and open the file. Once you save a corrected file, the project comes back by itself. Kovra never writes to a file it can't read.
+
+If `settings.json` is damaged, Kovra goes on with the default settings and keeps the old contents as `settings.damaged.json` in the data directory. If only one value is invalid, only that setting falls back to its default.
 
 ## Garbled non-ASCII / Chinese characters in output
 

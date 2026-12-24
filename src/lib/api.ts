@@ -5,6 +5,8 @@ import { listen } from "@tauri-apps/api/event";
 import { open as openDialog, save as saveDialog } from "@tauri-apps/plugin-dialog";
 import { revealItemInDir } from "@tauri-apps/plugin-opener";
 import type {
+  CreatedEnv,
+  ProjectList,
   GitShelfItem,
   GitShelfSel,
   GitShelfRestore,
@@ -160,7 +162,7 @@ const call = <T>(cmd: string, args?: Record<string, unknown>) => backend.call<T>
 
 export const api = {
   // ---- projects ----
-  listProjects: () => call<Project[]>("list_projects"),
+  listProjects: () => call<ProjectList>("list_projects"),
   getProject: (id: string) => call<Project>("get_project", { id }),
   /** Save a project put together in "添加项目" (the backend recognises the links between services). */
   createProject: (project: Project) => call<Project>("create_project", { project }),
@@ -191,7 +193,7 @@ export const api = {
   // ---- environments ----
   getEnvironments: (projectId: string) => call<EnvironmentsView>("get_environments", { projectId }),
   newEnvForm: (projectId: string) => call<NewEnvForm>("new_env_form", { projectId }),
-  createEnv: (projectId: string, name: string, repos: NewEnvRepo[]) => call<string>("create_env", { projectId, name, repos }),
+  createEnv: (projectId: string, name: string, repos: NewEnvRepo[]) => call<CreatedEnv>("create_env", { projectId, name, repos }),
   renameEnv: (projectId: string, env: string, name: string) => call<null>("rename_env", { projectId, env, name }),
   hideEnv: (projectId: string, env: string) => call<null>("hide_env", { projectId, env }),
   unhideEnv: (projectId: string, env: string) => call<null>("unhide_env", { projectId, env }),
@@ -399,6 +401,8 @@ export const api = {
   termSnapshot: (id: string) => call<TermSnapshot>("term_snapshot", { id }),
 
   getSettings: () => call<Settings>("get_settings"),
+  /** what was wrong with the settings file, told once */
+  settingsNotice: () => call<string | null>("settings_notice"),
   saveSettings: (settings: Settings) => call<null>("save_settings", { settings }),
   /** The language of the system as a tag (`zh-CN`, `en-US`…): what 跟随系统 follows. */
   systemLanguage: () => call<string>("system_language"),

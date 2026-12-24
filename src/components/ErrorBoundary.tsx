@@ -21,7 +21,7 @@ export function PlainScreen({ title, detail, actions, children, testid }: { titl
   );
 }
 
-function Notice({ title, detail, actions, children }: { title: string; detail?: string; actions: ReactNode; children?: ReactNode }) {
+export function Notice({ title, detail, actions, children }: { title: string; detail?: string; actions: ReactNode; children?: ReactNode }) {
   return (
     <div role="alert" className="flex min-h-0 flex-1 flex-col items-center justify-center gap-2 overflow-auto px-8 pb-10 text-center">
       <div className="text-[15px] font-semibold text-err">{title}</div>

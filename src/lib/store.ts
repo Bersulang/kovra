@@ -9,6 +9,7 @@ import { aggregateStatus, serviceLabel, shellShort } from "./status";
 import { usage } from "./usage";
 import { appearedTitle, extKey } from "./external";
 import type {
+  UnreadableProject,
   CloseChoice,
   Conflict,
   EnvironmentInfo,
@@ -211,6 +212,8 @@ interface State {
   ready: boolean;
   fatal: string | null;
   projects: Project[];
+  /** projects whose file cannot be read right now (one that was open before is still in `projects`, as it was) */
+  unreadable: UnreadableProject[];
   projectId: string | null;
   view: EnvironmentsView | null;
   selectedEnv: string | null;
@@ -762,6 +765,7 @@ export const useStore = create<State>((set, get) => {
     ready: false,
     fatal: null,
     projects: [],
+    unreadable: [],
     projectId: null,
     view: null,
     selectedEnv: null,
@@ -922,15 +926,31 @@ export const useStore = create<State>((set, get) => {
             else void get().selectProject(ev.project_id).then((opened) => opened && go());
           });
           // worktrees created elsewhere show up: look again when the window gets focus and every 5 seconds
-          window.addEventListener("focus", () => void get().refresh());
+          // (one look at a time: a slow one must not queue up behind itself)
+          let looking = false;
+          const look = async () => {
+            if (looking) return;
+            looking = true;
+            try {
+              if (get().unreadable.length) await get().reloadProjects();
+              await get().refresh();
+            } finally {
+              looking = false;
+            }
+          };
+          window.addEventListener("focus", () => void look());
           setInterval(() => {
-            if (document.visibilityState === "visible") void get().refresh();
+            if (document.visibilityState === "visible") void look();
           }, 5000);
         }
-        const [projects, settings] = await Promise.all([api.listProjects(), api.getSettings()]);
+        const [{ projects, unreadable }, settings] = await Promise.all([api.listProjects(), api.getSettings()]);
         termhub.hub.fontSize = settings.terminal_font_size;
         // the window is there at once (sidebar and a skeleton); the environments follow
-        set({ projects, settings, ready: true });
+        set({ projects, unreadable, settings, ready: true });
+        void api.settingsNotice().then(
+          (text) => text && get().notify(text, "error"),
+          () => undefined,
+        );
         // terminals the user opened that survived a reload of the page have no tab any more: end them rather than leave them
         // behind (the shells of the services stay: they are the services)
         void api.listTerminals().then(
@@ -953,7 +973,8 @@ export const useStore = create<State>((set, get) => {
           (tools) => set({ tools }),
           () => set({ tools: { vscode: false, terminal: "powershell" } }),
         );
-        const first = projects.find((x) => x.id === params.get("project")) ?? projects.find((x) => x.id === lsGet("kovra.project")) ?? projects[0];
+        const all = [...projects, ...unreadable];
+        const first = all.find((x) => x.id === params.get("project")) ?? all.find((x) => x.id === lsGet("kovra.project")) ?? all[0];
         if (first) await openProject(first.id);
         set({ ready: true });
       } catch (e) {
@@ -963,14 +984,19 @@ export const useStore = create<State>((set, get) => {
 
     async reloadProjects() {
       try {
-        const projects = await api.listProjects();
+        const { projects, unreadable } = await api.listProjects();
         failing.delete("projects");
-        set({ projects });
         const cur = get().projectId;
-        if (cur && !projects.some((p) => p.id === cur)) {
-          if (projects[0]) await openProject(projects[0].id);
+        const broken = unreadable.some((u) => u.id === cur);
+        const repaired = !broken && get().unreadable.some((u) => u.id === cur);
+        // the open project stays on screen as it was read before
+        const kept = broken ? get().projects.filter((p) => p.id === cur) : [];
+        set({ projects: [...projects, ...kept], unreadable });
+        if (cur && !broken && !projects.some((p) => p.id === cur)) {
+          const next = projects[0] ?? unreadable[0];
+          if (next) await openProject(next.id);
           else set({ projectId: null, view: null, selectedEnv: null });
-        }
+        } else if (repaired) await get().refresh();
       } catch (e) {
         readFailed("projects", e);
       }
@@ -984,7 +1010,8 @@ export const useStore = create<State>((set, get) => {
 
     async refresh() {
       const id = get().projectId;
-      if (!id) return;
+      const unreadable = () => get().unreadable.some((u) => u.id === id);
+      if (!id || unreadable()) return;
       try {
         const view = await api.getEnvironments(id);
         if (get().projectId !== id) return;
@@ -1001,7 +1028,9 @@ export const useStore = create<State>((set, get) => {
         await Promise.all(view.environments.map((e) => syncLogs(e)));
         if (env) ensureSelection(env);
       } catch (e) {
-        readFailed("environments", e);
+        // (when it is the project's file, the page says so)
+        await get().reloadProjects();
+        if (!unreadable()) readFailed("environments", e);
       }
     },
 

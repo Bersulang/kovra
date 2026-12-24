@@ -414,6 +414,7 @@ pub fn run() {
             commands_ext::project_file_path,
             commands_ext::open_config,
             commands::get_settings,
+            commands::settings_notice,
             commands::save_settings,
             commands::running_summary,
             commands_ext::close_choice,

@@ -179,7 +179,9 @@ fn parse_env_assignments(text: &str) -> Vec<(String, String)> {
     re.captures_iter(text).map(|c| (c[1].to_string(), clean_value(&c[2]))).collect()
 }
 
-/// For every request, the first variable found in the target's files (requests without a hit are omitted).
+/// For every request, the variables in the target's files that carry the address (requests without a hit are omitted): the page's API
+/// and its WebSocket often have one each. The service's own directory is looked at before the repository's root, and what a `.env*`
+/// file says about a variable counts before the default in the code.
 pub fn scan(requests: &[HintRequest]) -> Vec<WiringHint> {
     let mut out = vec![];
     for r in requests {
@@ -189,8 +191,8 @@ pub fn scan(requests: &[HintRequest]) -> Vec<WiringHint> {
         if !cwd.is_empty() && cwd != "." {
             dirs.insert(0, root.join(cwd.replace('\\', "/")));
         }
-        let mut seen_env_keys: HashSet<String> = HashSet::new();
-        'found: for dir in dirs {
+        let mut seen: HashSet<String> = HashSet::new();
+        for dir in dirs {
             let mut env_ranked: Vec<(u8, PathBuf)> = vec![];
             let mut others: Vec<PathBuf> = vec![];
             for f in candidate_files(&dir) {
@@ -217,19 +219,19 @@ pub fn scan(requests: &[HintRequest]) -> Vec<WiringHint> {
                 }
             }
             for (k, v) in &effective_env {
-                if !seen_env_keys.insert(k.clone()) {
+                if !seen.insert(k.clone()) {
                     continue;
                 }
                 if let Some(h) = env_hits_in(&format!("{k}={v}"), r.port).into_iter().next() {
                     out.push(WiringHint { target: r.target.clone(), source: r.source.clone(), env: h.name, host: h.host, list: h.list });
-                    break 'found;
                 }
             }
             for f in others {
                 let Ok(text) = std::fs::read_to_string(&f) else { continue };
-                if let Some(h) = env_hits_in(&text, r.port).into_iter().next() {
-                    out.push(WiringHint { target: r.target.clone(), source: r.source.clone(), env: h.name, host: h.host, list: h.list });
-                    break 'found;
+                for h in env_hits_in(&text, r.port) {
+                    if seen.insert(h.name.clone()) {
+                        out.push(WiringHint { target: r.target.clone(), source: r.source.clone(), env: h.name, host: h.host, list: h.list });
+                    }
                 }
             }
         }
@@ -419,7 +421,15 @@ pub fn detect_links(project: &Project, windows: bool) -> Vec<WiringHint> {
 /// Add the recognised links to the services (links already present for a variable are kept).
 /// Returns how many were added.
 pub fn fill_links(project: &mut Project, windows: bool) -> usize {
-    let found = detect_links(project, windows);
+    fill_links_of(project, windows, &|_, _| true)
+}
+
+/// [`fill_links`] for the connections to and from new services only (`is_new(repo, service)`): what is stored for the services that were
+/// there stays as it is, also a connection that the user removed.
+pub fn fill_links_of(project: &mut Project, windows: bool, is_new: &dyn Fn(&str, &str) -> bool) -> usize {
+    let new = |short: &str| short.split_once('/').is_some_and(|(r, s)| is_new(r, s));
+    let mut found = detect_links(project, windows);
+    found.retain(|h| new(&h.target) || new(&h.source));
     let mut added = 0;
     for h in found {
         let Some((repo, svc)) = h.target.split_once('/') else { continue };
@@ -455,7 +465,7 @@ pub struct HardcodedTarget {
 
 /// The text with its `//` and `/* */` comments replaced by spaces (line breaks kept), so that offsets and line numbers stay
 /// the same. Quoted strings and template literals are left as they are; a `'` or `"` string ends at the end of its line.
-fn blank_comments(text: &str) -> String {
+pub(crate) fn blank_comments(text: &str) -> String {
     #[derive(PartialEq)]
     enum S {
         Code,
@@ -527,9 +537,10 @@ fn blank_comments(text: &str) -> String {
     out
 }
 
-/// Byte ranges of the `proxy: { ... }` blocks of a (comment-free) config text, braces inside strings not counted.
-fn proxy_blocks(code: &str) -> Vec<(usize, usize)> {
-    let re = Regex::new(r"\bproxy\s*:\s*\{").unwrap();
+/// Byte ranges of the `<name>: { ... }` blocks of a (comment-free) config text (`names`: `proxy|preview`), braces inside strings not
+/// counted.
+pub(crate) fn named_blocks(code: &str, names: &str) -> Vec<(usize, usize)> {
+    let re = Regex::new(&format!(r"\b(?:{names})\s*:\s*\{{")).unwrap();
     let bytes = code.as_bytes();
     let mut out = vec![];
     for m in re.find_iter(code) {
@@ -576,7 +587,7 @@ pub fn literal_proxy_targets(text: &str) -> Vec<(u32, String, u16)> {
     ];
     let res: Vec<Regex> = patterns.iter().filter_map(|p| Regex::new(p).ok()).collect();
     let mut found: Vec<(usize, String, u16)> = vec![];
-    for (from, to) in proxy_blocks(&code) {
+    for (from, to) in named_blocks(&code, "proxy") {
         let block = &code[from..to];
         for re in &res {
             for c in re.captures_iter(block) {
@@ -976,6 +987,34 @@ export default defineConfig(({ mode }) => {
         let d = dir_with(&[("config.py", "AUTH_SERVICE_URL = os.environ.get(\"AUTH_SERVICE_URL\", \"http://127.0.0.1:8000\")\nRAW_ONLY = some_fn()\n")]);
         assert_eq!(read_config_value(d.path(), "", "AUTH_SERVICE_URL", None).unwrap().value, "http://127.0.0.1:8000");
         assert_eq!(read_config_value(d.path(), "", "RAW_ONLY", None), None, "must not return raw code expression");
+    }
+
+    #[test]
+    fn every_variable_that_points_at_the_service_is_found() {
+        let d = dir_with(&[
+            (".env", "VITE_API_URL=http://localhost:8000\nVITE_WS_URL=ws://localhost:8000/ws\nVITE_STAGING=https://staging.example.com\nOTHER=http://localhost:9000\n"),
+            ("vite.config.ts", "const a = env.VITE_PROXY || 'http://127.0.0.1:8000'\nconst b = env.VITE_STAGING || 'http://localhost:8000'\nconst c = env.VITE_API_URL || 'http://localhost:8000'\n"),
+        ]);
+        let names = |port: u16| scan(&[req(&d, "", port)]).into_iter().map(|h| h.env).collect::<Vec<_>>();
+        assert_eq!(names(8000), ["VITE_API_URL", "VITE_WS_URL", "VITE_PROXY"], "not the one that the .env file points elsewhere");
+        assert_eq!(names(9000), ["OTHER"]);
+    }
+
+    #[test]
+    fn links_of_new_services_leave_the_stored_ones_alone() {
+        let web = dir_with(&[(".env", "VITE_API_URL=http://localhost:8000\nVITE_WS_URL=ws://localhost:8000/ws\nVITE_AUTH=http://localhost:9000\n")]);
+        let other = dir_with(&[(".env", "BACK=http://localhost:8000\n")]);
+        let svc = |port: u16| ServiceDef { launcher: Some("custom".into()), cmd: "x".into(), port: Some(port), ..Default::default() };
+        let repo = |name: &str, d: &tempfile::TempDir, def: ServiceDef| Repo { name: name.into(), path: d.path().to_string_lossy().into(), services: [("s".to_string(), def)].into() };
+        let mut web_def = svc(5173);
+        web_def.links = vec![Link { env: "VITE_API_URL".into(), service: "api/s".into(), host: None, auto: true, mode: Some(LinkMode::Replace) }];
+        let mut p = Project { name: "P".into(), repos: vec![repo("web", &web, web_def), repo("api", &other, svc(8000)), repo("auth", &other, svc(9000))], ..Default::default() };
+        let envs = |p: &Project, r: usize| p.repos[r].services["s"].links.iter().map(|l| l.env.clone()).collect::<Vec<_>>();
+        assert_eq!(fill_links_of(&mut p, false, &|r, _| r == "auth"), 2);
+        assert_eq!(envs(&p, 0), ["VITE_API_URL", "VITE_AUTH"], "the new service is connected, the variable that was not linked stays that way");
+        assert_eq!(envs(&p, 2), ["BACK"]);
+        assert_eq!(fill_links(&mut p, false), 1);
+        assert_eq!(envs(&p, 0), ["VITE_API_URL", "VITE_AUTH", "VITE_WS_URL"], "found when the user asks for it");
     }
 
     #[test]

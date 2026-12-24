@@ -50,7 +50,7 @@ Dependencies are read from `pyproject.toml`, `requirements*.txt`, or `Pipfile`.
 
 | Launcher | Default Port | How Port Is Passed |
 |---|---|---|
-| Vite | 5173 | CLI argument (`--port`); also reads port env vars in `vite.config.*` |
+| Vite | 5173 | CLI argument (`--port`); also reads the value and port env var of `server.port` in `vite.config.*` |
 | Next.js | 3000 | CLI argument (`-p`) |
 | Nuxt | 3000 | CLI argument (`--port`) |
 | Vue CLI | 8080 | CLI argument (`--port`) |

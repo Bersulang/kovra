@@ -33,7 +33,7 @@ kovra：查看和控制正在运行的 Kovra 应用里的开发服务
   -h, --help                显示帮助
 
 服务可以写 repo/service、服务名或仓库名。
-不给 -p/-e 时，环境是当前目录所在的工作树的那个环境。
+不给 -p/-e 时，环境是当前目录所在的工作树的那个环境（隐藏的环境不能操作）。
 
 退出码：0 成功，1 失败，2 用法或找不到，3 Kovra 没有运行，4 等待超时
 
@@ -73,7 +73,8 @@ Options:
   -h, --help                Show help
 
 A service is repo/service, the service name, or the repo name.
-Without -p/-e, the environment is the one whose worktree contains the current directory.
+Without -p/-e, the environment is the one whose worktree contains the current directory
+(a hidden environment can't be used).
 
 Exit codes: 0 success, 1 failure, 2 usage or not found, 3 Kovra is not running, 4 wait timed out
 
@@ -102,8 +103,8 @@ pub fn command(cmd: &str, lang: Lang) -> String {
     let (usage, what, opts): (&str, &str, &str) = match (cmd, zh) {
         ("status", true) => ("kovra status", "当前环境的服务、状态、端口和地址。", ""),
         ("status", false) => ("kovra status", "The services of the current environment: status, ports, URLs.", ""),
-        ("projects" | "ls", true) => ("kovra projects", "所有项目和它们的环境、工作树。", ""),
-        ("projects" | "ls", false) => ("kovra projects", "All projects with their environments and worktrees.", ""),
+        ("projects" | "ls", true) => ("kovra projects", "所有项目和它们的环境、工作树。项目文件读不出来的会附上原因。", ""),
+        ("projects" | "ls", false) => ("kovra projects", "All projects with their environments and worktrees, and why a project file can't be read.", ""),
         ("start", true) => ("kovra start [服务] [--wait] [--timeout <秒>]", "启动环境或一个服务。加 --wait 等到就绪。", "  --wait            等到就绪\n  --timeout <秒>    等待的超时（1-600，默认 60）"),
         ("start", false) => ("kovra start [service] [--wait] [--timeout <seconds>]", "Start the environment or one service. With --wait, wait until ready.", "  --wait                 wait until ready\n  --timeout <seconds>    timeout of the wait (1-600, default 60)"),
         ("stop", true) => ("kovra stop [服务]", "停止环境或一个服务，等到它们都停下。", ""),

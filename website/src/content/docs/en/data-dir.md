@@ -17,6 +17,7 @@ Kovra stores all its data in a single data directory. Its location is controlled
 ## Contents
 
 - **`settings.json`**: Application settings including theme, language, window close behavior, terminal font size, and default shell.
+- **`settings.damaged.json`**: Only there if `settings.json` was damaged; holds its old contents.
 - **`projects/`**: One YAML file per project. See [Project YAML Reference](/en/docs/project-file/).
 - **`logs/`**: Per-service logs. Each start writes a new log file and keeps the 3 most recent archives. See [Logs & Terminal](/en/docs/logs-and-terminal/).
 

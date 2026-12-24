@@ -110,12 +110,12 @@ export function DeleteEnvDialog({ envId }: { envId: string }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   if (!env || !projectId) return null;
-  const own = env.members.filter((m) => m.worktree);
+  const own = env.members.filter((m) => m.worktree ?? m.leftover);
   const close = () => setDeleteEnv(null);
   // (the Git page may be on one of its worktrees while another environment is open)
   const onGitPage = () => {
     const git = useStore.getState().gitPage?.path;
-    return !!git && own.some((m) => samePath(m.worktree!, git));
+    return !!git && own.some((m) => !!m.worktree && samePath(m.worktree, git));
   };
   const go = async (open: boolean) => {
     setBusy(true);
@@ -133,6 +133,8 @@ export function DeleteEnvDialog({ envId }: { envId: string }) {
       close();
     } catch (e) {
       setError(String(e instanceof Error ? e.message : e));
+      // (some of it may be gone: the list shows what is left)
+      await refresh();
     } finally {
       setBusy(false);
     }
@@ -171,8 +173,8 @@ export function DeleteEnvDialog({ envId }: { envId: string }) {
             {own.map((m) => (
               <li key={m.repo} className="flex items-center gap-2 text-[12px]">
                 <span className="w-24 shrink-0 truncate ">{m.repo}</span>
-                <span className="min-w-0 flex-1 truncate font-mono text-muted" title={m.worktree ?? ""}>
-                  {m.worktree}
+                <span className="min-w-0 flex-1 truncate font-mono text-muted" title={m.worktree ?? m.leftover ?? ""}>
+                  {m.worktree ?? m.leftover}
                 </span>
               </li>
             ))}

@@ -10,7 +10,9 @@ Running multiple branches side by side usually breaks in two ways: port collisio
 ## Port allocation
 
 - **Main environment**: Uses the project's default configured ports.
-- **Other environments**: Each service starts from its default port and steps by 10 to find a free port—for example `8001`, then `8011`, `8021`, and so on. Once assigned, the port stays fixed for that environment.
+- **Other environments**: Each service starts from its default port and steps by 10 to find a free port—for example `8001`, then `8011`, `8021`, and so on. Once assigned, the port stays fixed for that environment. Ports given to your other Kovra projects are skipped too.
+
+Two services with the same default port in the main environment (two Vite apps on `5173`, for example) can't run at the same time. Kovra marks this next to the port but doesn't change anything by itself. Give one of them another port.
 
 <div class="callout">
 
@@ -52,7 +54,9 @@ Frontends typically need to know the backend's address, such as a dev server pro
 - `application*.yml`
 - Python entry files
 
-For example, `env.VITE_API_PROXY_TARGET || 'http://127.0.0.1:8001'` is detected as `VITE_API_PROXY_TARGET` pointing to the `api` service.
+For example, `env.VITE_API_PROXY_TARGET || 'http://127.0.0.1:8001'` is detected as `VITE_API_PROXY_TARGET` pointing to the `api` service. When several variables hold the address of a service, such as an API URL and a WebSocket URL, each of them is detected. A value in a `.env*` file counts before a default in the code.
+
+Kovra looks for links when you add a project, a repository or a service. It doesn't change links that are already saved. To scan the whole project again, use **Rescan** in the project settings.
 
 At startup, Kovra sets that variable to the actual address of the target service **in the same environment**. Anything it cannot detect is left untouched.
 
@@ -76,8 +80,10 @@ When not specified, Kovra infers the mode from the variable's original value in 
 When the same variable is defined in multiple places, later sources override earlier ones:
 
 1. System environment variables;
-2. Service `env` settings and `profile`;
+2. The service's `profile` (`SPRING_PROFILES_ACTIVE`);
 3. Service links;
-4. Kovra-managed variables: the port variable, `KOVRA_ENV`, and `KOVRA_PORT`.
+4. The port variable;
+5. The service's `env` settings: what you write explicitly wins;
+6. `KOVRA_ENV` and `KOVRA_PORT`.
 
 See [Project File YAML Reference](/en/docs/project-file/) for configuration syntax.

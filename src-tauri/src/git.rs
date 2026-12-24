@@ -96,6 +96,23 @@ pub fn list_worktrees(repo_path: &str) -> Result<Vec<Worktree>, String> {
     Ok(list)
 }
 
+/// The worktrees of the repository that are locked (`git worktree lock`), with the reason that was given ("" when there is none).
+pub fn locked_worktrees(repo_path: &str) -> Result<Vec<(String, String)>, String> {
+    Ok(parse_locked(&run_git(Path::new(repo_path), &["worktree", "list", "--porcelain"])?))
+}
+
+fn parse_locked(out: &str) -> Vec<(String, String)> {
+    let (mut list, mut path) = (vec![], "");
+    for line in out.lines() {
+        if let Some(p) = line.strip_prefix("worktree ") {
+            path = p;
+        } else if let Some(why) = line.strip_prefix("locked").filter(|r| r.is_empty() || r.starts_with(' ')) {
+            list.push((path.to_string(), why.trim().to_string()));
+        }
+    }
+    list
+}
+
 /// Top level directory of the repository containing `dir`, if any.
 pub fn toplevel(dir: &Path) -> Option<String> {
     if !dir.is_dir() {
@@ -212,6 +229,69 @@ pub fn delete_branch(repo: &str, name: &str) -> Result<(), String> {
 pub fn dirty_files(dir: &Path) -> Result<Vec<String>, String> {
     let out = run_git(dir, &["status", "--porcelain", "--untracked-files=normal"])?;
     Ok(out.lines().map(|l| l.to_string()).filter(|l| !l.trim().is_empty()).collect())
+}
+
+/// The submodules that are checked out in `dir`, relative to it (not the ones inside them).
+pub fn submodules(dir: &Path) -> Result<Vec<String>, String> {
+    let out = run_git(dir, &["ls-files", "--stage", "-z"])?;
+    Ok(out
+        .split('\0')
+        .filter(|e| e.starts_with("160000 "))
+        .filter_map(|e| e.split_once('\t').map(|(_, p)| p.to_string()))
+        .filter(|p| dir.join(p).join(".git").exists())
+        .collect())
+}
+
+/// Everything in a worktree that would be lost with its folder, one line each: uncommitted changes (as [`dirty_files`]), and what its
+/// submodules hold: their own changes, stashes and the commits that were made there and are on no remote (the data of a submodule
+/// belongs to the worktree and goes with it).
+pub fn unsaved(dir: &Path) -> Result<Vec<String>, String> {
+    let changes = |d: &Path| -> Result<Vec<String>, String> {
+        let out = run_git(d, &["status", "--porcelain", "--untracked-files=normal", "--ignore-submodules=none"])?;
+        Ok(out.lines().map(str::to_string).filter(|l| !l.trim().is_empty()).collect())
+    };
+    let mut out = changes(dir)?;
+    let mut todo: Vec<String> = submodules(dir)?;
+    while let Some(sub) = todo.pop() {
+        let d = dir.join(&sub);
+        out.extend(changes(&d)?.into_iter().map(|l| format!("{sub}: {l}")));
+        if run_git(&d, &["stash", "list"]).is_ok_and(|l| !l.trim().is_empty()) {
+            out.push(trf!("{sub}：有储藏的改动", "{sub}: has stashed changes"));
+        }
+        let n = commits_only_here(&d)?;
+        if n > 0 {
+            out.push(trf!("{sub}：有 {n} 个没有推送的提交", "{sub}: has {n} unpushed commits"));
+        }
+        todo.extend(submodules(&d)?.into_iter().map(|s| format!("{sub}/{s}")));
+    }
+    Ok(out)
+}
+
+/// How many commits were made in this repository (the log of HEAD says so) and are on no remote branch. A commit that was fetched by
+/// its hash alone, as a shallow submodule does, was not made here.
+fn commits_only_here(dir: &Path) -> Result<usize, String> {
+    if run_git(dir, &["rev-parse", "--verify", "--quiet", "HEAD"]).is_err() {
+        return Ok(0);
+    }
+    let out = run_git(dir, &["log", "--format=%H", "HEAD", "--branches", "--not", "--remotes"])?;
+    let only: Vec<&str> = out.lines().map(str::trim).filter(|l| !l.is_empty()).collect();
+    if only.is_empty() {
+        return Ok(0);
+    }
+    let log = run_git(dir, &["log", "-g", "--format=%H %gs", "HEAD"]).unwrap_or_default();
+    if log.trim().is_empty() {
+        return Ok(only.len());
+    }
+    let moved = ["checkout:", "clone:", "reset:", "fetch"];
+    Ok(log
+        .lines()
+        .filter_map(|l| l.split_once(' '))
+        .filter(|(_, what)| !moved.iter().any(|m| what.starts_with(m)))
+        .map(|(h, _)| h)
+        .collect::<std::collections::HashSet<_>>()
+        .into_iter()
+        .filter(|h| only.contains(h))
+        .count())
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -336,6 +416,12 @@ mod tests {
         std::fs::write(t.path().join("new.txt"), "x").unwrap();
         assert_eq!(dirty_files(t.path()).unwrap(), ["?? new.txt"]);
         assert_eq!(crate::gitbranch::dirty_lines(&t.path().to_string_lossy()), ["?? new.txt"]);
+    }
+
+    #[test]
+    fn locked_worktrees_are_listed_with_their_reason() {
+        let out = "worktree C:/a\nHEAD 1\nbranch refs/heads/main\n\nworktree C:/b\nHEAD 2\ndetached\nlocked\n\nworktree C:/c d\nHEAD 3\nbranch refs/heads/locked\nlocked on a USB drive\n";
+        assert_eq!(parse_locked(out), [("C:/b".to_string(), String::new()), ("C:/c d".to_string(), "on a USB drive".to_string())]);
     }
 
     #[test]

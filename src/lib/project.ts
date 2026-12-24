@@ -223,6 +223,13 @@ export function portTakenBy(repos: Repo[], port: number): string | null {
   return null;
 }
 
+/** The ports that several of these services (of one environment) have: only one of them can run at a time. */
+export function portClashes<S extends { port: number | null }>(services: S[]): { port: number; services: S[] }[] {
+  const by = new Map<number, S[]>();
+  for (const s of services) if (s.port != null) by.set(s.port, [...(by.get(s.port) ?? []), s]);
+  return [...by].filter(([, l]) => l.length > 1).map(([port, l]) => ({ port, services: l }));
+}
+
 export interface NewServiceForm {
   repo: string;
   name: string;
@@ -260,13 +267,16 @@ export function newServiceDef(f: NewServiceForm): ServiceDef {
 /** "{repo}_{env}" -> "web_682" */
 export const renderPattern = (pattern: string, repo: string, env: string) => pattern.split("{repo}").join(repo).split("{env}").join(env);
 
-export function validateEnvName(name: string, taken: string[]): string | null {
+/** `hidden`: the names of hidden environments, which are taken too. */
+export function validateEnvName(name: string, taken: string[], hidden: string[] = []): string | null {
   const n = name.trim();
   if (!n) return t("请填写环境名");
   if ([...n].length > 40) return t("环境名最长 40 个字符");
   if (/^[.-]/.test(n) || n.endsWith(".")) return t("环境名不能以 . 或 - 开头，不能以 . 结尾");
   if (!/^[\p{L}\p{N}._-]+$/u.test(n)) return t("环境名只能包含字母、数字、中文、- _ .（不能有空格或 / \\ 等符号）");
-  if (taken.some((text) => text.trim().toLowerCase() === n.toLowerCase())) return t("已经有同名的环境");
+  const same = (text: string) => text.trim().toLowerCase() === n.toLowerCase();
+  if (taken.some(same)) return t("已经有同名的环境");
+  if (hidden.some(same)) return t("已经有同名的环境，它被隐藏了。可以在项目设置里重新显示它，或者换一个名字");
   return null;
 }
 
@@ -504,7 +514,7 @@ export interface SourceRow {
 
 interface EnvLike {
   is_main: boolean;
-  members: { repo: string; worktree: string | null; branch: string | null; single_omitted: SingleOmitted[]; switching?: boolean }[];
+  members: { repo: string; worktree: string | null; branch: string | null; leftover?: string | null; single_omitted: SingleOmitted[]; switching?: boolean }[];
   services: { repo: string; service: string; branch: string | null; worktree: string; status: string }[];
 }
 
@@ -521,7 +531,7 @@ export function sourceRows(env: EnvLike): SourceRow[] {
         repo: m.repo,
         kind: "absent",
         path: null,
-        dir: t("不在这个环境里"),
+        dir: m.leftover ? t("没有删干净：{dir}", { dir: dirName(m.leftover) }) : t("不在这个环境里"),
         branch: null,
         switchable: false,
         switching: false,
@@ -540,7 +550,8 @@ export function sourceRows(env: EnvLike): SourceRow[] {
  */
 export function branchSummary(env: EnvLike): { text: string; more: number; all: string } {
   const own = sourceRows(env).filter((r) => r.kind !== "absent");
-  if (!own.length) return { text: t("没有工作树"), more: 0, all: "" };
+  const left = env.members.flatMap((m) => m.leftover ?? []);
+  if (!own.length) return { text: left.length ? t("没有删干净") : t("没有工作树"), more: 0, all: left.join("\n") };
   const name = (b: string | null) => b ?? "(detached)";
   const first = name(own[0].branch);
   return { text: first, more: own.filter((r) => name(r.branch) !== first).length, all: own.map((r) => `${r.repo}${colon()}${name(r.branch)}`).join("\n") };
