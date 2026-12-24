@@ -160,6 +160,11 @@ fn setup_tray(app: &tauri::App) -> tauri::Result<()> {
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    // started only to open something for the running Kovra
+    #[cfg(windows)]
+    if let Some(code) = shellops::open_helper() {
+        std::process::exit(code);
+    }
     #[cfg(target_os = "macos")]
     macos::import_login_path();
     let mut builder = tauri::Builder::default();
@@ -246,6 +251,7 @@ pub fn run() {
             }
         })
         .invoke_handler(tauri::generate_handler![
+            commands_ext::open_url,
             commands_ext::show_system_menu,
             commands_ext::mac_glass_info,
             commands::system_language,

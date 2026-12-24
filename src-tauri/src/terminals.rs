@@ -218,10 +218,12 @@ impl TerminalManager {
             cmd.env(k, v);
         }
         cmd.env("TERM_PROGRAM", "Kovra");
+        let keep_in = crate::process::job::keep_in();
         let mut child = pair.slave.spawn_command(cmd).map_err(|e| trf!("无法启动 {}：{e}", "Couldn't start {}: {e}", req.shell.name))?;
         drop(pair.slave);
         let pid = child.process_id();
         let job = pid.and_then(TermJob::for_tree);
+        drop(keep_in);
         let killer = child.clone_killer();
         let reader = pair.master.try_clone_reader().map_err(|e| trf!("无法读取终端输出：{e}", "Couldn't read the terminal output: {e}"))?;
         let writer = pair.master.take_writer().map_err(|e| trf!("无法写入终端：{e}", "Couldn't write to the terminal: {e}"))?;

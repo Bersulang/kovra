@@ -7,14 +7,31 @@
 //!
 //! The alternative (create every shell suspended and put it into its own job) is not possible through `portable-pty`,
 //! which creates the process itself.
+//!
+//! What the user opens *from* Kovra (VS Code, a terminal window, the browser) is not Kovra's to end: [`spawn_outside`] starts
+//! it outside the job.
 
 use std::sync::OnceLock;
+#[cfg(windows)]
+use std::sync::atomic::{AtomicBool, Ordering};
+
+/// Terminals are created under the read side; [`spawn_outside`] opens the job for a moment under the write side. So no shell is
+/// ever started (and put into its own job) while Kovra's job lets processes out.
+static GATE: std::sync::RwLock<()> = std::sync::RwLock::new(());
+
+/// Held while a terminal is created: nothing can leave the job in that time.
+pub fn keep_in() -> std::sync::RwLockReadGuard<'static, ()> {
+    GATE.read().unwrap_or_else(|e| e.into_inner())
+}
 
 /// The handle of Kovra's own kill-on-close job (as an integer, so it can live in a static), `None` when joining failed.
 #[cfg(windows)]
 static JOINED: OnceLock<Option<usize>> = OnceLock::new();
 #[cfg(unix)]
 static JOINED: OnceLock<bool> = OnceLock::new();
+/// [`let_new_processes_out`] was called: the job stays open.
+#[cfg(windows)]
+static RELEASED: AtomicBool = AtomicBool::new(false);
 
 #[cfg(windows)]
 fn set_job_limits(job: usize, flags: u32) -> bool {
@@ -53,6 +70,41 @@ pub fn join_kill_on_close_job() -> bool {
         .is_some()
 }
 
+/// Start a program that is the user's own and has to outlive Kovra (an editor, a terminal window, the browser).
+///
+/// The job lets a process out only when its creator asks for it (`CREATE_BREAKAWAY_FROM_JOB`) and only while this call runs.
+/// Leaving that permission on for good would weaken the promise about services: programs exist that ask for it whenever the job
+/// they are in allows it (the MSYS runtime does, so everything a Git hook or Git Bash starts would leave). What runs in a
+/// terminal cannot leave in any case: its innermost job is the terminal's own ([`TermJob`]), and that one never allows it.
+#[cfg(windows)]
+pub fn spawn_outside(cmd: &mut std::process::Command, flags: u32) -> std::io::Result<std::process::Child> {
+    use std::os::windows::process::CommandExt;
+    use windows_sys::Win32::System::JobObjects::{JOB_OBJECT_LIMIT_BREAKAWAY_OK, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE};
+    use windows_sys::Win32::System::Threading::CREATE_BREAKAWAY_FROM_JOB;
+    let _g = GATE.write().unwrap_or_else(|e| e.into_inner());
+    let job = JOINED.get().copied().flatten();
+    // (after the hand-over to the installer everything new is outside anyway, and has to stay so)
+    let shut = job.filter(|_| !RELEASED.load(Ordering::SeqCst));
+    if let Some(job) = shut {
+        set_job_limits(job, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE | JOB_OBJECT_LIMIT_BREAKAWAY_OK);
+    }
+    let out = cmd.creation_flags(flags | CREATE_BREAKAWAY_FROM_JOB).spawn();
+    if let Some(job) = shut {
+        set_job_limits(job, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE);
+    }
+    match out {
+        // Kovra itself was started in someone else's job that lets nothing out: better inside than not at all
+        Err(e) if e.kind() == std::io::ErrorKind::PermissionDenied => cmd.creation_flags(flags).spawn(),
+        r => r,
+    }
+}
+
+/// Unix: only the process groups of the terminals end with Kovra, so an ordinary child is outside already.
+#[cfg(unix)]
+pub fn spawn_outside(cmd: &mut std::process::Command, _flags: u32) -> std::io::Result<std::process::Child> {
+    cmd.spawn()
+}
+
 /// Right before Kovra hands over to the update installer and exits: what Kovra starts **from now on** is not in the job.
 /// Without this the installer would be in the job too, and Windows would end it the moment Kovra exits — halfway through
 /// replacing Kovra's files, which leaves Kovra uninstalled. What is already in the job (services, terminals, WebView2)
@@ -60,6 +112,8 @@ pub fn join_kill_on_close_job() -> bool {
 #[cfg(windows)]
 pub fn let_new_processes_out() -> bool {
     use windows_sys::Win32::System::JobObjects::{JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE, JOB_OBJECT_LIMIT_SILENT_BREAKAWAY_OK};
+    let _g = GATE.write().unwrap_or_else(|e| e.into_inner());
+    RELEASED.store(true, Ordering::SeqCst);
     match JOINED.get().copied().flatten() {
         Some(job) => set_job_limits(job, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE | JOB_OBJECT_LIMIT_SILENT_BREAKAWAY_OK),
         None => false,

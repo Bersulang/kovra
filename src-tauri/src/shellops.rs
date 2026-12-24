@@ -1,6 +1,6 @@
 //! Opening folders and files in the tools of the desktop: the file manager, VS Code (`code` on PATH) and
 //! a terminal (Windows Terminal `wt -d` first, PowerShell otherwise). No business semantics: these only
-//! start another program and never wait for it.
+//! start another program and never wait for it. What is opened is the user's: it outlives Kovra (`process::job::spawn_outside`).
 
 use serde::Serialize;
 use std::ffi::OsString;
@@ -10,7 +10,8 @@ use std::process::Command;
 #[cfg(windows)]
 use std::os::windows::process::CommandExt;
 
-#[cfg(windows)]
+use crate::process::job::spawn_outside;
+
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 #[cfg(windows)]
 const CREATE_NEW_CONSOLE: u32 = 0x0000_0010;
@@ -138,8 +139,9 @@ fn existing(paths: &[String]) -> Result<Vec<PathBuf>, String> {
         .collect()
 }
 
-fn spawn(mut cmd: Command, what: &str) -> Result<(), String> {
-    cmd.spawn().map(|_| ()).map_err(|e| trf!("无法启动{what}：{e}", "Couldn't start {what}: {e}"))
+/// `flags`: the creation flags on Windows.
+fn spawn(mut cmd: Command, flags: u32, what: &str) -> Result<(), String> {
+    spawn_outside(&mut cmd, flags).map(|_| ()).map_err(|e| trf!("无法启动{what}：{e}", "Couldn't start {what}: {e}"))
 }
 
 #[cfg(windows)]
@@ -151,7 +153,7 @@ pub fn open_in_explorer(paths: &[String]) -> Result<&'static str, String> {
         } else {
             cmd.arg(&p);
         }
-        spawn(cmd, tr!("资源管理器", "Explorer"))?;
+        spawn(cmd, 0, tr!("资源管理器", "Explorer"))?;
     }
     Ok("explorer")
 }
@@ -165,7 +167,7 @@ pub fn open_in_explorer(paths: &[String]) -> Result<&'static str, String> {
         } else {
             cmd.arg(&p);
         }
-        spawn(cmd, tr!("访达", "Finder"))?;
+        spawn(cmd, 0, tr!("访达", "Finder"))?;
     }
     Ok("finder")
 }
@@ -176,7 +178,7 @@ pub fn open_in_explorer(paths: &[String]) -> Result<&'static str, String> {
         let target = if p.is_file() { p.parent().unwrap_or(&p) } else { p.as_path() };
         let mut cmd = Command::new("xdg-open");
         cmd.arg(target);
-        spawn(cmd, tr!("文件管理器", "the file manager"))?;
+        spawn(cmd, 0, tr!("文件管理器", "the file manager"))?;
     }
     Ok("xdg-open")
 }
@@ -186,9 +188,7 @@ pub fn open_in_vscode(paths: &[String]) -> Result<&'static str, String> {
     let code = vscode().ok_or(tr!("没有找到 VS Code 的 code 命令（需要在 PATH 里）", "VS Code's code command wasn't found (it needs to be on the PATH)"))?;
     let mut cmd = Command::new(code);
     cmd.args(&dirs);
-    #[cfg(windows)]
-    cmd.creation_flags(CREATE_NO_WINDOW);
-    spawn(cmd, " VS Code")?;
+    spawn(cmd, CREATE_NO_WINDOW, " VS Code")?;
     Ok("vscode")
 }
 
@@ -198,15 +198,13 @@ pub fn open_in_terminal(paths: &[String]) -> Result<&'static str, String> {
     if let Some(wt) = which("wt") {
         let mut cmd = Command::new(wt);
         cmd.args(wt_args(&dirs)).current_dir(&dirs[0]);
-        cmd.creation_flags(CREATE_NO_WINDOW);
-        spawn(cmd, " Windows Terminal")?;
+        spawn(cmd, CREATE_NO_WINDOW, " Windows Terminal")?;
         return Ok("wt");
     }
     for d in &dirs {
         let mut cmd = Command::new("powershell.exe");
         cmd.arg("-NoExit").current_dir(d);
-        cmd.creation_flags(CREATE_NEW_CONSOLE);
-        spawn(cmd, " PowerShell")?;
+        spawn(cmd, CREATE_NEW_CONSOLE, " PowerShell")?;
     }
     Ok("powershell")
 }
@@ -217,7 +215,7 @@ pub fn open_in_terminal(paths: &[String]) -> Result<&'static str, String> {
     for d in &dirs {
         let mut cmd = Command::new("open");
         cmd.args(["-a", "Terminal"]).arg(d);
-        spawn(cmd, tr!("终端", "the terminal"))?;
+        spawn(cmd, 0, tr!("终端", "the terminal"))?;
     }
     Ok("terminal")
 }
@@ -229,7 +227,7 @@ pub fn open_in_terminal(paths: &[String]) -> Result<&'static str, String> {
     for d in &dirs {
         let mut cmd = Command::new(&term);
         cmd.current_dir(d);
-        spawn(cmd, tr!("终端", "the terminal"))?;
+        spawn(cmd, 0, tr!("终端", "the terminal"))?;
     }
     Ok("terminal")
 }
@@ -243,13 +241,73 @@ pub fn open_file_at(path: &str, line: u32, col: Option<u32>) -> Result<&'static 
     if let Some(code) = vscode() {
         let mut cmd = Command::new(code);
         cmd.arg("-g").arg(goto_arg(&file, line.max(1), col));
-        #[cfg(windows)]
-        cmd.creation_flags(CREATE_NO_WINDOW);
-        if cmd.spawn().is_ok() {
+        if spawn_outside(&mut cmd, CREATE_NO_WINDOW).is_ok() {
             return Ok("vscode");
         }
     }
     open_in_explorer(&[path.to_string()])
+}
+
+/// The first argument that makes Kovra's program the helper of [`open_default`].
+#[cfg(windows)]
+const OPEN_ARG: &str = "__open";
+
+/// Open a file or an address with the program Windows has for it, outside Kovra's job.
+///
+/// `ShellExecute` starts that program itself, without a way to ask for a place outside the job. So Kovra's own program is
+/// started once more, outside, only to make the call ([`open_helper`]); what it starts is outside too.
+#[cfg(windows)]
+pub fn open_default(target: &str) -> Result<(), String> {
+    let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+    open_default_with(&exe, target)
+}
+
+/// [`open_default`] with the program that is the helper (the tests are not Kovra's program).
+#[cfg(windows)]
+pub fn open_default_with(exe: &Path, target: &str) -> Result<(), String> {
+    use windows_sys::Win32::UI::WindowsAndMessaging::{ASFW_ANY, AllowSetForegroundWindow};
+    // the click was in Kovra's window: let the program that opens come to the front
+    // SAFETY: plain Win32 call.
+    unsafe { AllowSetForegroundWindow(ASFW_ANY) };
+    let mut cmd = Command::new(exe);
+    cmd.args([OPEN_ARG, target]);
+    let status = spawn_outside(&mut cmd, CREATE_NO_WINDOW).and_then(|mut c| c.wait()).map_err(|e| e.to_string())?;
+    match status.code() {
+        Some(0) => Ok(()),
+        code => Err(std::io::Error::from_raw_os_error(code.unwrap_or(1)).to_string()),
+    }
+}
+
+/// Kovra was started as the helper of [`open_default`]: open the target and return the exit code (a Windows error code).
+/// `None`: an ordinary start.
+#[cfg(windows)]
+pub fn open_helper() -> Option<i32> {
+    use windows_sys::Win32::Foundation::GetLastError;
+    use windows_sys::Win32::System::Com::{COINIT_APARTMENTTHREADED, COINIT_DISABLE_OLE1DDE, CoInitializeEx};
+    use windows_sys::Win32::UI::Shell::{SEE_MASK_NOASYNC, SHELLEXECUTEINFOW, ShellExecuteExW};
+    use windows_sys::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
+    let mut args = std::env::args_os().skip(1);
+    if args.next()? != OPEN_ARG {
+        return None;
+    }
+    let target: Vec<u16> = std::os::windows::ffi::OsStrExt::encode_wide(args.next()?.as_os_str()).chain(Some(0)).collect();
+    // SAFETY: a zeroed SHELLEXECUTEINFOW with its size and the file set is what the call expects; the string outlives it. The call
+    // is finished when it returns (NOASYNC): this process ends right after it.
+    unsafe {
+        CoInitializeEx(std::ptr::null(), (COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE) as u32);
+        let mut info: SHELLEXECUTEINFOW = std::mem::zeroed();
+        info.cbSize = std::mem::size_of::<SHELLEXECUTEINFOW>() as u32;
+        info.fMask = SEE_MASK_NOASYNC;
+        info.lpFile = target.as_ptr();
+        info.nShow = SW_SHOWNORMAL;
+        if ShellExecuteExW(&mut info) != 0 { Some(0) } else { Some(GetLastError().max(1) as i32) }
+    }
+}
+
+/// An address the window may open: what a browser, a mail program or a phone takes, never a file or another scheme.
+pub fn is_web_address(url: &str) -> bool {
+    let u = url.trim_start().to_ascii_lowercase();
+    ["http://", "https://", "mailto:", "tel:"].iter().any(|s| u.starts_with(s))
 }
 
 #[cfg(test)]
@@ -277,6 +335,14 @@ mod tests {
         assert_eq!(one, ["-d", "C:\\work\\web"]);
         let two: Vec<String> = wt_args(&[a, b]).iter().map(|s| s.to_string_lossy().into_owned()).collect();
         assert_eq!(two, ["-d", "C:\\work\\web", ";", "new-tab", "-d", "C:\\work\\api"]);
+    }
+
+    #[test]
+    fn only_web_addresses_are_opened_as_one() {
+        assert!(is_web_address("http://localhost:3000/a?b=c&d") && is_web_address("HTTPS://x.dev") && is_web_address("mailto:a@example.com"));
+        for bad in ["file:///C:/x.exe", "C:\\x.exe", "calc.exe", "ms-settings:", "", "javascript:1"] {
+            assert!(!is_web_address(bad), "{bad}");
+        }
     }
 
     #[test]
