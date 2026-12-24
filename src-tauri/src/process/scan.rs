@@ -489,6 +489,16 @@ mod imp {
         bsd(pid).map(|b| started(&b))
     }
 
+    /// Start time in µs since the epoch (what tells a process from an older one of the same id).
+    pub fn started_us(pid: u32) -> Option<u64> {
+        bsd(pid).map(|b| b.pbi_start_tvsec * 1_000_000 + b.pbi_start_tvusec)
+    }
+
+    /// Every process as (id, parent id, name).
+    pub fn parents() -> Vec<(u32, u32, String)> {
+        pids().into_iter().filter_map(|pid| bsd(pid).map(|b| (pid, b.pbi_ppid, name_of(&b)))).collect()
+    }
+
     pub fn pids() -> Vec<u32> {
         // SAFETY: the first call asks for the count; the buffer then has room for more than that.
         unsafe {
@@ -688,7 +698,7 @@ pub use imp::end;
 #[cfg(target_os = "macos")]
 pub(crate) use imp::task as task_info;
 #[cfg(target_os = "macos")]
-pub(crate) use imp::pids_in_group;
+pub(crate) use imp::{parents, pids_in_group, started_us};
 
 #[cfg(all(test, target_os = "macos"))]
 mod mac_tests {

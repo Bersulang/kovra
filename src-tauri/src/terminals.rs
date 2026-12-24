@@ -101,6 +101,8 @@ struct Term {
     info: Mutex<TermInfo>,
     master: Mutex<Box<dyn MasterPty + Send>>,
     writer: Mutex<Box<dyn Write + Send>>,
+    /// The shell itself.
+    shell: Option<Seen>,
     killer: Mutex<Box<dyn ChildKiller + Send + Sync>>,
     exited: AtomicBool,
     /// Exit code once the shell ended (`i64::MIN`: not yet).
@@ -116,7 +118,8 @@ impl Term {
     /// Everything that runs below the shell: the process tree, and what the job has that the tree has lost.
     fn below(&self) -> Vec<Seen> {
         let Some(pid) = self.info.lock().unwrap().pid else { return vec![] };
-        let mut out = procs::tree_of(pid);
+        // (a shell that has gone: its id may be another program's by now)
+        let mut out = if self.shell.is_some_and(|s| procs::is_same(&s)) { procs::tree_of(pid) } else { vec![] };
         if let Some(job) = &self.job {
             for p in job.pids() {
                 if p != pid && !out.iter().any(|s| s.pid == p)
@@ -222,6 +225,7 @@ impl TerminalManager {
         let mut child = pair.slave.spawn_command(cmd).map_err(|e| trf!("无法启动 {}：{e}", "Couldn't start {}: {e}", req.shell.name))?;
         drop(pair.slave);
         let pid = child.process_id();
+        let shell = pid.and_then(|pid| procs::start_time(pid).map(|started| Seen { pid, started }));
         let job = pid.and_then(TermJob::for_tree);
         drop(keep_in);
         let killer = child.clone_killer();
@@ -244,6 +248,7 @@ impl TerminalManager {
             info: Mutex::new(info.clone()),
             master: Mutex::new(pair.master),
             writer: Mutex::new(writer),
+            shell,
             killer: Mutex::new(killer),
             exited: AtomicBool::new(false),
             code: AtomicI64::new(NOT_YET),

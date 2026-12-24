@@ -99,7 +99,7 @@ impl Supervisor {
                 continue;
             }
             let shell = e.term_id().and_then(|t| self.inner.terms.info(&t)).and_then(|i| i.pid);
-            let mut pids: Vec<u32> = shell.map(|s| procs::descendants(s, table)).unwrap_or_default();
+            let mut pids: Vec<u32> = shell.map(|s| procs::descendants(s, table, &procs::start_time)).unwrap_or_default().into_iter().map(|p| p.pid).collect();
             let known = e.sh.lock().unwrap().known.clone();
             for k in known {
                 if !pids.contains(&k.pid) && alive.contains(&k.pid) && procs::is_same(&k) {
