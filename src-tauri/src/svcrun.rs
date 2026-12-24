@@ -26,7 +26,7 @@ use crate::terminals::{self, Observer, TermNote, TermRequest, TerminalManager};
 use regex::Regex;
 use std::collections::hash_map::DefaultHasher;
 use std::hash::{Hash, Hasher};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use tokio::sync::{mpsc, oneshot, watch};
@@ -219,13 +219,33 @@ fn ps_quote(s: &str) -> String {
     format!("'{}'", s.replace('\'', "''"))
 }
 
-/// PowerShell takes a bare `--` for itself when it starts a script (npm is `npm.ps1`), so `npm run dev -- --port 1` reaches npm
-/// without the `--`. A quoted `'--'` is an argument like any other. Only whole words outside quotes are touched.
-pub fn ps_double_dash(cmd: &str) -> String {
+/// Words that PowerShell would not hand on as they are, made safe. Only whole words outside quotes are touched.
+///
+/// * It takes a bare `--` for itself when it starts a script (npm is `npm.ps1`), so `npm run dev -- --port 1` reaches npm
+///   without the `--`. A quoted `'--'` is an argument like any other.
+/// * It reads `-Dspring.profiles.active=dev` as a parameter whose name ends at the first `.` (or `[`) and passes two
+///   arguments, `-Dspring` and `.profiles.active=dev`. Quoted it is one; a word that has quotes or variables of its own gets a
+///   backtick in front, which says the same and leaves the rest of the word alone.
+pub fn ps_args(cmd: &str) -> String {
     let mut out = String::with_capacity(cmd.len() + 4);
     let (mut quote, mut word) = (None::<char>, String::new());
+    let splits = |w: &str| {
+        let plain = &w[..w.find(['"', '\'']).unwrap_or(w.len())];
+        plain.strip_prefix('-').is_some_and(|n| n.starts_with(|c: char| c.is_ascii_alphabetic())) && plain.find([':', '.', '[']).is_some_and(|i| plain.as_bytes()[i] != b':')
+    };
     let flush = |out: &mut String, word: &mut String| {
-        out.push_str(if word == "--" { "'--'" } else { word.as_str() });
+        if word == "--" {
+            out.push_str("'--'");
+        } else if splits(word) {
+            if word.contains(['"', '\'', '`', '$', '(', '{', '@', ';', '|', '&']) {
+                out.push('`');
+                out.push_str(word);
+            } else {
+                out.push_str(&ps_quote(word));
+            }
+        } else {
+            out.push_str(word);
+        }
         word.clear();
     };
     for c in cmd.chars() {
@@ -251,6 +271,34 @@ pub fn ps_double_dash(cmd: &str) -> String {
     out
 }
 
+/// The program at the beginning of a command, written so that the shell finds it.
+///
+/// * PowerShell and bash never run a program of the current directory by its bare name (`mvnw.cmd`): it gets `.\` or `./` in
+///   front when it is there and the PATH has none of that name. cmd does run it, unless a variable switches that off.
+/// * Git Bash takes a `\` for an escape: `..\mvnw.cmd` and `.venv\Scripts\python.exe` are written with `/`.
+fn native_program(family: Family, cwd: &str, cmd: &str) -> String {
+    let end = cmd.find(char::is_whitespace).unwrap_or(cmd.len());
+    let (first, rest) = cmd.split_at(end);
+    if first.contains(['"', '\'', '`', '$', '=']) {
+        return cmd.to_string();
+    }
+    if !first.contains(['/', '\\']) {
+        let here = !first.is_empty() && !first.starts_with('.') && Path::new(cwd).join(first).is_file();
+        let found = family == Family::Cmd && std::env::var_os("NoDefaultCurrentDirectoryInExePath").is_none();
+        if found || !here || crate::shellops::which(first).is_some() {
+            return cmd.to_string();
+        }
+        let dot = if cfg!(windows) && family != Family::Posix { ".\\" } else { "./" };
+        return format!("{dot}{first}{rest}");
+    }
+    // (a `\` in front of anything else is an escape that is meant)
+    let path = |i: usize| first[i + 1..].starts_with(|c: char| c.is_alphanumeric() || matches!(c, '.' | '_' | '-'));
+    if cfg!(windows) && family == Family::Posix && first.contains('\\') && first.match_indices('\\').all(|(i, _)| path(i)) {
+        return format!("{}{rest}", first.replace('\\', "/"));
+    }
+    cmd.to_string()
+}
+
 /// The line to type for `start`, preceded by what has to be installed (each step only when the one before succeeded).
 ///
 /// * PowerShell 5 has no `&&`: `npm install; if ($?) { npm run dev } else { cmd /c exit 97 }`
@@ -258,11 +306,11 @@ pub fn ps_double_dash(cmd: &str) -> String {
 ///
 /// A step that runs in another directory than the service (a workspace root) changes there and back.
 pub fn compose_line(shell_id: &str, cwd: &str, steps: &[PrepareStep], start: &str) -> String {
-    let start = start.trim();
+    let start = native_program(shell_family(shell_id), cwd, start.trim());
     let same = |p: &std::path::Path| p.to_string_lossy().replace('\\', "/").trim_end_matches('/').eq_ignore_ascii_case(cwd.replace('\\', "/").trim_end_matches('/'));
     match shell_family(shell_id) {
         Family::PowerShell => {
-            let start = ps_double_dash(start);
+            let start = ps_args(&start);
             let start = if start.starts_with('"') { format!("& {start}") } else { start };
             fn chain(steps: &[PrepareStep], cwd: &str, start: &str, here: &dyn Fn(&std::path::Path) -> bool, at: &str) -> String {
                 let Some((s, rest)) = steps.split_first() else {
@@ -270,7 +318,7 @@ pub fn compose_line(shell_id: &str, cwd: &str, steps: &[PrepareStep], start: &st
                 };
                 let dir = s.dir.to_string_lossy().into_owned();
                 let go = if here(&s.dir) && at == cwd { String::new() } else { format!("Set-Location -LiteralPath {}; ", ps_quote(&dir)) };
-                let cmd = ps_double_dash(&s.cmd);
+                let cmd = ps_args(&s.cmd);
                 let cmd = if cmd.starts_with('"') { format!("& {cmd}") } else { cmd };
                 let fail = if cfg!(windows) {
                     format!("cmd /c exit {INSTALL_FAILED}")
@@ -282,7 +330,7 @@ pub fn compose_line(shell_id: &str, cwd: &str, steps: &[PrepareStep], start: &st
             chain(steps, cwd, &start, &same, cwd)
         }
         Family::Cmd | Family::Posix => {
-            let start = if matches!(shell_family(shell_id), Family::Cmd) { crate::process::normalize_cmd(start, true) } else { start.to_string() };
+            let start = if matches!(shell_family(shell_id), Family::Cmd) { crate::process::normalize_cmd(&start, true) } else { start };
             let cd = |d: &str| match shell_family(shell_id) {
                 Family::Cmd => format!("cd /d \"{d}\""),
                 _ => {

@@ -107,12 +107,62 @@ fn the_signature_follows_directory_shell_and_variables() {
 
 #[test]
 fn a_bare_double_dash_is_quoted_for_powershell() {
-    assert_eq!(ps_double_dash("npm run dev -- --port 1"), "npm run dev '--' --port 1");
-    assert_eq!(ps_double_dash("node \"a -- b\" --x"), "node \"a -- b\" --x", "inside quotes nothing changes");
-    assert_eq!(ps_double_dash("a --b -- c"), "a --b '--' c");
-    assert_eq!(ps_double_dash("a --- b ----"), "a --- b ----");
+    assert_eq!(ps_args("npm run dev -- --port 1"), "npm run dev '--' --port 1");
+    assert_eq!(ps_args("node \"a -- b\" --x"), "node \"a -- b\" --x", "inside quotes nothing changes");
+    assert_eq!(ps_args("a --b -- c"), "a --b '--' c");
+    assert_eq!(ps_args("a --- b ----"), "a --- b ----");
     assert_eq!(compose_line("powershell", r"C:\w", &[], "npm run dev -- --port 1"), "npm run dev '--' --port 1");
     assert_eq!(compose_line("cmd", r"C:\w", &[], "npm run dev -- --port 1"), "npm run dev -- --port 1", "cmd needs nothing");
+}
+
+#[test]
+fn powershell_gets_a_dotted_option_as_one_argument() {
+    assert_eq!(ps_args("mvn spring-boot:run -Dspring-boot.run.profiles=local"), "mvn spring-boot:run '-Dspring-boot.run.profiles=local'");
+    assert_eq!(ps_args("java -Dfile.encoding=UTF-8 -Xmx1.5g -jar a.jar"), "java '-Dfile.encoding=UTF-8' '-Xmx1.5g' -jar a.jar");
+    // what has quotes or variables of its own keeps them
+    assert_eq!(ps_args(r#"mvn x -Da.b="--p 1 --q""#), r#"mvn x `-Da.b="--p 1 --q""#);
+    assert_eq!(ps_args("mvn x -Da.b=$env:P"), "mvn x `-Da.b=$env:P");
+    // these arrive whole as they are
+    for same in ["mvn x -Dskip=true", "app --server.port=81 --a.b c", "dotnet run -p:Foo.Bar=1", "mvn x '-Da.b=1' \"-Dc.d=2\"", "node a.js -x \"a.b\"", "x -1.5"] {
+        assert_eq!(ps_args(same), same);
+    }
+    assert_eq!(compose_line("cmd", r"C:\w", &[], "mvn x -Da.b=1"), "mvn x -Da.b=1");
+}
+
+#[test]
+fn a_program_of_the_folder_is_typed_so_that_the_shell_finds_it() {
+    let d = tempfile::tempdir().unwrap();
+    let cwd = d.path().join("app");
+    std::fs::create_dir(&cwd).unwrap();
+    std::fs::write(cwd.join("kovra-wrapper.cmd"), "").unwrap();
+    std::fs::write(cwd.join("git"), "").unwrap();
+    let at = |shell: &str, cmd: &str| compose_line(shell, &cwd.to_string_lossy(), &[], cmd);
+    let here = if cfg!(windows) { r".\" } else { "./" };
+    for shell in ["pwsh", "powershell"] {
+        assert_eq!(at(shell, "kovra-wrapper.cmd run -x"), format!("{here}kovra-wrapper.cmd run -x"));
+        assert_eq!(at(shell, r"..\kovra-wrapper.cmd run"), r"..\kovra-wrapper.cmd run");
+        assert_eq!(at(shell, r".venv\Scripts\python.exe run.py"), r".venv\Scripts\python.exe run.py");
+        assert_eq!(at(shell, "kovra-other.cmd run"), "kovra-other.cmd run", "not there: as it was written");
+    }
+    // cmd looks in the current folder by itself (unless this machine told it not to)
+    let cmd = if std::env::var_os("NoDefaultCurrentDirectoryInExePath").is_some() { here } else { "" };
+    assert_eq!(at("cmd", "kovra-wrapper.cmd run -x"), format!("{cmd}kovra-wrapper.cmd run -x"));
+    assert_eq!(at("cmd", r"..\kovra-wrapper.cmd run"), r"..\kovra-wrapper.cmd run");
+    assert_eq!(at("cmd", r".venv\Scripts\python.exe run.py"), r".venv\Scripts\python.exe run.py");
+    assert_eq!(at("git-bash", "kovra-wrapper.cmd run -x"), "./kovra-wrapper.cmd run -x");
+    // a program of the PATH wins, as before
+    if crate::shellops::which("git").is_some() {
+        assert_eq!(at("powershell", "git status"), "git status");
+        assert_eq!(at("git-bash", "git status"), "git status");
+    }
+    if cfg!(windows) {
+        assert_eq!(at("git-bash", r"..\kovra-wrapper.cmd run a\b"), r"../kovra-wrapper.cmd run a\b", "the arguments are left alone");
+        assert_eq!(at("git-bash", r".venv\Scripts\python.exe run.py"), ".venv/Scripts/python.exe run.py");
+        assert_eq!(at("git-bash", r"C:\tools\x.exe a"), "C:/tools/x.exe a");
+    }
+    for same in [r#""C:\Program Files\x.exe" a"#, r"my\ tool a", r"FOO=a\b run", "./x y"] {
+        assert_eq!(at("git-bash", same), same);
+    }
 }
 
 #[tokio::test]
