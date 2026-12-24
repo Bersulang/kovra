@@ -1226,3 +1226,291 @@ fn nothing_that_moves_the_branch_runs_while_something_is_in_progress() {
     assert!(gitops::sync(&dir, "push", None, None).unwrap_err().contains("推送"));
     assert!(gitops::sync(&dir, "update", None, None).unwrap_err().contains("更新"));
 }
+
+// ---------------------------------------------------------------------------------------------
+// the stash of an operation
+// ---------------------------------------------------------------------------------------------
+
+/// A hook of the repository (a shell script).
+fn hook(dir: &Path, name: &str, script: &str) {
+    let f = dir.join(".git/hooks").join(name);
+    std::fs::create_dir_all(f.parent().unwrap()).unwrap();
+    std::fs::write(&f, format!("#!/bin/sh\n{script}\n")).unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&f, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+}
+
+#[test]
+fn every_operation_gets_its_own_stash_back_whatever_happens_to_the_list() {
+    let Some(w) = repo() else { return };
+    let (p, dir) = (w.path(), d(w.path()));
+    let t = tempfile::tempdir().unwrap();
+    let other = t.path().join("other");
+    assert!(g(p, &["worktree", "add", "-q", "-b", "other", &d(&other)]));
+    write(p, "a.txt", &nine(&[(1, "main's work")]));
+    write(p, "m.txt", "main's file\n");
+    write(&other, "a.txt", &nine(&[(1, "other's work")]));
+    let a = stash_push(&dir, "same message").unwrap().unwrap();
+    let b = stash_push(&d(&other), "same message").unwrap().unwrap();
+    // somebody stashes in a terminal, and drops one that is in between
+    write(&other, "a.txt", &nine(&[(9, "by hand")]));
+    assert!(g(&other, &["stash", "push", "-q", "-m", "by hand"]));
+    write(p, "x.txt", "x");
+    assert!(g(p, &["stash", "push", "-q", "-u", "-m", "x"]));
+    assert!(g(p, &["stash", "drop", "-q", "stash@{1}"]));
+    stash_pop(&dir, &a).unwrap();
+    stash_pop(&d(&other), &b).unwrap();
+    assert_eq!((read_file(p, "a.txt"), read_file(p, "m.txt")), (nine(&[(1, "main's work")]), "main's file\n".to_string()));
+    assert_eq!(read_file(&other, "a.txt"), nine(&[(1, "other's work")]));
+    assert_eq!(gs(p, &["stash", "list", "--format=%gs"]), "On main: x", "only the ones that came back are gone");
+    // a stash that was dropped meanwhile still comes back
+    let a = stash_push(&dir, "m").unwrap().unwrap();
+    assert!(g(p, &["stash", "clear"]));
+    stash_pop(&dir, &a).unwrap();
+    assert_eq!(read_file(p, "m.txt"), "main's file\n");
+    // nothing to stash
+    assert!(g(p, &["reset", "-q", "--hard"]) && g(p, &["clean", "-fdq"]));
+    assert!(stash_push(&dir, "m").unwrap().is_none());
+}
+
+#[test]
+fn two_worktrees_switch_at_once_and_keep_their_changes() {
+    let Some(w) = repo() else { return };
+    let p = w.path();
+    let t = tempfile::tempdir().unwrap();
+    let mut dirs = vec![d(p)];
+    for n in ["one", "two"] {
+        let f = t.path().join(n);
+        assert!(g(p, &["worktree", "add", "-q", "-b", n, &d(&f)]));
+        dirs.push(d(&f));
+    }
+    for (i, dir) in dirs.iter().enumerate() {
+        assert!(g(p, &["branch", &format!("target-{i}")]));
+        write(Path::new(dir), "a.txt", &nine(&[(2, &format!("work {i}"))]));
+    }
+    std::thread::scope(|s| {
+        for (i, dir) in dirs.iter().enumerate() {
+            s.spawn(move || {
+                let o = checkout(dir, &with(req("local", &format!("target-{i}")), "smart")).unwrap();
+                assert!(o.stashed && !o.stash_kept, "{}", o.output);
+            });
+        }
+    });
+    for (i, dir) in dirs.iter().enumerate() {
+        assert_eq!(read_file(Path::new(dir), "a.txt"), nine(&[(2, &format!("work {i}"))]));
+    }
+    assert!(gs(p, &["stash", "list"]).is_empty());
+}
+
+#[test]
+fn a_file_that_is_no_longer_tracked_stays_so_through_a_smart_checkout() {
+    let Some(w) = repo() else { return };
+    let (p, dir) = (w.path(), d(w.path()));
+    commit(p, ".env", "KEY=\n", "env");
+    assert!(g(p, &["branch", "side"]));
+    write(p, ".env", "KEY=local\n");
+    write(p, ".git/info/exclude", ".env\n");
+    assert!(g(p, &["rm", "-q", "--cached", ".env"]));
+    let o = checkout(&dir, &with(req("local", "side"), "smart")).unwrap();
+    assert!(o.stashed && !o.stash_kept, "{}", o.output);
+    assert_eq!(read_file(p, ".env"), "KEY=local\n");
+    assert_eq!(gs(p, &["status", "--porcelain"]), "D  .env");
+}
+
+#[test]
+fn changes_that_cannot_be_put_back_are_always_reported() {
+    let Some((bare, w)) = with_remote() else { return };
+    let (p, dir) = (w.path(), d(w.path()));
+    let b = clone_of(bare.path());
+    commit(b.path(), "b1.txt", "1", "remote one");
+    assert!(g(b.path(), &["push", "-q"]));
+    assert!(g(p, &["branch", "side"]));
+    let sha = |o: &Option<String>| assert_eq!(*o, Some(gs(p, &["rev-parse", "stash@{0}"])));
+    let again = || {
+        let _ = std::fs::remove_file(p.join(".git/index.lock"));
+        assert!(g(p, &["reset", "-q", "--hard"]) && g(p, &["stash", "pop", "-q"]));
+    };
+    // something holds the index when the changes should come back
+    write(p, "a.txt", &nine(&[(4, "mine")]));
+    hook(p, "post-merge", ": >.git/index.lock");
+    hook(p, "post-checkout", ": >.git/index.lock");
+    let o = update_project(&dir, "merge", None, None).unwrap();
+    assert!(o.sync.ok && o.stashed && o.stash_kept && !o.stash_conflict && !o.conflicts, "{}", o.sync.output);
+    sha(&o.stash_sha);
+    assert!(o.sync.output.contains("储藏"), "{}", o.sync.output);
+    again();
+    assert_eq!(read_file(p, "a.txt"), nine(&[(4, "mine")]));
+    let o = checkout(&dir, &with(req("local", "side"), "smart")).unwrap();
+    assert!(o.stashed && o.stash_kept && !o.stash_conflict, "{}", o.output);
+    sha(&o.stash_sha);
+    again();
+    let _ = std::fs::remove_file(p.join(".git/index.lock"));
+    let o = integrate(&dir, &m("merge", "main", true)).unwrap();
+    assert!(o.status == "ok" && o.stashed && o.stash_kept && !o.stash_conflict, "{}", o.output);
+    sha(&o.stash_sha);
+    again();
+    // the operation itself fails, and so does putting the changes back: the error says where they are
+    let _ = std::fs::remove_file(p.join(".git/index.lock"));
+    std::fs::remove_file(p.join(".git/hooks/post-merge")).unwrap();
+    hook(p, "pre-rebase", ": >.git/index.lock; exit 1");
+    let far = gs(p, &["commit-tree", "-p", "main~1", "-m", "far", "main~1^{tree}"]);
+    assert!(g(p, &["branch", "far", &far]));
+    let e = integrate(&dir, &m("rebase", "far", true)).unwrap_err();
+    assert!(e.contains(&short(&gs(p, &["rev-parse", "stash@{0}"]))), "{e}");
+}
+
+// ---------------------------------------------------------------------------------------------
+// the two halves of an update
+// ---------------------------------------------------------------------------------------------
+
+#[test]
+fn an_update_can_be_cancelled_while_it_fetches_and_then_nothing_has_changed() {
+    let Some((bare, w)) = with_remote() else { return };
+    let (p, dir) = (w.path(), d(w.path()));
+    let b = clone_of(bare.path());
+    commit(b.path(), "b1.txt", "1", "remote one");
+    assert!(g(b.path(), &["push", "-q"]));
+    write(p, "a.txt", &nine(&[(4, "mine")]));
+    let head = gs(p, &["rev-parse", "HEAD"]);
+    // the fetch hangs in the program that talks to the remote
+    assert!(g(p, &["config", "remote.origin.uploadpack", "sleep 30; git-upload-pack"]));
+    let op = gitops::begin_op("update-cancel");
+    let t = std::thread::spawn(|| {
+        std::thread::sleep(std::time::Duration::from_millis(700));
+        gitops::cancel_op("update-cancel")
+    });
+    let o = update_project(&dir, "merge", Some(op), None).unwrap();
+    assert!(t.join().unwrap());
+    gitops::end_op("update-cancel");
+    assert!(o.sync.cancelled && !o.sync.ok && !o.stashed && !o.stash_kept && !o.conflicts);
+    assert_eq!(gs(p, &["rev-parse", "HEAD"]), head);
+    assert_eq!(read_file(p, "a.txt"), nine(&[(4, "mine")]));
+    assert!(gs(p, &["stash", "list"]).is_empty() && !p.join(".git/index.lock").exists());
+}
+
+#[test]
+fn cancelling_does_not_kill_git_while_it_writes_the_files() {
+    let Some((bare, w)) = with_remote() else { return };
+    let (p, dir) = (w.path(), d(w.path()));
+    let b = clone_of(bare.path());
+    commit(b.path(), "b1.txt", "1", "remote one");
+    assert!(g(b.path(), &["push", "-q"]));
+    write(p, "a.txt", &nine(&[(4, "mine")]));
+    hook(p, "post-merge", ": >.git/started; n=0; while [ ! -e .git/go ] && [ $n -lt 300 ]; do sleep 0.1; n=$((n+1)); done");
+    let op = gitops::begin_op("update-late");
+    let git = p.join(".git");
+    let t = std::thread::spawn(move || {
+        while !git.join("started").exists() {
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        assert!(gitops::cancel_op("update-late"));
+        std::fs::write(git.join("go"), "").unwrap();
+    });
+    let o = update_project(&dir, "merge", Some(op), None).unwrap();
+    t.join().unwrap();
+    gitops::end_op("update-late");
+    assert!(o.sync.ok && !o.sync.cancelled && o.stashed && !o.stash_kept, "{}", o.sync.output);
+    assert_eq!((read_file(p, "a.txt"), read_file(p, "b1.txt")), (nine(&[(4, "mine")]), "1".to_string()));
+}
+
+#[test]
+fn an_update_does_what_git_pull_does_with_the_same_settings() {
+    let Some((bare, w)) = with_remote() else { return };
+    let (p, dir) = (w.path(), d(w.path()));
+    let b = clone_of(bare.path());
+    // the message of the merge commit names the branch and the remote
+    commit(b.path(), "b1.txt", "1", "remote one");
+    assert!(g(b.path(), &["push", "-q"]));
+    commit(p, "m1.txt", "1", "local one");
+    assert!(g(p, &["config", "pull.ff", "only"]));
+    assert!(update_project(&dir, "merge", None, None).unwrap().sync.ok);
+    assert_eq!(gs(p, &["log", "-1", "--format=%s"]), format!("Merge branch 'main' of {}", d(bare.path())));
+    assert!(gs(p, &["reflog", "-1", "--format=%gs"]).starts_with("pull: "));
+    // `pull.ff=false`: a merge commit also where a fast-forward would do
+    assert!(g(p, &["push", "-q"]) && g(b.path(), &["pull", "-q"]));
+    commit(b.path(), "b2.txt", "2", "remote two");
+    assert!(g(b.path(), &["push", "-q"]));
+    assert!(g(p, &["config", "pull.ff", "false"]));
+    assert!(update_project(&dir, "merge", None, None).unwrap().sync.ok);
+    assert_eq!(gs(p, &["log", "-1", "--format=%P"]).split(' ').count(), 2);
+    assert!(g(p, &["config", "--unset", "pull.ff"]));
+    // a rebase leaves out what the upstream has thrown away since
+    assert!(g(p, &["reset", "-q", "--hard", "origin/main"]));
+    commit(p, "m2.txt", "2", "local two");
+    assert!(g(b.path(), &["reset", "-q", "--hard", "HEAD~1"]));
+    commit(b.path(), "b3.txt", "3", "remote three");
+    assert!(g(b.path(), &["push", "-q", "-f"]));
+    let o = update_project(&dir, "rebase", None, None).unwrap();
+    assert!(o.sync.ok, "{}", o.sync.output);
+    assert_eq!(gs(p, &["log", "-2", "--format=%s"]), "local two\nremote three");
+    assert!(!p.join("b2.txt").exists());
+    // the simple update of the toolbar
+    commit(b.path(), "b4.txt", "4", "remote four");
+    assert!(g(b.path(), &["push", "-q"]));
+    let r = gitops::sync(&dir, "update", None, None).unwrap();
+    assert!(!r.ok && r.output.to_lowercase().contains("fast-forward"), "{}", r.output);
+    assert!(g(p, &["reset", "-q", "--hard", "HEAD~1"]));
+    assert!(gitops::sync(&dir, "update", None, None).unwrap().ok);
+    assert!(p.join("b4.txt").exists());
+    // the upstream branch is gone on the remote
+    assert!(g(p, &["switch", "-q", "-c", "topic"]) && g(p, &["push", "-q", "-u", "origin", "topic"]));
+    assert!(g(b.path(), &["push", "-q", "origin", "--delete", "topic"]));
+    let o = update_project(&dir, "merge", None, None).unwrap();
+    assert!(!o.sync.ok && !o.conflicts, "{}", o.sync.output);
+}
+
+#[test]
+fn submodules_follow_an_update_when_the_configuration_asks_for_it() {
+    let Some((bare, w)) = with_remote() else { return };
+    let (p, dir) = (w.path(), d(w.path()));
+    let Some(lib) = repo() else { return };
+    let allow = ["-c", "protocol.file.allow=always"];
+    let b = clone_of(bare.path());
+    assert!(g(b.path(), &[&allow[..], &["submodule", "add", "-q", &d(lib.path()), "lib"]].concat()));
+    commit(b.path(), "x.txt", "x", "with a submodule");
+    assert!(g(b.path(), &["push", "-q"]));
+    assert!(g(p, &["pull", "-q"]) && g(p, &[&allow[..], &["submodule", "update", "-q", "--init"]].concat()));
+    commit(lib.path(), "new.txt", "new", "lib moves");
+    assert!(g(&b.path().join("lib"), &["pull", "-q", "origin", "main"]));
+    commit(b.path(), "x.txt", "x2", "the submodule moves");
+    assert!(g(b.path(), &["push", "-q"]));
+    // (git refuses local paths for submodules unless it is told otherwise; the commit is there already)
+    assert!(g(&p.join("lib"), &["fetch", "-q", "origin"]));
+    assert!(g(p, &["config", "submodule.recurse", "true"]));
+    let o = update_project(&dir, "merge", None, None).unwrap();
+    assert!(o.sync.ok, "{}", o.sync.output);
+    assert!(p.join("lib/new.txt").exists());
+}
+
+// ---------------------------------------------------------------------------------------------
+// what an operation says afterwards is what happened
+// ---------------------------------------------------------------------------------------------
+
+#[test]
+fn check_out_and_rebase_stays_where_it_was_when_the_rebase_cannot_run() {
+    let Some(w) = diverged() else { return };
+    let (p, dir) = (w.path(), d(w.path()));
+    let mut r = m("checkout_rebase", "feature", false);
+    r.base = Some("main".into());
+    // a local change that the switch alone would have taken along
+    write(p, "a.txt", &nine(&[(5, "local")]));
+    let o = integrate(&dir, &r).unwrap();
+    assert_eq!((o.status.as_str(), o.files.clone()), ("would_overwrite", vec!["a.txt".to_string()]), "{}", o.output);
+    assert_eq!(current_branch(&dir).as_deref(), Some("main"));
+    // untracked files are in nobody's way
+    assert!(g(p, &["checkout", "-q", "--", "a.txt"]));
+    write(p, "u.txt", "u\n");
+    // refused after the switch: back on the branch, with the changes
+    hook(p, "pre-rebase", "exit 1");
+    write(p, "a.txt", &nine(&[(5, "local")]));
+    assert!(integrate(&dir, &IntegrateRequest { smart: true, ..r.clone() }).is_err());
+    assert_eq!(current_branch(&dir).as_deref(), Some("main"));
+    assert_eq!((read_file(p, "a.txt"), read_file(p, "u.txt")), (nine(&[(5, "local")]), "u\n".to_string()));
+    std::fs::remove_file(p.join(".git/hooks/pre-rebase")).unwrap();
+    let o = integrate(&dir, &IntegrateRequest { smart: true, ..r }).unwrap();
+    assert_eq!((o.status.as_str(), o.branch.as_deref(), o.stash_kept), ("ok", Some("feature"), false), "{}", o.output);
+    assert_eq!(read_file(p, "a.txt"), nine(&[(5, "local")]));
+}

@@ -250,6 +250,90 @@ fn paths_with_untracked_files_and_special_characters_are_taken_literally() {
 }
 
 #[test]
+fn a_rename_and_a_staged_deletion_can_be_picked_for_a_stash() {
+    let t = repo();
+    let p = t.path();
+    let dir = d(p);
+    assert!(g(p, &["mv", "a.txt", "moved.txt"]));
+    assert!(g(p, &["rm", "-q", "b.txt"]));
+    write(p, "c.txt", &nine(&[(1, "c-one")]));
+    assert!(g(p, &["add", "c.txt"]));
+    // the window may name the new name only
+    let o = push(&dir, &StashRequest { paths: Some(vec!["moved.txt".into()]), ..msg("the rename") }).unwrap();
+    assert!(o.created, "{}", o.output);
+    assert_eq!(status_lines(p), ["M  c.txt", "D  b.txt"].map(String::from).into_iter().rev().collect::<Vec<_>>(), "the old file is back, the rest is as it was");
+    assert!(p.join("a.txt").exists() && !p.join("moved.txt").exists());
+    let o = push(&dir, &StashRequest { paths: Some(vec!["b.txt".into()]), ..msg("the deletion") }).unwrap();
+    assert!(o.created, "{}", o.output);
+    assert_eq!(read_file(p, "b.txt"), nine(&[]));
+    assert_eq!(status_lines(p), ["M  c.txt"]);
+    // both come back
+    for e in list(&dir).unwrap() {
+        assert_eq!(apply(&dir, &ApplyRequest { sha: e.sha, index: false, pop: true }).unwrap().status, "ok");
+    }
+    assert!(!p.join("b.txt").exists() && !p.join("a.txt").exists() && read_file(p, "moved.txt") == nine(&[]));
+}
+
+#[test]
+fn a_stash_that_cannot_clean_up_puts_everything_back() {
+    let t = dirty();
+    let p = t.path();
+    let dir = d(p);
+    write(p, "held/x.db", "data\n");
+    let before = status_lines(p);
+    let held = Held::new(&p.join("held/x.db"));
+    let e = push(&dir, &StashRequest { include_untracked: true, ..msg("all") }).unwrap_err();
+    std::mem::drop(held);
+    assert!(e.contains("放回原样"), "{e}");
+    assert_eq!(status_lines(p), before, "staged changes included");
+    assert_eq!((read_file(p, "a.txt"), read_file(p, "u.txt"), read_file(p, "held/x.db")), (nine(&[(3, "a-three")]), "untracked\n".into(), "data\n".into()));
+    assert_eq!(count(&dir), 0, "no second copy stays behind");
+    // a tracked file in use
+    assert!(g(p, &["add", "held/x.db"]) && g(p, &["commit", "-q", "-m", "db", "--", "held/x.db"]));
+    write(p, "held/x.db", "data 2\n");
+    let before = status_lines(p);
+    let held = Held::new(&p.join("held/x.db"));
+    let e = push(&dir, &StashRequest { include_untracked: true, ..msg("all") }).unwrap_err();
+    std::mem::drop(held);
+    assert!(e.contains("放回原样"), "{e}");
+    assert_eq!(status_lines(p), before);
+    assert_eq!((read_file(p, "a.txt"), read_file(p, "held/x.db"), count(&dir)), (nine(&[(3, "a-three")]), "data 2\n".into(), 0));
+}
+
+/// Makes `file` impossible to replace or delete while the value lives.
+struct Held {
+    #[cfg(windows)]
+    _file: std::fs::File,
+    #[cfg(unix)]
+    dir: std::path::PathBuf,
+}
+
+impl Held {
+    fn new(file: &Path) -> Self {
+        #[cfg(windows)]
+        {
+            use std::os::windows::fs::OpenOptionsExt;
+            Held { _file: std::fs::OpenOptions::new().read(true).share_mode(3).open(file).unwrap() }
+        }
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let dir = file.parent().unwrap().to_path_buf();
+            std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o555)).unwrap();
+            Held { dir }
+        }
+    }
+}
+
+#[cfg(unix)]
+impl Drop for Held {
+    fn drop(&mut self) {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = std::fs::set_permissions(&self.dir, std::fs::Permissions::from_mode(0o755));
+    }
+}
+
+#[test]
 fn nothing_to_stash_says_so_and_creates_nothing() {
     let t = repo();
     let o = push(&d(t.path()), &plain()).unwrap();

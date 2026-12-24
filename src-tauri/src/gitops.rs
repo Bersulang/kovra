@@ -35,6 +35,12 @@ pub struct Op {
 
 static OPS: Mutex<Option<HashMap<String, Arc<Op>>>> = Mutex::new(None);
 
+impl Op {
+    pub fn is_cancelled(&self) -> bool {
+        self.cancelled.load(Ordering::SeqCst)
+    }
+}
+
 pub fn begin_op(id: &str) -> Arc<Op> {
     let op = Arc::new(Op { cancelled: AtomicBool::new(false), pid: AtomicU32::new(0) });
     OPS.lock().unwrap().get_or_insert_with(HashMap::new).insert(id.to_string(), op.clone());
@@ -138,6 +144,8 @@ pub type Progress = Arc<dyn Fn(&str) + Send + Sync>;
 #[derive(Default, Clone)]
 pub struct Opts {
     pub stdin: Option<Vec<u8>>,
+    /// Cancelling kills git wherever it is: only for commands that do not write the index or the files of a worktree (a half-written
+    /// worktree and an `index.lock` nobody removes would be left).
     pub op: Option<Arc<Op>>,
     pub progress: Option<Progress>,
     /// fetch / push / pull: never wait for an ssh prompt.
@@ -1225,10 +1233,13 @@ pub fn sync(dir: &str, kind: &str, op: Option<Arc<Op>>, progress: Option<Progres
             if let Some(why) = busy_refusal(dir, tr!("更新", "update")) {
                 return Err(why);
             }
+            let fetched = match crate::gitbranch::pull_fetch(dir, "ff", &opts)? {
+                Ok(f) => f,
+                Err(o) => return Ok(sync_result(&o, "git pull --ff-only", false)),
+            };
             let _g = dir_lock(dir);
             let _g = _g.lock().unwrap();
-            let o = exec(dir, &["pull", "--ff-only", "--progress"], &opts)?;
-            Ok(sync_result(&o, "git pull --ff-only", false))
+            Ok(sync_result(&crate::gitbranch::pull_integrate(dir, "ff", fetched)?, "git pull --ff-only", false))
         }
         "push" => {
             if let Some(why) = busy_refusal(dir, tr!("推送", "push")) {

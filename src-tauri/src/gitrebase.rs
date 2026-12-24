@@ -299,6 +299,9 @@ pub struct RebaseOutcome {
     pub stashed: bool,
     /// Applying the autostash again conflicted: the stash is kept.
     pub stash_conflict: bool,
+    /// The local changes are in the stash list. (While the rebase waits for the user they are not: git holds them and puts them back at
+    /// the end, also after an abort.)
+    pub stash_kept: bool,
     pub branch: Option<String>,
     /// HEAD before and after (the 撤销 goes back to `orig` when HEAD is still `head`).
     pub orig: String,
@@ -309,11 +312,12 @@ pub struct RebaseOutcome {
 
 impl From<RebaseOutcome> for IntegrateOutcome {
     fn from(o: RebaseOutcome) -> Self {
-        IntegrateOutcome { status: o.status, files: o.files, output: o.output, stashed: o.stashed, stash_conflict: o.stash_conflict, stash_kept: false, branch: o.branch, pending_commit: false, message: None }
+        IntegrateOutcome { status: o.status, files: o.files, output: o.output, stashed: o.stashed, stash_conflict: o.stash_conflict, stash_kept: o.stash_kept, stash_sha: None, branch: o.branch, pending_commit: false, message: None }
     }
 }
 
-/// Run the interactive rebase. The result of a conflict is an ordinary rebase in progress.
+/// Run the interactive rebase. The result of a conflict is an ordinary rebase in progress. A cancelled one is never killed (see
+/// `Opts::op`): git runs up to its end or its next stop, and what is still in progress then is aborted.
 pub fn rebase(dir: &str, req: &RebaseRequest, op: Option<Arc<Op>>) -> Result<RebaseOutcome, String> {
     let p = check(dir, req)?;
     let lock = gitops::dir_lock(dir);
@@ -352,10 +356,15 @@ pub fn rebase(dir: &str, req: &RebaseRequest, op: Option<Arc<Op>>) -> Result<Reb
         Some(b) => args.push(b),
         None => args.push("--root"),
     }
-    let o = exec(dir, &args, &Opts { op, env: vec![("GIT_SEQUENCE_EDITOR".into(), editor)], ..Default::default() })?;
+    let cancelled = || op.as_ref().is_some_and(|op| op.is_cancelled());
+    if cancelled() {
+        cleanup(dir);
+        return Err(tr!("已取消变基", "Rebase cancelled").into());
+    }
+    let o = exec(dir, &args, &Opts { env: vec![("GIT_SEQUENCE_EDITOR".into(), editor)], ..Default::default() })?;
     let text = o.text();
     let in_progress = operation_of(dir).is_some();
-    let stash_conflict = text.contains("Applying autostash resulted in conflicts") || text.contains("autostash") && text.contains("conflicts");
+    let stash_conflict = crate::gitbranch::autostash_kept(&text) || text.contains("autostash") && text.contains("conflicts");
     let stashed = dirty && (text.contains("autostash") || text.contains("Created autostash"));
     let result = |status: &str, files: Vec<String>| RebaseOutcome {
         status: status.into(),
@@ -364,18 +373,18 @@ pub fn rebase(dir: &str, req: &RebaseRequest, op: Option<Arc<Op>>) -> Result<Reb
         output: text.clone(),
         stashed,
         stash_conflict,
+        stash_kept: stash_conflict,
         branch: current_branch(dir),
         orig: p.head.clone(),
         head: head_of(dir),
         before: p.commits.len() as u32,
         after: groups(&req.items).map(|g| g.len() as u32).unwrap_or(0),
     };
-    if o.cancelled {
-        if in_progress {
-            let _ = exec(dir, &["rebase", "--abort"], &Opts::default());
-        }
+    if cancelled() && in_progress {
+        let a = exec(dir, &["rebase", "--abort"], &Opts::default())?;
         cleanup(dir);
-        return Err(tr!("已取消变基", "Rebase cancelled").into());
+        let kept = !a.ok() || crate::gitbranch::autostash_kept(&a.text());
+        return Err(if kept { format!("{}\n{}", tr!("已取消变基", "Rebase cancelled"), a.text()) } else { tr!("已取消变基", "Rebase cancelled").into() });
     }
     if in_progress {
         let files = crate::gitbranch::unmerged_files(dir);

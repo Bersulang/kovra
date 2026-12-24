@@ -1015,6 +1015,9 @@ export interface GitCheckoutOutcome {
   output: string;
   stashed: boolean;
   stash_conflict: boolean;
+  /** the local changes are still in the stash, whatever the reason (`stash_sha` names it) */
+  stash_kept?: boolean;
+  stash_sha?: string | null;
   ff: { remote_ref: string; behind: number } | null;
 }
 
@@ -1049,7 +1052,9 @@ export interface GitUpdateOutcome {
   stashed: boolean;
   stash_conflict: boolean;
   conflicts: boolean;
+  /** the local changes are still in the stash, whatever the reason (`stash_sha` names it) */
   stash_kept: boolean;
+  stash_sha?: string | null;
   commits: number;
   files: number;
   up_to_date: boolean;
@@ -1081,7 +1086,9 @@ export interface GitIntegrateOutcome {
   output: string;
   stashed: boolean;
   stash_conflict: boolean;
+  /** the local changes are still in the stash, whatever the reason (`stash_sha` names it) */
   stash_kept: boolean;
+  stash_sha?: string | null;
   branch: string | null;
   /** `--squash` / `--no-commit`: the result waits in the worktree for a commit */
   pending_commit?: boolean;
@@ -1101,6 +1108,8 @@ export interface GitContinueOutcome {
   files: string[];
   output: string;
   stop?: GitStopInfo | null;
+  /** the rebase is over and the local changes it had set aside could not be put back: they are in the stash */
+  stash_kept?: boolean;
 }
 
 export interface GitOpDetail {
@@ -1506,6 +1515,8 @@ export interface GitRebaseOutcome {
   output: string;
   stashed: boolean;
   stash_conflict: boolean;
+  /** the local changes are in the stash (not while the rebase waits: git holds them until it ends) */
+  stash_kept?: boolean;
   branch: string | null;
   orig: string;
   head: string | null;

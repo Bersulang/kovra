@@ -220,9 +220,26 @@ struct Parked {
     deleted: Vec<String>,
 }
 
+/// `f` is one of `paths` or lies in one of them.
+fn covers(paths: &[String], f: &str) -> bool {
+    paths.iter().map(|p| p.trim_end_matches('/')).any(|n| f.strip_prefix(n).is_some_and(|r| r.is_empty() || r.starts_with('/')))
+}
+
+/// `paths` with the old names of the staged renames among them: a rename is one change, half of it would leave a file missing.
+fn with_old_names(dir: &str, paths: &[String]) -> Result<Vec<String>, String> {
+    let mut out = paths.to_vec();
+    let list = read(dir, &["diff", "--cached", "--name-status", "-M", "--diff-filter=R", "-z", "HEAD"])?;
+    let mut it = list.split('\0');
+    while let (Some(_), Some(old), Some(new)) = (it.next(), it.next(), it.next()) {
+        if covers(paths, new) && !covers(&out, old) {
+            out.push(old.to_string());
+        }
+    }
+    Ok(out)
+}
+
 fn park_staged(dir: &str, paths: &[String]) -> Result<Parked, String> {
-    let named: Vec<String> = paths.iter().map(|p| p.trim_end_matches('/').to_string()).collect();
-    let inside = |f: &str| named.iter().any(|n| f == n || f.starts_with(&format!("{n}/")));
+    let inside = |f: &str| covers(paths, f);
     // `:<src mode> <dst mode> <src sha> <dst sha> <status>` NUL `<path>` NUL
     let out = read(dir, &["diff", "--cached", "--raw", "--no-abbrev", "--no-renames", "-z"])?;
     let mut it = out.split(' ').filter(|x| !x.is_empty());
@@ -275,35 +292,38 @@ pub fn push(dir: &str, req: &StashRequest) -> Result<StashOutcome, String> {
     }
     if !msg.is_empty() {
         args.push("-m".into());
-        args.push(msg);
+        args.push(msg.clone());
     }
+    let _g = dir_lock(dir);
+    let _g = _g.lock().unwrap();
+    let paths = match &req.paths {
+        Some(p) => Some(with_old_names(dir, p)?),
+        None => None,
+    };
+    // git does not know a path that has left the index; with its entry back, the deletion is a change of the worktree like any other
+    // (and the content of a file that is still there is stashed, not overwritten)
+    let gone = read(dir, &["diff", "--cached", "--name-only", "--no-renames", "--diff-filter=D", "-z", "HEAD"])?;
+    let removed: Vec<String> = gone.split('\0').filter(|f| !f.is_empty()).filter(|f| paths.as_ref().map_or_else(|| safe_rel(dir, f).is_ok_and(|p| p.is_file()), |p| covers(p, f))).map(str::to_string).collect();
     let mut stdin = None;
-    if let Some(p) = &req.paths {
+    if let Some(p) = &paths {
         args.push("--pathspec-from-file=-".into());
         args.push("--pathspec-file-nul".into());
         // (literally: a file name with a `*` in it is not a pattern)
         stdin = Some(gitops::nul_list(&p.iter().map(|x| format!(":(literal){}", x.trim_end_matches('/'))).collect::<Vec<_>>()));
     }
-    let refs: Vec<&str> = args.iter().map(String::as_str).collect();
-    let _g = dir_lock(dir);
-    let _g = _g.lock().unwrap();
-    let before = read(dir, &["rev-parse", "--verify", "--quiet", "refs/stash"]).ok().map(|s| s.trim().to_string());
-    // `git stash push -- <paths>` records the whole index in the stash, so the staged changes of the files that are not named would be in
-    // it as well: they are unstaged for the duration and put back exactly as they were (partial staging included)
-    let parked = match &req.paths {
-        Some(p) => park_staged(dir, p)?,
-        None => Parked::default(),
-    };
-    let o = exec(dir, &refs, &Opts { stdin, ..Default::default() });
-    let restored = parked.restore(dir);
-    let o = o?;
-    if !o.ok() {
-        return Err(o.text());
+    let mut parked = Parked::default();
+    let (sha, output) = gitbranch::stash_run(dir, &args, stdin, &msg, |dir| {
+        // `git stash push -- <paths>` records the whole index in the stash, so the staged changes of the files that are not named would be
+        // in it as well: they are unstaged for the duration and put back exactly as they were (partial staging included)
+        if let Some(p) = &paths {
+            parked = park_staged(dir, p)?;
+        }
+        gitbranch::track_again(dir, &removed)
+    })?;
+    if sha.is_some() {
+        parked.restore(dir)?;
     }
-    restored?;
-    let after = read(dir, &["rev-parse", "--verify", "--quiet", "refs/stash"]).ok().map(|s| s.trim().to_string());
-    let created = after.is_some() && after != before;
-    Ok(StashOutcome { created, sha: if created { after } else { None }, output: o.text() })
+    Ok(StashOutcome { created: sha.is_some(), sha, output })
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -371,6 +391,8 @@ fn blockers(dir: &str, e: &StashEntry) -> Result<Vec<String>, String> {
 pub fn apply(dir: &str, req: &ApplyRequest) -> Result<ApplyOutcome, String> {
     let _g = dir_lock(dir);
     let _g = _g.lock().unwrap();
+    let list = gitbranch::stash_lock(dir);
+    let _list = list.lock().unwrap();
     let e = find(dir, &req.sha)?;
     if operation_of(dir).is_some() && !unmerged_files(dir).is_empty() {
         return Err(tr!("还有冲突的文件，先解决冲突再应用储藏", "Some files are still conflicted; resolve them before applying a stash").into());
@@ -446,6 +468,8 @@ pub fn check_branch(dir: &str, req: &StashBranchRequest) -> Result<StashEntry, S
 pub fn branch(dir: &str, req: &StashBranchRequest) -> Result<StashBranchOutcome, String> {
     let _g = dir_lock(dir);
     let _g = _g.lock().unwrap();
+    let list = gitbranch::stash_lock(dir);
+    let _list = list.lock().unwrap();
     let e = check_branch(dir, req)?;
     let name = req.name.trim().to_string();
     let o = exec(dir, &["stash", "branch", &name, &e.name], &Opts::default())?;
@@ -478,8 +502,10 @@ pub struct DropOutcome {
 pub fn drop(dir: &str, sha: &str) -> Result<DropOutcome, String> {
     let _g = dir_lock(dir);
     let _g = _g.lock().unwrap();
+    let list = gitbranch::stash_lock(dir);
+    let _list = list.lock().unwrap();
     let e = find(dir, sha)?;
-    write_ok(dir, &["stash", "drop", &e.name], None)?;
+    gitbranch::drop_stash(dir, &e.sha)?;
     Ok(DropOutcome { sha: e.sha, raw: e.raw, message: e.message })
 }
 

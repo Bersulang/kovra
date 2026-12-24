@@ -665,3 +665,42 @@ fn a_rebase_onto_another_base_and_the_plan_of_a_range() {
     let bad = RebaseRequest { onto: Some("nope".into()), ..req };
     assert!(check(&dir, &bad).is_err());
 }
+
+#[test]
+fn a_cancelled_rebase_is_not_killed_half_way() {
+    let Some((r, h)) = three() else { return };
+    let p = r.path();
+    let dir = d(p);
+    write(p, "base.txt", "local\n");
+    // cancelled before it began
+    let op = gitops::begin_op("rebase-cancel");
+    gitops::cancel_op("rebase-cancel");
+    let e = rebase(&dir, &request(p, &h[1], vec![item(&h[1], "drop"), item(&h[2], "pick"), item(&h[3], "pick")]), Some(op)).unwrap_err();
+    assert!(e.contains("已取消"), "{e}");
+    assert_eq!(gs(p, &["rev-parse", "HEAD"]), h[3]);
+    // while a hook of the rebase runs: it goes on to its end or, like here, to where it would wait for the user, and is taken back
+    let hook = p.join(".git/hooks/pre-rebase");
+    std::fs::create_dir_all(hook.parent().unwrap()).unwrap();
+    std::fs::write(&hook, "#!/bin/sh\n: >.git/started\nn=0\nwhile [ ! -e .git/go ] && [ $n -lt 300 ]; do sleep 0.1; n=$((n+1)); done\n").unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&hook, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    let op = gitops::begin_op("rebase-cancel");
+    let g2 = p.join(".git");
+    let t = std::thread::spawn(move || {
+        while !g2.join("started").exists() {
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        assert!(gitops::cancel_op("rebase-cancel"));
+        std::fs::write(g2.join("go"), "").unwrap();
+    });
+    let e = rebase(&dir, &request(p, &h[1], vec![item(&h[1], "drop"), item(&h[2], "edit"), item(&h[3], "pick")]), Some(op)).unwrap_err();
+    t.join().unwrap();
+    gitops::end_op("rebase-cancel");
+    assert!(e.contains("已取消"), "{e}");
+    assert!(operation_of(&dir).is_none() && !p.join(".git/index.lock").exists());
+    assert_eq!(gs(p, &["rev-parse", "HEAD"]), h[3]);
+    assert_eq!(read_file(p, "base.txt"), "local\n", "the local change is back");
+}
