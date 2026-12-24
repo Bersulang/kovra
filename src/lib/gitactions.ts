@@ -5,6 +5,7 @@ import { api } from "./api";
 import { copyText } from "./clipboard";
 import { depsText, installCommand, loadMethod, repoKey, saveMethod, updateText } from "./gitbranches";
 import { ask, cancelOp, MAX_COMPARES, MAX_VIEWS, runSync, useGitUi, withOp, type CompareTab, type ViewTab } from "./gitstore";
+import { localChanges, localChangesAfter } from "./gitkept";
 import { useStore } from "./store";
 import type { GitCheckoutOutcome, GitCheckoutRequest, GitDepHint, GitFlow, GitIntegrateRequest, GitPushRequest, GitUpdateMethod } from "./types";
 import { sep, t } from "./i18n.ts";
@@ -102,13 +103,14 @@ async function afterCheckout(path: string, req: GitCheckoutRequest, res: GitFlow
     return o;
   }
   const where = o.detached ? t("已签出 {target}（detached HEAD：不在任何分支上，新的提交不属于任何分支）", { target: req.target }) : req.kind === "create" ? t("已创建并签出分支 {branch}", { branch: o.branch }) : t("已签出 {branch}", { branch: o.branch });
-  if (o.stash_conflict) {
-    s.notify(t("{where}。本地更改恢复时有冲突：储藏保留着，冲突的文件在更改列表里", { where }), "error", undefined, {
+  const local = localChanges(path, o, t("；本地更改已先储藏、签出后恢复"));
+  if (local.kept) {
+    s.notify(where + local.note, "error", undefined, {
       output: o.output,
-      actions: [{ label: t("查看更改"), fn: () => s.openGit("commit", undefined, path), primary: true }],
+      actions: [...local.actions, { label: t("查看更改"), fn: () => s.openGit("commit", undefined, path), primary: !local.actions.length }],
     });
   } else {
-    const smart = o.stashed ? t("；本地更改已先储藏、签出后恢复") : req.strategy === "force" ? t("；本地更改已丢弃") : "";
+    const smart = local.note || (req.strategy === "force" ? t("；本地更改已丢弃") : "");
     s.notify(where + smart + restartedText(res.restarted), "info", undefined, { output: o.output, life: o.output ? 6000 : undefined });
   }
   notifyDeps(res.deps);
@@ -254,14 +256,15 @@ export async function runUpdate(path: string, method: GitUpdateMethod): Promise<
   try {
     const res = await withOp(path, t("正在更新…"), (id) => api.gitUpdateProject(pid, path, method, id));
     const o = res.outcome;
-    if (o.sync.cancelled) s.notify(t("已取消更新"));
+    const local = localChanges(path, o, t("；本地更改已先储藏、更新后恢复"), o.conflicts);
+    if (o.sync.cancelled) s.notify(t("已取消更新") + (local.kept ? local.note : ""), local.kept ? "error" : "info", undefined, { actions: local.actions });
     else if (!o.sync.ok && !o.conflicts) {
-      const actions = o.sync.auth ? [{ label: t("在终端里打开"), fn: () => void s.openIn("terminal", [path]), primary: true }] : undefined;
-      s.notify(o.sync.auth ? t("更新失败：{AUTH_TEXT}", { AUTH_TEXT: AUTH_TEXT() }) : t("更新失败"), "error", undefined, { output: o.sync.output, actions });
-    } else if (o.conflicts || o.stash_conflict) {
-      s.notify(updateText(o), "error", undefined, { output: o.sync.output, actions: [{ label: t("查看更改"), fn: () => s.openGit("commit", undefined, path), primary: true }] });
+      const actions = o.sync.auth ? [{ label: t("在终端里打开"), fn: () => void s.openIn("terminal", [path]), primary: !local.actions.length }] : [];
+      s.notify((o.sync.auth ? t("更新失败：{AUTH_TEXT}", { AUTH_TEXT: AUTH_TEXT() }) : t("更新失败")) + (local.kept ? local.note : ""), "error", undefined, { output: o.sync.output, actions: [...local.actions, ...actions] });
+    } else if (o.conflicts || local.kept) {
+      s.notify(updateText(o) + local.note, "error", undefined, { output: o.sync.output, actions: [...local.actions, { label: t("查看更改"), fn: () => s.openGit("commit", undefined, path), primary: !local.actions.length }] });
     } else {
-      s.notify(updateText(o) + restartedText(res.restarted), "info", undefined, {
+      s.notify(updateText(o) + local.note + restartedText(res.restarted), "info", undefined, {
         output: o.sync.output,
         life: 8000,
         actions: o.commits ? [{ label: t("查看日志"), fn: () => s.openGit("log", undefined, path) }] : undefined,
@@ -292,18 +295,18 @@ export async function integrate(path: string, req: GitIntegrateRequest, what: st
       return ok ? integrate(path, { ...req, smart: true }, what) : false;
     }
     if (o.status === "conflict") {
-      s.notify(t("{what}遇到冲突：解决冲突后点页顶的「继续」，或「中止」", { what }), "error", undefined, {
+      s.notify(t("{what}遇到冲突：解决冲突后点页顶的「继续」，或「中止」", { what }) + localChanges(path, o, "", true).note, "error", undefined, {
         output: o.output,
         actions: [{ label: t("查看更改"), fn: () => s.openGit("commit", undefined, path), primary: true }],
       });
       refreshAll();
       return false;
     }
-    if (o.stash_conflict) s.notify(t("{what}完成，但本地更改恢复时有冲突：储藏保留着，冲突的文件在更改列表里", { what }), "error", undefined, { output: o.output });
-    else s.notify(t("{what}完成{p1}{restartedText}", { what, p1: o.stashed ? t("；本地更改已先储藏、完成后恢复") : "", restartedText: restartedText(res.restarted) }), "info", undefined, { output: o.output, life: o.output ? 6000 : undefined });
+    const local = localChanges(path, o, t("；本地更改已先储藏、完成后恢复"));
+    s.notify(t("{what}完成{p1}{restartedText}", { what, p1: local.note, restartedText: restartedText(res.restarted) }), local.kept ? "error" : "info", undefined, { output: o.output, life: o.output && !local.kept ? 6000 : undefined, actions: local.actions });
     notifyDeps(res.deps);
     refreshAll();
-    return !o.stash_conflict;
+    return !local.kept;
   } catch (e) {
     s.notify(msg(e), "error");
     refreshAll();
@@ -321,7 +324,8 @@ export async function abortOperation(path: string, kind: string): Promise<void> 
   if (!(await confirmRestart(path, t("中止{name}", { name })))) return;
   try {
     const res = await withOp(path, t("正在中止{name}…", { name }), () => api.gitOpAbort(pid, path));
-    st().notify(t("已中止{name}{restartedText}", { name, restartedText: restartedText(res.restarted) }));
+    const local = await localChangesAfter(path, res.outcome);
+    st().notify(t("已中止{name}{restartedText}", { name, restartedText: restartedText(res.restarted) }) + local.note, local.kept ? "error" : "info", undefined, { actions: local.actions });
   } catch (e) {
     st().notify(msg(e), "error");
   }
@@ -337,7 +341,8 @@ export async function skipOperation(path: string): Promise<void> {
     const o = res.outcome;
     if (o.status === "conflict") st().notify(t("下一个提交也有冲突，解决后再点「继续」，或「跳过」"), "error", undefined, { output: o.output });
     else {
-      st().notify(t("已跳过这个提交{restartedText}", { restartedText: restartedText(res.restarted) }), "info", undefined, { output: o.output });
+      const local: Awaited<ReturnType<typeof localChangesAfter>> = o.status === "ok" ? await localChangesAfter(path, o) : { note: "", kept: false, actions: [] };
+      st().notify(t("已跳过这个提交{restartedText}", { restartedText: restartedText(res.restarted) }) + local.note, local.kept ? "error" : "info", undefined, { output: o.output, actions: local.actions });
       notifyDeps(res.deps);
     }
   } catch (e) {
@@ -356,7 +361,8 @@ export async function continueOperation(path: string): Promise<void> {
     if (o.status === "conflict") st().notify(t("下一个提交也有冲突，解决后再点「继续」"), "error", undefined, { output: o.output });
     else if (o.status === "unresolved") st().notify(t("还有 {filesCount} 个文件有冲突，全部解决（标记为已解决）后才能继续", { filesCount: o.files.length }), "error");
     else {
-      st().notify(t("已完成{restartedText}", { restartedText: restartedText(res.restarted) }), "info", undefined, { output: o.output });
+      const local = await localChangesAfter(path, o);
+      st().notify(t("已完成{restartedText}", { restartedText: restartedText(res.restarted) }) + local.note, local.kept ? "error" : "info", undefined, { output: o.output, actions: local.actions });
       notifyDeps(res.deps);
     }
   } catch (e) {
@@ -380,7 +386,8 @@ export async function pushNow(path: string, req: GitPushRequest): Promise<boolea
       // (merging or rebasing would change the commits: the one that was chosen is no longer there)
       s.notify(t("推送被拒绝：远程分支 {remote}/{target} 有本地没有的提交。先更新项目，再推送", { remote: req.remote, target: req.target }), "error", undefined, { output: r.output });
     } else if (o.rejected) {
-      ui().setDialog({ kind: "rejected", path, branch: req.branch ?? "", remote: req.remote, target: req.target, behind: o.rejected.behind, stale: o.rejected.kind === "stale", tags: !!req.tags, setUpstream: !!req.set_upstream, force: !!req.force_lease });
+      const current = await api.gitStatus(pid, path).then((x) => x.branch, () => req.branch ?? null);
+      ui().setDialog({ kind: "rejected", path, branch: req.branch ?? current ?? "", current, remote: req.remote, target: req.target, behind: o.rejected.behind, stale: o.rejected.kind === "stale", tags: !!req.tags, setUpstream: !!req.set_upstream, force: !!req.force_lease });
     } else if (!r.ok) {
       const actions = r.auth ? [{ label: t("在终端里打开"), fn: () => void s.openIn("terminal", [path]), primary: true }] : undefined;
       s.notify(r.auth ? t("推送失败：{AUTH_TEXT}", { AUTH_TEXT: AUTH_TEXT() }) : t("推送失败"), "error", undefined, { output: r.output, actions });
@@ -413,8 +420,11 @@ export function openCompare(path: string, kind: CompareTab["kind"], x: string, c
   if (have) return s.setGitTab(`cmp:${have.id}`);
   if (list.length >= MAX_COMPARES) return s.notify(t("最多同时打开 {MAX_COMPARES} 个比较标签，请先关闭一个", { MAX_COMPARES }), "error");
   const tab: CompareTab = { id: `${Date.now().toString(36)}${list.length}`, kind, x, cur, ...extra };
-  useGitUi.setState((u) => ({ compares: { ...u.compares, [k]: [...(u.compares[k] ?? []), tab] } }));
-  s.setGitTab(`cmp:${tab.id}`);
+  // (no tab is added when unsaved work keeps the user where they are)
+  s.guard(() => {
+    useGitUi.setState((u) => ({ compares: { ...u.compares, [k]: [...(u.compares[k] ?? []), tab] } }));
+    s.setGitTab(`cmp:${tab.id}`);
+  });
 }
 
 /** Open (or show) a file viewer / history tab. */
@@ -430,8 +440,10 @@ export function openView(path: string, v: Omit<ViewTab, "id">) {
   }
   if (list.length >= MAX_VIEWS) return s.notify(t("最多同时打开 {MAX_VIEWS} 个文件标签，请先关闭一个", { MAX_VIEWS }), "error");
   const tab: ViewTab = { id: `${Date.now().toString(36)}${list.length}`, ...v };
-  useGitUi.setState((u) => ({ views: { ...u.views, [k]: [...(u.views[k] ?? []), tab] } }));
-  s.setGitTab(`view:${tab.id}`);
+  s.guard(() => {
+    useGitUi.setState((u) => ({ views: { ...u.views, [k]: [...(u.views[k] ?? []), tab] } }));
+    s.setGitTab(`view:${tab.id}`);
+  });
 }
 
 export function closeView(path: string, id: string) {

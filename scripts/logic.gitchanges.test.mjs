@@ -1,7 +1,11 @@
 // The change list of the Git page: groups, tree, checkbox model, message history (src/lib/gitchanges.ts). `npm run test:logic`.
 import test from "node:test";
 import assert from "node:assert/strict";
-import { blocksOn, buildList, checkable, defaultChecked, entryTip, fileCheck, filesCheck, fmtBytes, foldableKeys, groupOf, includedFiles, loadHistory, pushHistory, reconcile, saveHistory, setBlock, setFiles, splitPath, subjectTooLong } from "../src/lib/gitchanges.ts";
+import { execFileSync } from "node:child_process";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { absPath, blocksOn, buildList, checkable, defaultChecked, entryTip, fileCheck, filesCheck, fmtBytes, foldableKeys, groupOf, ignorePattern, includedFiles, isStaged, loadHistory, mergeSelection, pushHistory, reconcile, saveHistory, setBlock, setFiles, splitPath, subjectTooLong } from "../src/lib/gitchanges.ts";
 
 const e = (path, kind = "modified", extra = {}) => ({ path, from: null, index: ".", worktree: kind === "untracked" ? "?" : "M", kind, mode_head: "100644", mode_wt: "100644", score: null, ...extra });
 const sel0 = { checked: {}, partial: {} };
@@ -133,4 +137,70 @@ test("sizes", () => {
   assert.equal(fmtBytes(12), "12 B");
   assert.equal(fmtBytes(2048), "2.0 KB");
   assert.equal(fmtBytes(5 * 1024 * 1024), "5.0 MB");
+});
+
+test("absolute paths use the separators of the system", () => {
+  assert.equal(absPath("C:\\code\\web", "src/a b.ts"), "C:\\code\\web\\src\\a b.ts");
+  assert.equal(absPath("C:/code/web/", "src/a.ts"), "C:\\code\\web\\src\\a.ts", "a root as git writes it");
+  assert.equal(absPath("\\\\srv\\share\\web", "a.ts"), "\\\\srv\\share\\web\\a.ts");
+  assert.equal(absPath("/Users/x/web", "src/a.ts"), "/Users/x/web/src/a.ts");
+  assert.equal(absPath("/Users/x/web/", "vendor/lib/"), "/Users/x/web/vendor/lib", "a folder");
+  assert.equal(absPath("/Users/x/web", "odd\\name.ts"), "/Users/x/web/odd\\name.ts", "a backslash is a letter there");
+});
+
+test("the rule for .gitignore means the file and nothing else, for git itself", () => {
+  const dir = mkdtempSync(join(tmpdir(), "kovra-ignore-"));
+  try {
+    execFileSync("git", ["init", "-q", dir]);
+    // (git is asked about names only: files like these cannot be made on every system)
+    const ignores = (rule, names) => {
+      writeFileSync(join(dir, ".gitignore"), `${rule}\n`);
+      let out = "";
+      try {
+        out = execFileSync("git", ["-C", dir, "check-ignore", "--no-index", "-z", "--stdin"], { input: names.map((n) => `${n}\0`).join(""), encoding: "utf8" });
+      } catch (e) {
+        if (e.status !== 1) throw e; // 1: none of them is ignored
+      }
+      return out.split("\0").filter(Boolean);
+    };
+    const cases = [
+      ["pages/[id].tsx", "pages/i.tsx", "sub/pages/[id].tsx"],
+      ["app/[...slug]/page.tsx", "app/./page.tsx", "app/s/page.tsx"],
+      ["a*b.txt", "axb.txt", "ab.txt"],
+      ["what?.md", "whats.md"],
+      ["!important", "important"],
+      ["#notes#", "notes"],
+      ["ends with space ", "ends with space"],
+      ["two spaces  ", "two spaces", "two spaces "],
+      [" starts with one", "starts with one"],
+      ["plain/file.ts", "file.ts", "other/plain/file.ts"],
+      ["[a", "a"],
+      ["a]b", "ab"],
+      ["名字 [1].txt", "名字 1.txt"],
+    ];
+    // (a path with a backslash means a folder on Windows)
+    if (process.platform !== "win32") cases.push(["back\\slash.txt", "backslash.txt"], ["back\\*x ", "back*x ", "back\\yx "], ["ends\\", "ends"]);
+    for (const [name, ...others] of cases) assert.deepEqual(ignores(ignorePattern(e(name, "untracked")), [name, ...others]), [name], `${JSON.stringify(name)} → ${ignorePattern(e(name))}`);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("while a merge is in progress the ticks show what git commits: the whole index", () => {
+  const staged = e("merged.ts", "modified", { index: "M", worktree: "." });
+  const both = e("both.ts", "modified", { index: "M", worktree: "M" });
+  const local = e("local.ts");
+  const some = e("some.ts");
+  const fresh = e("new.ts", "untracked", { index: "?" });
+  const open = e("open.ts", "conflicted", { index: "U", worktree: "U" });
+  const list = [staged, both, local, some, fresh, open];
+  assert.deepEqual(list.map(isStaged), [true, true, false, false, false, false]);
+  const sel = {
+    checked: { "merged.ts": false, "both.ts": true, "local.ts": true, "some.ts": true, "new.ts": false },
+    partial: { "both.ts": { sig: "s", on: [0], total: 3 }, "some.ts": { sig: "s", on: [1], total: 2 } },
+  };
+  const m = mergeSelection(sel, list);
+  assert.deepEqual(includedFiles(list, m).map((x) => x.path), ["merged.ts", "both.ts", "local.ts"], "staged files are in whatever their tick says, a file with single blocks ticked is not");
+  assert.deepEqual(m.partial, {}, "no single blocks");
+  assert.equal(sel.checked["merged.ts"], false, "the ticks themselves are left for later");
 });

@@ -600,7 +600,7 @@ fn skip_abort_and_the_refusals_at_an_edit_stop() {
     edit_stop(p2, &h2);
     write(p2, "b.txt", "half\n");
     assert!(g(p2, &["commit", "-qam", "half done"]));
-    assert_eq!(crate::gitbranch::abort_operation(&d(p2)).unwrap(), "rebase");
+    assert_eq!(crate::gitbranch::abort_operation(&d(p2)).unwrap().kind, "rebase");
     assert_eq!(gs(p2, &["rev-parse", "HEAD"]), before);
     assert!(rebase_stop(&d(p2)).is_none());
 }
@@ -757,4 +757,40 @@ fn a_cancelled_rebase_is_not_killed_half_way() {
     assert!(operation_of(&dir).is_none() && !p.join(".git/index.lock").exists());
     assert_eq!(gs(p, &["rev-parse", "HEAD"]), h[3]);
     assert_eq!(read_file(p, "base.txt"), "local\n", "the local change is back");
+}
+
+/// The change that a rebase set aside and could not put back is named by its hash, also when the rebase waited for the user in between.
+#[test]
+fn the_stash_that_a_waiting_rebase_leaves_is_named() {
+    let Some((r, h)) = three() else { return };
+    let p = r.path();
+    let dir = d(p);
+    // the user's own change to a file that the stop is used to change as well
+    write(p, "a.txt", "mine\n");
+    let o = edit_stop(p, &h);
+    assert!(o.stashed && !o.stash_kept);
+    assert!(crate::gitops::status(&dir, false).unwrap().op_detail.unwrap().autostash, "git holds the change until the rebase ends");
+    write(p, "a.txt", "amended\n");
+    assert!(g(p, &["commit", "-q", "-a", "--amend", "--no-edit"]));
+    let o = continue_operation(&dir).unwrap();
+    assert_eq!((o.status.as_str(), o.stash_kept, o.stash_conflict), ("ok", true, true), "{}", o.output);
+    assert_eq!(o.stash_sha.as_deref(), Some(gs(p, &["rev-parse", "stash@{0}"]).as_str()));
+    assert!(gs(p, &["stash", "show", "-p", o.stash_sha.as_deref().unwrap()]).contains("+mine"));
+
+    // a rebase that runs through without a stop
+    let Some((r, h)) = three() else { return };
+    let p = r.path();
+    write(p, "c.txt", "mine\n");
+    let o = run(p, &h[1], vec![item(&h[1], "pick"), item(&h[2], "pick"), item(&h[3], "drop")]).unwrap();
+    assert_eq!((o.status.as_str(), o.stashed, o.stash_kept, o.stash_conflict), ("ok", true, true, true), "{}", o.output);
+    assert_eq!(o.stash_sha.as_deref(), Some(gs(p, &["rev-parse", "stash@{0}"]).as_str()));
+
+    // an abort puts the change back: nothing is kept
+    let Some((r, h)) = three() else { return };
+    let p = r.path();
+    write(p, "a.txt", "mine\n");
+    edit_stop(p, &h);
+    let a = crate::gitbranch::abort_operation(&d(p)).unwrap();
+    assert_eq!((a.kind.as_str(), a.stash_kept, a.stash_sha), ("rebase", false, None));
+    assert_eq!(read_file(p, "a.txt"), "mine\n");
 }

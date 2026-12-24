@@ -209,10 +209,19 @@ function quotePath(p: string): string {
   return `"${p.replace(/\\/g, "\\\\").replace(/"/g, '\\"').replace(/\t/g, "\\t").replace(/\n/g, "\\n").replace(/\r/g, "\\r")}"`;
 }
 
-const baseEolOf = (m: DiffModel): "\n" | "\r\n" => (m.old.some((l) => l.eol === "\r\n") ? "\r\n" : "\n");
+/**
+ * The line break that lines of `from` get when they go into `into` (`null`: each keeps its own). Two texts of one kind each differ by the
+ * autocrlf conversion only; where a side mixes both kinds, the break of a line is part of the line.
+ */
+function eolFor(into: Line[], from: Line[]): "\n" | "\r\n" | null {
+  const kinds = (ls: Line[]) => new Set(ls.map((l) => l.eol).filter((e) => e !== ""));
+  const to = kinds(into);
+  if (to.size > 1 || kinds(from).size > 1) return null;
+  return to.has("\r\n") ? "\r\n" : "\n";
+}
 
 /** A line added to a file whose text uses `eol`: git's autocrlf converts the worktree's endings to the index's, so does the patch. */
-const withEol = (l: Line, eol: "\n" | "\r\n"): Line => (l.eol === "" ? l : { text: l.text, eol });
+const withEol = (l: Line, eol: "\n" | "\r\n" | null): Line => (l.eol === "" || !eol ? l : { text: l.text, eol });
 
 /**
  * The unified diff, against the old text (HEAD's), that applies only the ticked blocks (`git apply --cached`). Neighbouring blocks whose
@@ -221,7 +230,7 @@ const withEol = (l: Line, eol: "\n" | "\r\n"): Line => (l.eol === "" ? l : { tex
 export function buildPatch(path: string, m: DiffModel, selected: ReadonlySet<number>, context = CONTEXT): string | null {
   const chosen = m.blocks.filter((b) => selected.has(b.id));
   if (!chosen.length) return null;
-  const eol = baseEolOf(m);
+  const eol = eolFor(m.old, m.new);
   const groups: Block[][] = [];
   for (const b of chosen) {
     const g = groups[groups.length - 1];
@@ -240,7 +249,7 @@ export function buildPatch(path: string, m: DiffModel, selected: ReadonlySet<num
   for (const g of groups) {
     const lines: string[] = [];
     const put = (prefix: " " | "-" | "+", l: Line, own: boolean) => {
-      // a line of the old text keeps its own break; an added one takes the file's
+      // a line of the old text keeps its own break; an added one takes the file's (when that has one)
       const e = own ? l.eol : (withEol(l, eol).eol);
       lines.push(`${prefix}${l.text}${e || "\n"}`);
       if (e === "") lines.push("\\ No newline at end of file\n");
@@ -281,7 +290,7 @@ export function buildPatch(path: string, m: DiffModel, selected: ReadonlySet<num
 
 /** What the file in the index looks like after `buildPatch` with the same selection (the old text with those blocks applied). */
 export function applySelected(m: DiffModel, selected: ReadonlySet<number>): string {
-  const eol = baseEolOf(m);
+  const eol = eolFor(m.old, m.new);
   const out: Line[] = [];
   let oi = 0;
   for (const b of m.blocks) {
@@ -298,10 +307,10 @@ export function applySelected(m: DiffModel, selected: ReadonlySet<number>): stri
 export function revertBlock(m: DiffModel, id: number): string {
   const b = m.blocks.find((x) => x.id === id);
   if (!b) return joinLines(m.new);
-  const eol: "\n" | "\r\n" = m.new.some((l) => l.eol === "\r\n") ? "\r\n" : "\n";
+  const eol = eolFor(m.new, m.old);
   const back = m.old.slice(b.oldStart, b.oldStart + b.oldCount).map((l) => withEol(l, eol));
   // the last line of a file keeps being the last line: a break is added when something follows
   const after = m.new.slice(b.newStart + b.newCount);
-  if (after.length && back.length && back[back.length - 1].eol === "") back[back.length - 1] = { ...back[back.length - 1], eol };
+  if (after.length && back.length && back[back.length - 1].eol === "") back[back.length - 1] = { ...back[back.length - 1], eol: eol ?? (m.new[b.newStart + b.newCount - 1]?.eol || after[0].eol || "\n") };
   return joinLines([...m.new.slice(0, b.newStart), ...back, ...after]);
 }

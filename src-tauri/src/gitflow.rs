@@ -211,7 +211,7 @@ impl Supervisor {
         self.flow(project_id, dir, plan, move || gitbranch::integrate(&d, &req)).await
     }
 
-    pub async fn git_abort(&self, project_id: &str, dir: &str) -> Result<Flow<String>, String> {
+    pub async fn git_abort(&self, project_id: &str, dir: &str) -> Result<Flow<gitbranch::AbortOutcome>, String> {
         let d = dir.to_string();
         let d1 = d.clone();
         self.checked(move || gitops::operation_of(&d1).map(|_| ()).ok_or_else(|| tr!("没有正在进行的合并 / 变基 / 优选", "No merge / rebase / cherry-pick in progress").to_string())).await?;

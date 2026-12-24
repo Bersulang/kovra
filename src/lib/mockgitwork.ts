@@ -549,10 +549,18 @@ export const mockGitCancel = (opId: string) => {
 export const mockGitConsole = () => consoleLog.slice();
 
 if (typeof window !== "undefined") {
-  const w = window as unknown as { __mockGitWrite?: (file: string, text: string) => void; __mockGitConsole?: () => string[] };
+  const w = window as unknown as { __mockGitWrite?: (file: string, text: string) => void; __mockGitConsole?: () => string[]; __mockGitHead?: (file: string) => void; __mockGitCommitOutside?: (message: string) => void };
   /** another program saves a file, for the checks */
   w.__mockGitWrite = (file, text) => {
     for (const x of works.values()) if (x.files[file]) x.files[file].wt = text;
+  };
+  /** the changes of a file are committed in a terminal */
+  w.__mockGitHead = (file) => {
+    for (const x of works.values()) if (x.files[file]) x.files[file].head = x.files[file].index = x.files[file].wt;
+  };
+  /** an (empty) commit is made in a terminal */
+  w.__mockGitCommitOutside = (message) => {
+    for (const x of works.values()) if (x.last) x.last = { ...x.last, hash: (hex(++x.seq + 77) + x.last.hash).slice(0, 40), subject: message, message };
   };
   /** the commands in the Git console, for the checks */
   w.__mockGitConsole = () => consoleLog.map((e) => e.command);

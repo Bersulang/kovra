@@ -126,24 +126,22 @@ ${s.key}`, run: open(e.id, s.key) });
     const graphRepo = graphRow?.repo ?? useStore.getState().projects.find((p) => p.id === projectId)?.repos[0]?.name;
     if (graphRepo) {
       // Git: the page, on where it was last (else on the repository of the open environment)
-      const git = (tab: "commit" | "log") => () => {
-        if (st().gitPage) st().openGit(tab);
-        else st().openGit(tab, graphRepo, graphRow?.path ?? undefined);
-        if (tab === "commit") useGitUi.getState().focusMessage();
+      const git = (tab: "commit" | "log", then?: () => void) => () => {
+        const go = () => {
+          if (tab === "commit") useGitUi.getState().focusMessage();
+          then?.();
+        };
+        if (st().gitPage) st().openGit(tab, undefined, undefined, go);
+        else st().openGit(tab, graphRepo, graphRow?.path ?? undefined, go);
       };
       out.push({ id: "act:git-commit", group: "action", label: t("Git: 提交…"), icon: <GitCommitHorizontal size={ic} />, keys: keys("Alt", "0"), run: git("commit") });
       out.push({ id: "act:git-log", group: "action", label: t("Git: 日志…"), icon: <GitGraph size={ic} />, keys: keys("Alt", "9"), run: git("log") });
-      const sync = (kind: "fetch") => () => {
-        git("commit")();
-        const g = st().gitPage;
-        if (g) void runSync(kind, g.path);
-      };
       // the branch commands act on the worktree the page shows (the page is opened first)
-      const onPage = (fn: (path: string) => void) => () => {
-        git("commit")();
-        const g = st().gitPage;
-        if (g) fn(g.path);
-      };
+      const onPage = (fn: (path: string) => void) =>
+        git("commit", () => {
+          const g = st().gitPage;
+          if (g) fn(g.path);
+        });
       out.push({ id: "act:git-branches", group: "action", label: t("Git: 分支…"), icon: <GitBranch size={ic} />, keys: keys("Ctrl", "Shift", "`"), run: onPage(() => useGitUi.getState().setPopup(true)) });
       out.push({ id: "act:git-newbranch", group: "action", label: t("Git: 新建分支…"), icon: <GitBranch size={ic} />, run: onPage((path) => useGitUi.getState().setDialog({ kind: "newBranch", path })) });
       out.push({ id: "act:git-stash", group: "action", label: t("Git: 储藏更改…"), icon: <GitBranch size={ic} />, run: onPage((path) => openStash(path)) });
@@ -153,11 +151,11 @@ ${s.key}`, run: open(e.id, s.key) });
       out.push({ id: "act:git-rebase", group: "action", label: t("Git: 变基…"), icon: <GitBranch size={ic} />, run: onPage((path) => openRebaseDialog(path)) });
       out.push({ id: "act:git-apply-patch", group: "action", label: t("Git: 应用补丁…"), icon: <GitGraph size={ic} />, run: onPage((path) => openPatchApply(path)) });
       out.push({ id: "act:git-shelve", group: "action", label: t("Git: 搁置更改…"), icon: <GitGraph size={ic} />, run: onPage((path) => openShelve(path, [])) });
-      out.push({ id: "act:git-stash-list", group: "action", label: t("Git: 储藏列表"), icon: <GitGraph size={ic} />, run: () => (git("commit")(), st().setGitTab("stash")) });
-      out.push({ id: "act:git-fetch", group: "action", label: t("Git: 获取"), icon: <Download size={ic} />, run: sync("fetch") });
+      out.push({ id: "act:git-stash-list", group: "action", label: t("Git: 储藏列表"), icon: <GitGraph size={ic} />, run: git("commit", () => st().setGitTab("stash")) });
+      out.push({ id: "act:git-fetch", group: "action", label: t("Git: 获取"), icon: <Download size={ic} />, run: onPage((path) => void runSync("fetch", path)) });
       out.push({ id: "act:git-update", group: "action", label: t("Git: 更新项目…"), icon: <GitBranch size={ic} />, keys: keys("Ctrl", "T"), run: onPage((path) => void updateProject(path)) });
       out.push({ id: "act:git-push", group: "action", label: t("Git: 推送…"), icon: <GitBranch size={ic} />, keys: keys("Ctrl", "Shift", "K"), run: onPage((path) => openPush(path)) });
-      out.push({ id: "act:git-console", group: "action", label: t("Git: 打开 Git 控制台"), icon: <SquareTerminal size={ic} />, run: () => (git("commit")(), useGitUi.getState().setConsole(true)) });
+      out.push({ id: "act:git-console", group: "action", label: t("Git: 打开 Git 控制台"), icon: <SquareTerminal size={ic} />, run: git("commit", () => useGitUi.getState().setConsole(true)) });
     }
     const cur = sel[selectedEnv ?? ""] ?? "";
     const onServicePage = !gitPage && !logsPage && !externalPage;

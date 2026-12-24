@@ -76,6 +76,8 @@ export const useUpdate = create<UpdateUi>((set, get) => ({
       );
       if (!go) return;
     }
+    // …and before unsaved work goes with the window
+    if (!(await new Promise<boolean>((done) => useStore.getState().guard(() => done(true), () => done(false))))) return;
     set({ phase: "downloading", percent: null, error: null, failed: null });
     const off = await api.on("update-progress", (p) => {
       if (get().phase !== "downloading") return;

@@ -249,7 +249,7 @@ pub fn on_menu(app: &AppHandle, id: &str) {
     match id {
         "app-quit" => {
             // the same stop logic as the tray's 「退出」
-            crate::commands_ext::quit_gracefully(app);
+            crate::commands_ext::quit_requested(app);
         }
         "docs" | "issue" => {
             use tauri_plugin_opener::OpenerExt;

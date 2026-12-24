@@ -292,15 +292,13 @@ export function fetchText(f: { new: number; updated: number; deleted: number } |
   return parts.length ? t("已获取：{p0}远程分支", { p0: parts.join(sep()) }) : t("已获取，没有新的内容");
 }
 
-/** The first line of the notification at the end of an update. */
+/** The first line of the notification at the end of an update (without what became of the local changes: `localChanges`). */
 export function updateText(o: GitUpdateOutcome): string {
   const how = o.method === "rebase" ? t("变基") : o.method === "ff" ? t("快进") : t("合并");
   if (o.conflicts) return t("更新遇到冲突（{how}），解决冲突后继续，或在页顶中止", { how });
   if (!o.sync.ok) return t("更新失败");
   if (o.up_to_date || (o.commits === 0 && o.files === 0)) return t("已经是最新");
-  let text = t("更新了 {commits} 个提交、{files} 个文件", { commits: o.commits, files: o.files });
-  if (o.stashed) text += o.stash_conflict ? t("；本地更改恢复时有冲突，储藏保留着") : t("；本地更改已先储藏、更新后恢复");
-  return text;
+  return t("更新了 {commits} 个提交、{files} 个文件", { commits: o.commits, files: o.files });
 }
 
 /** "依赖文件变了：web/ui（package.json）。…" */

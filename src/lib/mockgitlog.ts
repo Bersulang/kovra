@@ -37,6 +37,7 @@ import type {
   GitUndoOutcome,
   GitWorktreeCompare,
 } from "./types";
+import { stashAside } from "./mockgitstash";
 import { ZE } from "./mockl";
 
 const q = new URLSearchParams(typeof window !== "undefined" ? window.location.search : "");
@@ -250,6 +251,10 @@ function pick(ctx: GitWorkCtx, hooks: BranchHooks, r: GitPickRequest): GitFlow<G
   }
   const out = run(ctx, hooks, r.kind, full, r.mainline ?? null);
   out.stashed = !!r.smart && dirty;
+  if (out.stashed && out.status !== "ok") {
+    out.stash_sha = stashAside(ctx, ZE(`Kovra 智能${r.kind === "revert" ? "还原" : "优选"} ${hooks.current()}`, `Kovra smart ${r.kind} ${hooks.current()}`));
+    out.stash_kept = !!out.stash_sha;
+  }
   return flow(out, ctx);
 }
 

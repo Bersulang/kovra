@@ -22,8 +22,7 @@ export function useShortcuts() {
         if (!st.projectId || !st.projects.length) return;
         e.preventDefault();
         if (e.code === "Digit0") {
-          st.openGit("commit");
-          useGitUi.getState().focusMessage();
+          st.openGit("commit", undefined, undefined, () => useGitUi.getState().focusMessage());
         } else st.openGit("log");
         return;
       }

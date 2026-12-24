@@ -4,7 +4,8 @@
 import { api } from "./api";
 import { checkout, confirmRestart, notifyDeps, openCompare, openPush, refreshAll, restartedText } from "./gitactions";
 import { pickDoneText, pickStopText, RESET_NAME, resetHardWarning, resetUndo, rewordDoneText, shortHash } from "./gitlog";
-import { ask, useGitUi, withOp } from "./gitstore";
+import { localChanges } from "./gitkept";
+import { ask, offerMessage, useGitUi, withOp } from "./gitstore";
 import { useStore } from "./store";
 import type { GitPickRequest, GitResetMode, GitResetPlan, GitResetRequest } from "./types";
 import { isEn, sep, t } from "./i18n.ts";
@@ -71,16 +72,16 @@ async function runPick(path: string, req: GitPickRequest): Promise<boolean> {
       return ok ? runPick(path, { ...req, smart: true }) : false;
     }
     if (o.status === "conflict" || o.status === "stopped") {
-      s.notify(pickStopText(req.kind, o.status), "error", undefined, { output: o.output, actions: [{ label: t("查看更改"), fn: () => s.openGit("commit", undefined, path), primary: true }] });
+      s.notify(pickStopText(req.kind, o.status) + localChanges(path, o, "", true).note, "error", undefined, { output: o.output, actions: [{ label: t("查看更改"), fn: () => s.openGit("commit", undefined, path), primary: true }] });
       refreshAll();
       return false;
     }
     const n = req.hashes.length;
-    if (o.stash_conflict) s.notify(t("{pickDoneText}，但本地更改恢复时有冲突：储藏保留着，冲突的文件在更改列表里", { pickDoneText: pickDoneText(req.kind, n) }), "error", undefined, { output: o.output });
-    else s.notify(`${pickDoneText(req.kind, n)}${o.stashed ? t("；本地更改已先储藏、完成后恢复") : ""}${restartedText(res.restarted)}`, "info", undefined, { output: o.output, life: o.output ? 6000 : undefined });
+    const local = localChanges(path, o, t("；本地更改已先储藏、完成后恢复"));
+    s.notify(`${pickDoneText(req.kind, n)}${local.note}${restartedText(res.restarted)}`, local.kept ? "error" : "info", undefined, { output: o.output, life: o.output && !local.kept ? 6000 : undefined, actions: local.actions });
     notifyDeps(res.deps);
     refreshAll();
-    return !o.stash_conflict;
+    return !local.kept;
   } catch (e) {
     s.notify(msg(e), "error");
     refreshAll();
@@ -153,12 +154,9 @@ export async function undoCommit(path: string): Promise<void> {
   const s = st();
   try {
     const o = await api.gitUndoCommit(pid, path);
-    const has = ui().wt(path).message.trim();
-    if (!has) ui().patchWt(path, { message: o.message, amend: false, draft: "" });
-    s.setGitTab("commit");
-    ui().focusMessage();
+    const has = !offerMessage(path, o.message);
+    s.openGit("commit", undefined, path, () => ui().focusMessage());
     s.notify(t("已撤销提交 {shortHash} {subject}：更改回到了更改列表{p2}", { shortHash: shortHash(o.hash), subject: o.subject, p2: has ? t("（提交面板里已有消息，没有覆盖；可以从「提交消息历史」找回它）") : t("，消息已填入提交面板") }), "info", undefined, { life: 8000 });
-    ui().remember(o.message);
   } catch (e) {
     s.notify(msg(e), "error");
   }

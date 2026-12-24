@@ -28,6 +28,8 @@ export function StashDialog({ d, onClose }: { d: D<"stash">; onClose: () => void
   const [running, setRunning] = useState<string[]>([]);
   const [message, setMessage] = useState("");
   const [untracked, setUntracked] = useState(false);
+  // (new files that were chosen by name are stashed as well)
+  const asked = useMemo(() => (d.files ? new Set(d.files) : null), [d.files]);
   const [keep, setKeep] = useState(false);
   const [only, setOnly] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -44,15 +46,18 @@ export function StashDialog({ d, onClose }: { d: D<"stash">; onClose: () => void
   const untrackedFiles = entries.filter((e) => e.kind === "untracked");
   const ticked = useMemo(() => includedFiles(entries, wt.sel), [entries, wt.sel]);
   const partial = ticked.filter((e) => fileCheck(e.path, wt.sel) === "some");
-  const all = ticked.length > 0 && ticked.length === changed.length + (untracked ? untrackedFiles.length : 0);
-  const nothing = !!status && !changed.length && !(untracked && untrackedFiles.length);
+  const could = [...changed, ...(untracked ? untrackedFiles : [])];
+  const all = ticked.length > 0 && could.every((e) => ticked.includes(e));
+  const chosen = asked ? entries.filter((e) => asked.has(e.path)) : only ? ticked.filter((e) => untracked || e.kind !== "untracked") : null;
+  const nothing = !!status && (chosen && asked ? !chosen.length : !could.length);
   const onlyWhy = !ticked.length ? t("更改列表里没有勾选任何文件") : all ? t("所有更改都勾选了，不用再限制") : undefined;
-  const paths = only ? ticked.filter((e) => untracked || e.kind !== "untracked").map((e) => e.path) : null;
+  // (a rename is one change of two paths: half of it would leave the old name deleted)
+  const paths = chosen?.flatMap((e) => (e.from ? [e.path, e.from] : [e.path])) ?? null;
   const submit = async () => {
     if (busy || nothing) return;
     setBusy(true);
     onClose();
-    await stashPush(d.path, { message: message.trim() || null, include_untracked: untracked, keep_index: keep, paths });
+    await stashPush(d.path, { message: message.trim() || null, include_untracked: asked ? !!chosen?.some((e) => e.kind === "untracked") : untracked, keep_index: keep, paths }, chosen?.length);
   };
   return (
     <Modal
@@ -63,7 +68,7 @@ export function StashDialog({ d, onClose }: { d: D<"stash">; onClose: () => void
         <>
           <span className="flex-1" />
           <Button onClick={onClose}>{t("取消")}</Button>
-          <Button variant="primary" data-primary data-testid="stash-ok" busy={busy} disabled={nothing || (only && !paths?.length)} why={nothing ? t("没有可储藏的更改") : only ? t("没有可储藏的文件") : undefined} onClick={() => void submit()}>
+          <Button variant="primary" data-primary data-testid="stash-ok" busy={busy} disabled={!status || nothing || (!!chosen && !chosen.length)} why={nothing ? t("没有可储藏的更改") : only ? t("没有可储藏的文件") : undefined} onClick={() => void submit()}>
             {t("储藏")}
           </Button>
         </>
@@ -82,15 +87,27 @@ export function StashDialog({ d, onClose }: { d: D<"stash">; onClose: () => void
           </label>
           <TextInput id="stash-msg" autoFocus data-testid="stash-message" placeholder={t("可以留空，留空时 git 用当前提交的消息")} value={message} onChange={(e) => setMessage(e.target.value)} />
         </div>
+        {asked && chosen && (
+          <div data-testid="stash-files">
+            <div className="mb-1 text-[13px]">{t("只储藏这 {n} 个文件的更改：", { n: chosen.length })}</div>
+            <ul className="m-0 max-h-[130px] list-none space-y-0.5 overflow-auto rounded-lg border border-line bg-panel2 p-2 font-mono text-[12px]">
+              {chosen.map((e) => (
+                <li key={e.path} className="truncate" title={e.from ? `${e.from} → ${e.path}` : e.path}>
+                  {e.path}
+                </li>
+              ))}
+            </ul>
+          </div>
+        )}
         <div className="space-y-2">
-          <Check id="stash-u" testid="stash-untracked" checked={untracked} onChange={setUntracked}>{tr("包含未跟踪的文件{p0}", { p0: untrackedFiles.length ? <span className="text-faint">{tr("（{untrackedFilesCount} 个）", { untrackedFilesCount: untrackedFiles.length })}</span> : null })}</Check>
+          {!asked && <Check id="stash-u" testid="stash-untracked" checked={untracked} onChange={setUntracked}>{tr("包含未跟踪的文件{p0}", { p0: untrackedFiles.length ? <span className="text-faint">{tr("（{untrackedFilesCount} 个）", { untrackedFilesCount: untrackedFiles.length })}</span> : null })}</Check>}
           <Check id="stash-k" testid="stash-keep" checked={keep} onChange={setKeep}>{tr("保留暂存区{span}", { span: <span className="text-faint">{t("（--keep-index：已暂存的更改留在原处，也进储藏）")}</span> })}</Check>
-          <Check id="stash-o" testid="stash-only" checked={only} onChange={setOnly} disabled={!!onlyWhy} why={onlyWhy}>{tr("只储藏勾选的文件{span}", { span: <span className="text-faint">{ticked.length ? t("（{tickedCount} 个）", { tickedCount: ticked.length }) : ""}</span> })}</Check>
+          {!asked && <Check id="stash-o" testid="stash-only" checked={only} onChange={setOnly} disabled={!!onlyWhy} why={onlyWhy}>{tr("只储藏勾选的文件{span}", { span: <span className="text-faint">{ticked.length ? t("（{tickedCount} 个）", { tickedCount: ticked.length }) : ""}</span> })}</Check>}
           {only && partial.length > 0 && (
             <p className="m-0 flex items-start gap-1.5 pl-5 text-[12px] leading-5 text-muted" data-testid="stash-partial">{tr("{info}{p1} 只勾选了部分块，储藏时按整个文件处理。", { info: <Info size={12} className="mt-1 shrink-0" aria-hidden />, p1: partial.map((e) => e.path).slice(0, 3).join(sep()) })}</p>
           )}
         </div>
-        {nothing && (
+        {nothing && !asked && (
           <p className="m-0 text-[12px] text-muted" data-testid="stash-nothing">{tr("没有可储藏的更改。{p0}", { p0: untrackedFiles.length ? t("勾选「包含未跟踪的文件」可以储藏未跟踪的文件。") : "" })}</p>
         )}
         {running.length > 0 && (

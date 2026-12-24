@@ -112,12 +112,15 @@ export function DeleteEnvDialog({ envId }: { envId: string }) {
   if (!env || !projectId) return null;
   const own = env.members.filter((m) => m.worktree);
   const close = () => setDeleteEnv(null);
+  // (the Git page may be on one of its worktrees while another environment is open)
+  const onGitPage = () => {
+    const git = useStore.getState().gitPage?.path;
+    return !!git && own.some((m) => samePath(m.worktree!, git));
+  };
   const go = async (open: boolean) => {
     setBusy(true);
     setError(null);
-    // (the Git page may be on one of its worktrees while another environment is open)
-    const git = useStore.getState().gitPage?.path;
-    const onGit = !!git && own.some((m) => samePath(m.worktree!, git));
+    const onGit = onGitPage();
     try {
       await api.deleteEnv(projectId, env.id, remove);
       // only what went away is left: the page of another environment stays
@@ -136,7 +139,7 @@ export function DeleteEnvDialog({ envId }: { envId: string }) {
   };
   const start = () => {
     const open = useStore.getState().selectedEnv === env.id;
-    if (open) guard(() => void go(true));
+    if (open || onGitPage()) guard(() => void go(open));
     else void go(false);
   };
   return (

@@ -2377,6 +2377,7 @@ async function handle(cmd: string, a: Record<string, unknown>): Promise<unknown>
       return { count: services.length, services };
     }
     case "quit_app":
+    case "set_unsaved":
       return null;
     default:
       throw ZE(`演示模式不支持命令 ${cmd}`, `The demo doesn't support the command ${cmd}`);

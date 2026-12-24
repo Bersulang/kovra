@@ -6,6 +6,7 @@ import { confirmRestart, notifyDeps, openCompare, refreshAll, restartedText } fr
 import { checkoutCommit, newBranchHere } from "./gitlogactions";
 import { doneText, buildRequest, type Row } from "./gitrebase";
 import { tagDeleteDone } from "./gittags";
+import { localChanges } from "./gitkept";
 import { newOpId, useGitUi, withOp } from "./gitstore";
 import { useStore } from "./store";
 import type { GitRebasePlan } from "./types";
@@ -31,20 +32,20 @@ export async function runRebase(path: string, plan: GitRebasePlan, rows: Row[], 
     const res = await withOp(path, t("正在变基…"), (id) => api.gitRebase(pid, path, req, id));
     const o = res.outcome;
     if (o.status === "edit") {
-      s.notify(t("{doneText}{p1}。改完在页顶的状态条里继续", { doneText: doneText(o, o.branch), p1: res.held?.length ? t("；{p0} 保持停止，变基结束后再启动", { p0: res.held.join(sep()) }) : "" }), "info", undefined, { output: o.output, life: 12_000 });
+      s.notify(t("{doneText}{p1}。改完在页顶的状态条里继续", { doneText: doneText(o, o.branch), p1: res.held?.length ? t("；{p0} 保持停止，变基结束后再启动", { p0: res.held.join(sep()) }) : "" }) + localChanges(path, o, "", true).note, "info", undefined, { output: o.output, life: 12_000 });
       refreshAll();
       return true;
     }
     if (o.status !== "ok") {
-      s.notify(t("{doneText}。在上方的状态条里解决冲突后继续，或中止变基{restartedText}", { doneText: doneText(o, o.branch), restartedText: restartedText(res.restarted) }), "error", undefined, { output: o.output, life: 12_000 });
+      s.notify(t("{doneText}。在上方的状态条里解决冲突后继续，或中止变基{restartedText}", { doneText: doneText(o, o.branch), restartedText: restartedText(res.restarted) }) + localChanges(path, o, "", true).note, "error", undefined, { output: o.output, life: 12_000 });
       refreshAll();
       return true;
     }
-    const stashNote = o.stash_conflict ? t("。本地更改恢复时有冲突：储藏保留着，冲突的文件在更改列表里") : o.stashed ? t("；本地更改已先储藏、变基后恢复") : "";
-    s.notify(`${doneText(o, o.branch)}${stashNote}${restartedText(res.restarted)}`, o.stash_conflict ? "error" : "info", undefined, {
+    const local = localChanges(path, o, t("；本地更改已先储藏、变基后恢复"));
+    s.notify(`${doneText(o, o.branch)}${local.note}${restartedText(res.restarted)}`, local.kept ? "error" : "info", undefined, {
       output: o.output,
       life: 14_000,
-      actions: o.head ? [{ label: t("撤销"), primary: true, fn: () => void undoRebase(path, o.orig, o.head!) }] : undefined,
+      actions: [...local.actions, ...(o.head ? [{ label: t("撤销"), primary: !local.actions.length, fn: () => void undoRebase(path, o.orig, o.head!) }] : [])],
     });
     notifyDeps(res.deps);
     refreshAll();
