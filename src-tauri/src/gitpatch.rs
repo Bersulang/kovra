@@ -564,12 +564,13 @@ pub fn check_versions(dir: &str, rev: &str, files: &[VersionFile]) -> Result<Str
 
 /// Write the version of `rev` into each file (the worktree only; nothing is staged or committed).
 pub fn get_versions(dir: &str, rev: &str, files: &[VersionFile]) -> Result<VersionsOutcome, String> {
-    check_versions(dir, rev, files)?;
+    // (resolved once: a branch can move between two files)
+    let full = check_versions(dir, rev, files)?;
     let names: Vec<String> = files.iter().map(|f| f.file.clone()).collect();
     let before = snapshot_before(dir, &names);
     let mut were_dirty = vec![];
     for f in files {
-        let o = crate::gitfile::restore_version(dir, &f.file, rev, &f.rev_path)?;
+        let o = crate::gitfile::restore_version(dir, &f.file, &full, &f.rev_path)?;
         if o.was_dirty {
             were_dirty.push(f.file.clone());
         }
