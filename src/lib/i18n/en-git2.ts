@@ -22,8 +22,6 @@ export const enGit2 = {
   "\n\n这个文件现在有没提交的更改，它们会被覆盖（完成后的通知里可以撤销）。": "\n\nThe file has uncommitted changes; they will be overwritten (the notification afterwards can undo it).",
   "\n\n更改会出现在更改列表里，不会自动提交。": "\n\nThe change shows up in the changes list and isn't committed.",
   "获取这个版本": "Get This Revision",
-  "已把 {p0} 恢复成 {shortHash} 的版本{p2}，更改在更改列表里，没有提交": "Restored {p0} to its version from {shortHash}{p2}. The change is in the changes list, not committed",
-  "（原来没提交的更改已被覆盖）": " (its uncommitted changes were overwritten)",
   "查看更改": "Show Changes",
   "只能对单个版本使用（现在选了 {pickedCount} 个）": "Works on one revision only ({pickedCount} selected)",
   "显示这个提交的全部更改": "Show All Changes of This Commit",
