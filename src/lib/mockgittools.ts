@@ -65,6 +65,8 @@ interface Snap {
   path: string;
   files: Record<string, { head: string | null; index: string | null; wt: string | null; conflict?: boolean; renameFrom?: string } | undefined>;
   after: Record<string, string | null>;
+  /** what a restore took off the shelf */
+  shelf?: ShelfStored;
 }
 const snaps = new Map<string, Snap>();
 let snapSeq = 1;
@@ -99,6 +101,15 @@ function undo(path: string, id: string): number {
   for (const [p, f] of Object.entries(s.files)) {
     if (f) w.files[p] = { ...f };
     else delete w.files[p];
+  }
+  if (s.shelf) {
+    const taken = s.shelf;
+    const cur = listOf(path).find((x) => x.item.id === taken.item.id);
+    if (cur) {
+      cur.item.files.push(...taken.item.files.filter((f) => !cur.data[f.path]));
+      cur.data = { ...taken.data, ...cur.data };
+    } else listOf(path).unshift(taken);
+    trash.set(norm(path), trashOf(path).filter((x) => x.item.id !== taken.item.id));
   }
   snaps.delete(id);
   return Object.keys(s.files).length;
@@ -263,6 +274,7 @@ function shelfRestore(ctx: GitWorkCtx, id: string, pick: string[] | null, keep: 
   const all = paths.length === st.item.files.length;
   let deleted = false;
   if (!keep) {
+    snap.shelf = { item: { ...st.item, files: st.item.files.filter((f) => paths.includes(f.path)) }, data: Object.fromEntries(paths.map((p) => [p, st.data[p]])) };
     if (all) {
       listOf(ctx.path).splice(listOf(ctx.path).indexOf(st), 1);
       trashOf(ctx.path).unshift(st);

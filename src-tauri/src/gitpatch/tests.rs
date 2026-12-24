@@ -70,12 +70,12 @@ diff --git a/old name.txt b/new name.txt\nsimilarity index 90%\nrename from old 
 diff --git a/img.png b/img.png\nindex 1..2 100644\nGIT binary patch\nliteral 0\nHcmV?d00001\n\n\
 diff --git a/gone.txt b/gone.txt\ndeleted file mode 100644\nindex 1..0\n--- a/gone.txt\n+++ /dev/null\n@@ -1 +0,0 @@\n-x\n\
 diff --git \"a/\\344\\270\\255.txt\" \"b/\\344\\270\\255.txt\"\nnew file mode 100644\n--- /dev/null\n+++ \"b/\\344\\270\\255.txt\"\n@@ -0,0 +1 @@\n+z\n";
-    let s = split_patch(text);
+    let s = split_patch(text.as_bytes());
     let names: Vec<(&str, Option<&str>)> = s.iter().map(|x| (x.path.as_str(), x.from.as_deref())).collect();
     assert_eq!(names, vec![("x.txt", None), ("new name.txt", Some("old name.txt")), ("img.png", None), ("gone.txt", None), ("中.txt", None)]);
-    assert!(s[0].text.starts_with("diff --git a/x.txt") && s[0].text.ends_with("+b\n"));
+    assert!(s[0].text.starts_with(b"diff --git a/x.txt") && s[0].text.ends_with(b"+b\n"));
     assert_eq!(s.iter().map(|x| x.text.len()).sum::<usize>(), text.len());
-    assert!(split_patch("no diff here\n").is_empty());
+    assert!(split_patch(b"no diff here\n").is_empty());
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -101,27 +101,27 @@ fn apply_goes_exact_then_fuzzy_then_three_way_and_says_why_it_fails() {
     let patch = diff_of(p, &["HEAD"]);
     assert!(g(p, &["checkout", "--", "f.txt"]));
     // exact
-    let o = apply(&d(p), &patch, &ApplyOpts::default()).unwrap();
+    let o = apply(&d(p), patch.as_bytes(), &ApplyOpts::default()).unwrap();
     assert_eq!((o.status.as_str(), o.method.as_str()), ("ok", "exact"));
     assert_eq!(read_file(p, "f.txt"), changed);
     // already applied: fails and says so
-    let e = apply(&d(p), &patch, &ApplyOpts::default()).unwrap_err();
+    let e = apply(&d(p), patch.as_bytes(), &ApplyOpts::default()).unwrap_err();
     assert!(e.contains("f.txt"), "{e}");
     // reverse
-    let o = apply(&d(p), &patch, &ApplyOpts { reverse: true, ..Default::default() }).unwrap();
+    let o = apply(&d(p), patch.as_bytes(), &ApplyOpts { reverse: true, ..Default::default() }).unwrap();
     assert_eq!(o.method, "exact");
     assert_eq!(read_file(p, "f.txt"), base);
     // a line two below changed (inside the 3 lines of context): exact fails, the fuzz copes
     write(p, "f.txt", &base.replace("l12\n", "twelve\n"));
-    let o = apply(&d(p), &patch, &ApplyOpts::default()).unwrap();
+    let o = apply(&d(p), patch.as_bytes(), &ApplyOpts::default()).unwrap();
     assert_eq!(o.method, "fuzz");
     assert_eq!(read_file(p, "f.txt"), base.replace("l12\n", "twelve\n").replace("l10\n", "ten\n"));
     // the same line changed differently: no clean way; without 3way the error names the file
     write(p, "f.txt", &base.replace("l10\n", "other\n"));
-    assert!(apply(&d(p), &patch, &ApplyOpts::default()).is_err());
+    assert!(apply(&d(p), patch.as_bytes(), &ApplyOpts::default()).is_err());
     assert_eq!(read_file(p, "f.txt"), base.replace("l10\n", "other\n"), "a refused patch leaves the file alone");
     // empty
-    assert!(apply(&d(p), "  \n", &ApplyOpts::default()).unwrap_err().contains("空"));
+    assert!(apply(&d(p), b"  \n", &ApplyOpts::default()).unwrap_err().contains("空"));
 }
 
 #[test]
@@ -135,7 +135,7 @@ fn a_three_way_apply_leaves_conflicts_for_the_conflict_list() {
     assert!(g(p, &["checkout", "--", "f.txt"]));
     // the file in the worktree was committed differently since: the patch (made against `base`) conflicts in the same line
     commit(p, "f.txt", &base.replace("l5\n", "theirs\n"), "other");
-    let o = apply(&d(p), &patch, &ApplyOpts { three_way: true, ..Default::default() }).unwrap();
+    let o = apply(&d(p), patch.as_bytes(), &ApplyOpts { three_way: true, ..Default::default() }).unwrap();
     assert_eq!((o.status.as_str(), o.method.as_str()), ("conflict", "3way"));
     assert_eq!(o.conflicted, vec!["f.txt"]);
     let t = read_file(p, "f.txt");
@@ -156,13 +156,13 @@ fn pick_and_revert_apply_the_changes_of_a_commit_to_the_selected_files_only() {
     let c1 = commit(p, "a.txt", "a2\n", "change a, add b");
     let dir = d(p);
     // revert a.txt of c1 in the worktree: the commit is not touched, b.txt stays
-    let o = apply_changes(&dir, &ChangesRequest { rev: c1.clone(), files: vec!["a.txt".into()], mode: "revert".into() }).unwrap();
+    let o = apply_changes(&dir, &ChangesRequest { from: None, rev: c1.clone(), files: vec!["a.txt".into()], mode: "revert".into() }).unwrap();
     assert_eq!(o.status, "ok");
     assert_eq!(read_file(p, "a.txt"), "a1\n");
     assert_eq!(read_file(p, "b.txt"), "b1\n");
     assert_eq!(gs(p, &["rev-parse", "HEAD"]), c1, "nothing is committed");
     // and pick it back
-    let o = apply_changes(&dir, &ChangesRequest { rev: c1.clone(), files: vec!["a.txt".into()], mode: "pick".into() }).unwrap();
+    let o = apply_changes(&dir, &ChangesRequest { from: None, rev: c1.clone(), files: vec!["a.txt".into()], mode: "pick".into() }).unwrap();
     assert_eq!(o.status, "ok");
     assert_eq!(read_file(p, "a.txt"), "a2
 ");
@@ -172,11 +172,11 @@ fn pick_and_revert_apply_the_changes_of_a_commit_to_the_selected_files_only() {
     assert!(g(p, &["commit", "-q", "-m", "z"]));
     let _ = root;
     // a file the commit did not touch, an unknown commit, an unsafe path
-    let e = apply_changes(&dir, &ChangesRequest { rev: c1.clone(), files: vec!["z.txt".into()], mode: "pick".into() }).unwrap_err();
+    let e = apply_changes(&dir, &ChangesRequest { from: None, rev: c1.clone(), files: vec!["z.txt".into()], mode: "pick".into() }).unwrap_err();
     assert!(e.contains("没有更改"), "{e}");
-    assert!(apply_changes(&dir, &ChangesRequest { rev: "nope".into(), files: vec!["a.txt".into()], mode: "pick".into() }).is_err());
-    assert!(apply_changes(&dir, &ChangesRequest { rev: c1.clone(), files: vec!["../x".into()], mode: "pick".into() }).is_err());
-    assert!(apply_changes(&dir, &ChangesRequest { rev: c1, files: vec![], mode: "pick".into() }).is_err());
+    assert!(apply_changes(&dir, &ChangesRequest { from: None, rev: "nope".into(), files: vec!["a.txt".into()], mode: "pick".into() }).is_err());
+    assert!(apply_changes(&dir, &ChangesRequest { from: None, rev: c1.clone(), files: vec!["../x".into()], mode: "pick".into() }).is_err());
+    assert!(apply_changes(&dir, &ChangesRequest { from: None, rev: c1, files: vec![], mode: "pick".into() }).is_err());
 }
 
 #[test]
@@ -186,7 +186,7 @@ fn reverting_the_addition_of_a_file_in_the_root_commit_deletes_it_and_undo_bring
     let root = commit(p, "a.txt", "a1\n", "root");
     commit(p, "b.txt", "b\n", "b");
     let dir = d(p);
-    let o = apply_changes(&dir, &ChangesRequest { rev: root.clone(), files: vec!["a.txt".into()], mode: "revert".into() }).unwrap();
+    let o = apply_changes(&dir, &ChangesRequest { from: None, rev: root.clone(), files: vec!["a.txt".into()], mode: "revert".into() }).unwrap();
     assert_eq!(o.status, "ok");
     assert!(!p.join("a.txt").exists());
     let id = o.undo_id.clone().expect("undo");
@@ -197,9 +197,10 @@ fn reverting_the_addition_of_a_file_in_the_root_commit_deletes_it_and_undo_bring
     assert_eq!(undo(&dir, &id).unwrap(), 1);
     assert_eq!(read_file(p, "a.txt"), "a1\n");
     assert!(undo(&dir, &id).is_err(), "an undo is used once");
-    // picking the file into a worktree that has it already: nothing to apply
-    let e = apply_changes(&dir, &ChangesRequest { rev: root, files: vec!["a.txt".into()], mode: "pick".into() });
-    assert!(e.is_err());
+    // picking the file into a worktree that has it already: nothing changes
+    let o = apply_changes(&dir, &ChangesRequest { from: None, rev: root, files: vec!["a.txt".into()], mode: "pick".into() }).unwrap();
+    assert!(o.status == "ok" && o.undo_id.is_none());
+    assert_eq!(read_file(p, "a.txt"), "a1\n");
 }
 
 #[test]
@@ -216,7 +217,7 @@ fn a_pick_over_local_changes_conflicts_and_undo_puts_file_and_index_back() {
     let before = read_file(p, "f.txt");
     let dir = d(p);
     // the file differs from the index: plain apply fails (same line), 3way refuses a file that does not match the index
-    let r1 = apply_changes(&dir, &ChangesRequest { rev: c.clone(), files: vec!["f.txt".into()], mode: "pick".into() });
+    let r1 = apply_changes(&dir, &ChangesRequest { from: None, rev: c.clone(), files: vec!["f.txt".into()], mode: "pick".into() });
     match r1 {
         Ok(o) => {
             assert_eq!(o.status, "conflict");
@@ -426,4 +427,71 @@ fn save_text_refuses_what_is_not_a_plain_target() {
     assert!(save_text(&t.path().to_string_lossy(), "x").unwrap_err().contains("文件夹"));
     assert!(save_text(&t.path().join("nope").join("a.patch").to_string_lossy(), "x").unwrap_err().contains("不存在"));
     assert!(save_text(&t.path().join(".git").join("a.patch").to_string_lossy(), "x").is_err());
+}
+
+// ---------------------------------------------------------------------------------------------
+// several commits as one
+// ---------------------------------------------------------------------------------------------
+
+fn changes(from: &str, rev: &str, files: &[&str], mode: &str) -> ChangesRequest {
+    ChangesRequest { rev: rev.into(), from: Some(from.into()), files: files.iter().map(|f| f.to_string()).collect(), mode: mode.into() }
+}
+
+// ---------------------------------------------------------------------------------------------
+// files that are not UTF-8
+// ---------------------------------------------------------------------------------------------
+
+/// Text in GBK: `中文` + `n`.
+fn gbk(n: usize, edit: Option<usize>) -> Vec<u8> {
+    let mut v = vec![];
+    for i in 1..=n {
+        v.extend_from_slice(&[0xd6, 0xd0, 0xce, 0xc4]);
+        v.extend_from_slice(format!(" {i}{}\n", if edit == Some(i) { " \u{fffd}" } else { "" }).as_bytes());
+    }
+    v
+}
+
+#[test]
+fn a_patch_survives_the_way_to_the_window_and_back() {
+    let all: Vec<u8> = (0..=255u8).chain([0xd6, 0xd0, b'\n']).chain("中文 ✓ \u{fffd}".bytes()).chain("\u{10fe00}\u{10fe7f}".bytes()).collect();
+    let text = to_text(&all);
+    assert_eq!(to_bytes(&text), all);
+    assert!(text.contains("中文 ✓ \u{fffd}"));
+    assert_eq!(to_text(b"plain"), "plain");
+}
+
+#[test]
+fn a_file_that_is_not_utf_8_is_exported_picked_and_reverted_byte_for_byte() {
+    let Some(r) = repo() else { return };
+    let p = r.path();
+    let dir = d(p);
+    std::fs::write(p.join("g.txt"), gbk(12, None)).unwrap();
+    assert!(g(p, &["add", "-A"]) && g(p, &["commit", "-q", "-m", "base"]));
+    std::fs::write(p.join("g.txt"), gbk(12, Some(6))).unwrap();
+    // to a file and back in, as the dialogs do it
+    let t = create_patch(&dir, &[PatchSel { path: "g.txt".into(), from: None, patch: None, untracked: false }]).unwrap();
+    let out = p.join("..").join(format!("{}.patch", p.file_name().unwrap().to_string_lossy()));
+    save_text(&out.to_string_lossy(), &t.text).unwrap();
+    let written = std::fs::read(&out).unwrap();
+    let text = read_text(&out.to_string_lossy()).unwrap();
+    std::fs::remove_file(&out).unwrap();
+    assert!(contains(&written, &gbk(12, Some(6))[..4]), "the file has the bytes of the source");
+    assert!(g(p, &["commit", "-qam", "edit"]));
+    let edit = gs(p, &["rev-parse", "HEAD"]);
+    assert!(g(p, &["reset", "-q", "--hard", "HEAD~1"]));
+    assert!(check_patch(&dir, &text).unwrap().clean);
+    apply_patch(&dir, &PatchApplyRequest { text, three_way: true, index: false, as_commits: false }).unwrap();
+    assert_eq!(std::fs::read(p.join("g.txt")).unwrap(), gbk(12, Some(6)));
+    assert!(g(p, &["reset", "-q", "--hard"]));
+    // pick and revert
+    let q = |mode: &str| apply_changes(&dir, &ChangesRequest { from: None, rev: edit.clone(), files: vec!["g.txt".into()], mode: mode.into() }).unwrap();
+    q("pick");
+    assert_eq!(std::fs::read(p.join("g.txt")).unwrap(), gbk(12, Some(6)));
+    q("revert");
+    assert_eq!(std::fs::read(p.join("g.txt")).unwrap(), gbk(12, None));
+    // as a commit
+    let mail = commit_patches(&dir, &[edit]).unwrap().remove(0).text;
+    assert!(g(p, &["reset", "-q", "--hard"]));
+    apply_patch(&dir, &PatchApplyRequest { text: mail, three_way: true, index: false, as_commits: true }).unwrap();
+    assert_eq!(std::fs::read(p.join("g.txt")).unwrap(), gbk(12, Some(6)));
 }

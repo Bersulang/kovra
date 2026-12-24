@@ -328,3 +328,281 @@ fn every_worktree_of_the_repository_sees_the_same_shelf() {
     assert_eq!(std::fs::read_to_string(w.join("a.txt")).unwrap(), "from main\n");
     assert!(list(&d(p)).unwrap().is_empty());
 }
+
+// ---------------------------------------------------------------------------------------------
+// nothing gets lost
+// ---------------------------------------------------------------------------------------------
+
+/// Makes `file` impossible to replace or delete while the value lives.
+struct InUse {
+    #[cfg(windows)]
+    _file: std::fs::File,
+    #[cfg(unix)]
+    dir: PathBuf,
+}
+
+impl InUse {
+    fn new(file: &Path) -> Self {
+        #[cfg(windows)]
+        {
+            use std::os::windows::fs::OpenOptionsExt;
+            // (read and write are shared, deleting is not)
+            InUse { _file: std::fs::OpenOptions::new().read(true).share_mode(3).open(file).unwrap() }
+        }
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let dir = file.parent().unwrap().to_path_buf();
+            std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o555)).unwrap();
+            InUse { dir }
+        }
+    }
+}
+
+#[cfg(unix)]
+impl Drop for InUse {
+    fn drop(&mut self) {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = std::fs::set_permissions(&self.dir, std::fs::Permissions::from_mode(0o755));
+    }
+}
+
+#[test]
+fn a_file_in_use_stays_and_everything_is_in_a_listed_item() {
+    let Some(r) = repo() else { return };
+    let p = r.path();
+    commit(p, "a.txt", "a\n", "base");
+    commit(p, "held/tracked.db", "t\n", "db");
+    write(p, "a.txt", "my work\n");
+    write(p, "held/tracked.db", "t2\n");
+    write(p, "held/dev.db", "data\n");
+    write(p, "new.txt", "new\n");
+    let req = ShelfRequest { name: "work".into(), files: vec![sel("a.txt", "modified"), sel("held/tracked.db", "modified"), sel("held/dev.db", "untracked"), sel("new.txt", "untracked")] };
+    let e = {
+        let _t = InUse::new(&p.join("held/tracked.db"));
+        #[cfg(windows)]
+        let _u = InUse::new(&p.join("held/dev.db"));
+        create(&d(p), &req).unwrap_err()
+    };
+    assert!(e.contains("「work」") && e.contains("held/tracked.db") && e.contains("held/dev.db"), "{e}");
+    assert!(!e.contains("a.txt") && !e.contains("new.txt"), "only what is still there: {e}");
+    let items = list(&d(p)).unwrap();
+    assert_eq!(items[0].files.len(), 4, "the item has all of them");
+    // the others left the worktree, the ones in use kept their content
+    assert_eq!(bytes(p, "a.txt"), b"a\n");
+    assert!(!p.join("new.txt").exists());
+    assert_eq!((bytes(p, "held/tracked.db"), bytes(p, "held/dev.db")), (b"t2\n".to_vec(), b"data\n".to_vec()));
+    // and come back
+    let o = restore(&d(p), &items[0].id, Some(vec!["a.txt".into(), "new.txt".into()]), false).unwrap();
+    assert_eq!(o.status, "ok");
+    assert_eq!((bytes(p, "a.txt"), bytes(p, "new.txt")), (b"my work\n".to_vec(), b"new\n".to_vec()));
+}
+
+#[test]
+fn an_item_that_cannot_be_saved_leaves_the_worktree_alone() {
+    let Some(r) = repo() else { return };
+    let p = r.path();
+    commit(p, "a.txt", "a\n", "base");
+    write(p, "a.txt", "my work\n");
+    std::fs::write(shelf_dir(&d(p)).unwrap(), "in the way").unwrap();
+    assert!(create(&d(p), &ShelfRequest { name: "n".into(), files: vec![sel("a.txt", "modified")] }).is_err());
+    assert_eq!(bytes(p, "a.txt"), b"my work\n");
+}
+
+#[test]
+fn an_item_that_never_got_its_name_is_listed_again() {
+    let Some(r) = repo() else { return };
+    let p = r.path();
+    commit(p, "a.txt", "a\n", "base");
+    write(p, "a.txt", "my work\n");
+    let item = create(&d(p), &ShelfRequest { name: "n".into(), files: vec![sel("a.txt", "modified")] }).unwrap();
+    let root = shelf_dir(&d(p)).unwrap();
+    let hidden = root.join(format!(".{}.tmp", item.id));
+    std::fs::rename(root.join(&item.id), &hidden).unwrap();
+    // one that is being written right now is left alone
+    assert!(list(&d(p)).unwrap().is_empty() && hidden.exists());
+    let mut meta = load_meta(&hidden).unwrap();
+    meta.time -= LEFTOVER_MS + 1000;
+    save_meta(&hidden, &meta).unwrap();
+    // without a patch there is nothing to list
+    std::fs::rename(hidden.join("patch.diff"), root.join("aside")).unwrap();
+    assert!(list(&d(p)).unwrap().is_empty() && hidden.exists());
+    std::fs::rename(root.join("aside"), hidden.join("patch.diff")).unwrap();
+    assert_eq!(list(&d(p)).unwrap()[0].id, item.id);
+    assert_eq!(restore(&d(p), &item.id, None, false).unwrap().status, "ok");
+    assert_eq!(bytes(p, "a.txt"), b"my work\n");
+}
+
+/// Lines in GBK, `edit` changed.
+fn gbk(n: usize, edit: Option<usize>) -> Vec<u8> {
+    (1..=n).flat_map(|i| [&[0xd6, 0xd0, 0xce, 0xc4][..], format!(" {i}").as_bytes(), if edit == Some(i) { &[0xb8, 0xc4][..] } else { &[] }, b"\n"].concat()).collect()
+}
+
+#[test]
+fn files_in_other_encodings_come_back_byte_for_byte_and_only_as_a_whole() {
+    let Some(r) = repo() else { return };
+    let p = r.path();
+    let dir = d(p);
+    let utf16 = |t: &str| -> Vec<u8> { [0xff, 0xfe].into_iter().chain(t.encode_utf16().flat_map(u16::to_le_bytes)).collect() };
+    // GBK in the lines around the change and in the changed one, GBK in the changed line only, Latin-1, UTF-16
+    let files: Vec<(&str, Vec<u8>, Vec<u8>)> = vec![
+        ("gbk.txt", gbk(12, None), gbk(12, Some(6))),
+        ("mixed.txt", lines(12, "l").into_bytes(), [lines(12, "l").into_bytes(), vec![0xd6, 0xd0, b'\r', b'\n']].concat()),
+        ("latin.txt", vec![b'a', 0xe9, b'\n', b'b', b'\n'], vec![b'a', 0xe9, b'\n', 0xfc, b'\n']),
+        ("wide.txt", utf16("一\r\n二\r\n"), utf16("一\r\n二二\r\n")),
+    ];
+    for (f, old, _) in &files {
+        std::fs::write(p.join(f), old).unwrap();
+    }
+    assert!(g(p, &["add", "-A"]) && g(p, &["commit", "-q", "-m", "base"]));
+    for (f, _, new) in &files {
+        std::fs::write(p.join(f), new).unwrap();
+    }
+    std::fs::write(p.join("fresh.txt"), gbk(3, None)).unwrap();
+    let mut sels: Vec<ShelfSel> = files.iter().map(|(f, _, _)| sel(f, "modified")).collect();
+    sels.push(sel("fresh.txt", "untracked"));
+    let item = create(&dir, &ShelfRequest { name: "n".into(), files: sels }).unwrap();
+    for (f, old, _) in &files {
+        assert_eq!(&bytes(p, f), old, "{f}");
+    }
+    assert!(diff(&dir, &item.id, "gbk.txt").unwrap().binary);
+    let o = restore(&dir, &item.id, None, false).unwrap();
+    assert_eq!((o.status.as_str(), o.method.as_str()), ("ok", "exact"));
+    for (f, _, new) in &files {
+        assert_eq!(&bytes(p, f), new, "{f}");
+    }
+    assert_eq!(bytes(p, "fresh.txt"), gbk(3, None));
+    // some blocks of such a file: refused before anything is touched
+    let (a, b) = split_hunks(p, "gbk.txt", &[0]);
+    let e = create(&dir, &ShelfRequest { name: "n".into(), files: vec![ShelfSel { patch: Some(a), keep: Some(b), ..sel("gbk.txt", "modified") }] }).unwrap_err();
+    assert!(e.contains("gbk.txt") && e.contains("UTF-8"), "{e}");
+    assert_eq!(bytes(p, "gbk.txt"), gbk(12, Some(6)));
+    assert!(list(&dir).unwrap().is_empty());
+}
+
+#[test]
+fn the_undo_of_a_restore_brings_the_item_back_too() {
+    let Some(r) = repo() else { return };
+    let p = r.path();
+    let dir = d(p);
+    commit(p, "a.txt", "a\n", "base");
+    commit(p, "b.txt", "b\n", "b");
+    write(p, "a.txt", "a2\n");
+    write(p, "b.txt", "b2\n");
+    write(p, "n.txt", "n\n");
+    let names = |i: &ShelfItem| {
+        let mut v: Vec<String> = i.files.iter().map(|f| f.path.clone()).collect();
+        v.sort();
+        v
+    };
+    let id = create(&dir, &ShelfRequest { name: "work".into(), files: vec![sel("a.txt", "modified"), sel("b.txt", "modified"), sel("n.txt", "untracked")] }).unwrap().id;
+    // all of it
+    let o = restore(&dir, &id, None, false).unwrap();
+    assert!(o.deleted && list(&dir).unwrap().is_empty());
+    gitpatch::undo(&dir, &o.undo_id.unwrap()).unwrap();
+    assert!(clean(p));
+    assert_eq!(names(&list(&dir).unwrap()[0]), ["a.txt", "b.txt", "n.txt"]);
+    // a part, and then another part: undone in the same order, so the item is not what each of them left
+    let one = restore(&dir, &id, Some(vec!["b.txt".into()]), false).unwrap();
+    let two = restore(&dir, &id, Some(vec!["n.txt".into()]), false).unwrap();
+    assert_eq!(names(&list(&dir).unwrap()[0]), ["a.txt"]);
+    gitpatch::undo(&dir, &one.undo_id.unwrap()).unwrap();
+    assert_eq!(names(&list(&dir).unwrap()[0]), ["a.txt", "b.txt"]);
+    gitpatch::undo(&dir, &two.undo_id.unwrap()).unwrap();
+    assert!(clean(p));
+    let l = list(&dir).unwrap();
+    assert_eq!((l.len(), names(&l[0]), l[0].name.as_str()), (1, vec!["a.txt".to_string(), "b.txt".into(), "n.txt".into()], "work"));
+    // a part, while the rest is deleted from the shelf: it comes back as an item of its own
+    let o = restore(&dir, &id, Some(vec!["n.txt".into()]), false).unwrap();
+    delete_item(&dir, &id).unwrap();
+    gitpatch::undo(&dir, &o.undo_id.unwrap()).unwrap();
+    assert_eq!(names(&list(&dir).unwrap()[0]), ["n.txt"]);
+    assert_eq!(restore(&dir, &id, None, false).unwrap().status, "ok");
+    assert_eq!(bytes(p, "n.txt"), b"n\n");
+    // one that was kept is not doubled by the undo
+    std::fs::remove_file(p.join("n.txt")).unwrap();
+    write(p, "a.txt", "a3\n");
+    let id = create(&dir, &ShelfRequest { name: "kept".into(), files: vec![sel("a.txt", "modified")] }).unwrap().id;
+    let o = restore(&dir, &id, None, true).unwrap();
+    gitpatch::undo(&dir, &o.undo_id.unwrap()).unwrap();
+    assert_eq!(list(&dir).unwrap().len(), 1);
+    assert!(clean(p));
+}
+
+#[test]
+fn the_look_of_diffs_in_the_configuration_does_not_reach_the_patch() {
+    for conf in [&[("diff.mnemonicPrefix", "true")][..], &[("diff.noprefix", "true")], &[("color.ui", "always"), ("diff.context", "0")]] {
+        let Some(r) = repo() else { return };
+        let p = r.path();
+        commit(p, "dir/a b.txt", &lines(9, "l"), "base");
+        for (k, v) in conf {
+            assert!(g(p, &["config", k, v]));
+        }
+        write(p, "dir/a b.txt", &lines(9, "l").replace("l5\n", "five\n"));
+        write(p, "n.txt", "n\n");
+        let item = create(&d(p), &ShelfRequest { name: "n".into(), files: vec![sel("dir/a b.txt", "modified"), sel("n.txt", "untracked")] }).unwrap();
+        assert!(diff(&d(p), &item.id, "dir/a b.txt").unwrap().new_text.contains("five"), "{conf:?}");
+        let o = restore(&d(p), &item.id, None, false).unwrap();
+        assert_eq!((o.status.as_str(), o.method.as_str()), ("ok", "exact"), "{conf:?}");
+        assert!(bytes(p, "dir/a b.txt") == lines(9, "l").replace("l5\n", "five\n").into_bytes() && p.join("n.txt").exists());
+    }
+}
+
+#[test]
+fn an_item_made_with_other_prefixes_can_still_be_restored() {
+    for args in [["-c", "diff.mnemonicPrefix=true"], ["-c", "diff.noprefix=true"]] {
+        let Some(r) = repo() else { return };
+        let p = r.path();
+        // (`a/` is a folder here, not the prefix)
+        commit(p, "a/x y.txt", "x\n", "base");
+        write(p, "a/x y.txt", "x2\n");
+        write(p, "n.txt", "--- n\n");
+        let item = create(&d(p), &ShelfRequest { name: "n".into(), files: vec![sel("a/x y.txt", "modified"), sel("n.txt", "untracked")] }).unwrap();
+        // the patch as it was written before the prefixes were fixed
+        write(p, "a/x y.txt", "x2\n");
+        write(p, "n.txt", "--- n\n");
+        let old = |rest: &[&str]| gs(p, &[&args[..], &["diff", "--binary", "--full-index", "--no-renames"], rest].concat()) + "\n";
+        let patch = old(&["HEAD", "--", "a/x y.txt"]) + &old(&["--no-index", "--", "/dev/null", "n.txt"]);
+        assert!(!patch.contains("b/a/x"), "{patch}");
+        std::fs::write(shelf_dir(&d(p)).unwrap().join(&item.id).join("patch.diff"), patch).unwrap();
+        assert!(g(p, &["checkout", "--", "."]));
+        std::fs::remove_file(p.join("n.txt")).unwrap();
+        let o = restore(&d(p), &item.id, None, false).unwrap();
+        assert_eq!(o.status, "ok", "{args:?}");
+        assert_eq!((bytes(p, "a/x y.txt"), bytes(p, "n.txt")), (b"x2\n".to_vec(), b"--- n\n".to_vec()));
+    }
+}
+
+#[test]
+fn a_restore_that_fails_beside_other_conflicts_keeps_the_item() {
+    let Some(r) = repo() else { return };
+    let p = r.path();
+    let dir = d(p);
+    commit(p, "a.txt", "one\ntwo\nthree\n", "base");
+    commit(p, "c.txt", "c\n", "c");
+    write(p, "a.txt", "one\nMINE\nthree\n");
+    let item = create(&dir, &ShelfRequest { name: "n".into(), files: vec![sel("a.txt", "modified")] }).unwrap();
+    // c.txt is in conflict (a stash that did not apply cleanly: no operation is in progress)
+    write(p, "c.txt", "stashed\n");
+    assert!(g(p, &["stash", "push", "-q"]));
+    commit(p, "c.txt", "committed\n", "c again");
+    assert!(!g(p, &["stash", "apply", "-q"]));
+    assert_eq!(crate::gitbranch::unmerged_files(&dir), ["c.txt"]);
+    // and a.txt has local changes that the patch does not fit
+    write(p, "a.txt", "x\ny\nz\n");
+    assert!(restore(&dir, &item.id, None, false).is_err());
+    assert_eq!(bytes(p, "a.txt"), b"x\ny\nz\n");
+    assert_eq!(list(&dir).unwrap().len(), 1, "nothing came back, so the item stays");
+}
+
+#[test]
+fn a_file_that_git_no_longer_tracks_is_not_overwritten_by_shelving_its_deletion() {
+    let Some(r) = repo() else { return };
+    let p = r.path();
+    commit(p, ".env", "KEY=\n", "base");
+    write(p, ".env", "KEY=local\n");
+    assert!(g(p, &["rm", "-q", "--cached", ".env"]));
+    let e = create(&d(p), &ShelfRequest { name: "n".into(), files: vec![sel(".env", "deleted")] }).unwrap_err();
+    assert!(e.contains(".env"), "{e}");
+    assert_eq!(bytes(p, ".env"), b"KEY=local\n");
+}

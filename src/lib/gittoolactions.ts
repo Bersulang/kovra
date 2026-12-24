@@ -186,7 +186,8 @@ function undoAction(path: string, id: string | null, what: string) {
               .gitUndoApply(pid, path, id)
               .then(() => st().notify(t("已撤销{what}", { what })))
               .catch((e) => st().notify(msg(e), "error"))
-              .finally(refreshAll);
+              // (what came from the shelf is there again)
+              .finally(() => (ui().bumpStash(), refreshAll()));
           },
         },
       ]
@@ -321,6 +322,9 @@ export async function runShelve(path: string, name: string, paths: string[]): Pr
     return item;
   } catch (e) {
     s.notify(msg(e), "error");
+    // (the item can be there all the same: files in use that could not be taken out of the worktree)
+    ui().bumpStash();
+    refreshAll();
     return null;
   }
 }

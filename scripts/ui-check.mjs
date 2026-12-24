@@ -7119,6 +7119,13 @@ try {
     ok(await says6(pg, /已从「请求重试的实验」恢复/), "restoring some files says which item");
     await pg.waitForTimeout(500);
     ok((await pg.getByTestId("shelf-file").count()) === 1 && (await pg.getByTestId("shelf-row").count()) === 2, "the item keeps the file that was left out");
+    await pg.getByTestId("toasts").getByRole("button", { name: "撤销" }).last().click();
+    ok(await says6(pg, /已撤销恢复/), "撤销 of a restore");
+    await pg.waitForTimeout(500);
+    ok((await pg.getByTestId("shelf-file").count()) === 2, "…and the file is back in the item");
+    // (the other file is still unticked)
+    await pg.getByTestId("shelf-restore").click();
+    await pg.waitForTimeout(500);
     await pg.getByTestId("git-tab-commit").click();
     await pg.waitForTimeout(500);
     ok(Number((await pg.getByTestId("git-tab-commit").innerText()).replace(/\D/g, "")) >= 17, "the restored file is in the changes list (the number on 提交 went up)");
