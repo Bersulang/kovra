@@ -7040,6 +7040,19 @@ try {
     ok((await undoBtn.count()) === 1, "with 撤销");
     await undoBtn.click();
     ok(await says6(pg, /已撤销优选/), "撤销 puts the files back");
+    // for several commits it is what all of them did
+    await pg.locator('[data-testid="gg-row"]').nth(1).click();
+    await pg.locator('[data-testid="gg-row"]').nth(2).click({ modifiers: ["Shift"] });
+    const both = pg.getByTestId("gg-selection-files").getByTestId("gg-file").first();
+    await both.waitFor();
+    const hashes = await pg.getByTestId("gg-selection").locator("li span:first-child").allInnerTexts();
+    await both.click({ button: "right" });
+    await pg.getByRole("menuitem", { name: /还原所选更改/ }).click();
+    ok(await says6(pg, /已反向应用到工作区/), "还原所选更改 for two commits");
+    const ran = (await pg.evaluate(() => window.__mockGitConsole())).filter((c) => c.includes("| git apply"));
+    ok(ran.some((c) => c.startsWith(`git diff ${hashes[0]} ${hashes[1]}^ -- `)), `…covers both of them: ${ran.join(" ; ")}`);
+    await pg.locator('[data-testid="gg-row"]').nth(1).click();
+    await pg.getByTestId("gg-file").nth(1).waitFor();
     // 获取这个版本 asks first
     await pg.getByTestId("gg-file").nth(1).click({ button: "right" });
     await pg.getByRole("menuitem", { name: /获取这个版本/ }).click();

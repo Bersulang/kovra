@@ -437,6 +437,67 @@ fn changes(from: &str, rev: &str, files: &[&str], mode: &str) -> ChangesRequest 
     ChangesRequest { rev: rev.into(), from: Some(from.into()), files: files.iter().map(|f| f.to_string()).collect(), mode: mode.into() }
 }
 
+#[test]
+fn the_changes_of_several_commits_are_reverted_and_picked_together() {
+    let Some(r) = repo() else { return };
+    let p = r.path();
+    let dir = d(p);
+    let base = lines(20, "l");
+    commit(p, "f.txt", &base, "base");
+    commit(p, "old.txt", &lines(20, "r"), "another file");
+    let one = commit(p, "f.txt", &base.replace("l3\n", "three\n"), "one");
+    // two: a rename with an edit; the list of the selection shows it as one file
+    assert!(g(p, &["mv", "old.txt", "new.txt"]));
+    commit(p, "new.txt", &lines(20, "r").replace("r9\n", "nine\n"), "two");
+    let three = commit(p, "f.txt", &base.replace("l3\n", "three\n").replace("l15\n", "fifteen\n"), "three");
+    let after = read_file(p, "f.txt");
+    // the newest commit alone knows one of the two edits
+    let o = apply_changes(&dir, &changes(&one, &three, &["f.txt", "new.txt"], "revert")).unwrap();
+    assert_eq!((o.status.as_str(), o.applied), ("ok", 2));
+    assert_eq!(read_file(p, "f.txt"), base);
+    assert_eq!(read_file(p, "old.txt"), lines(20, "r"), "the old name is back");
+    assert!(!p.join("new.txt").exists());
+    // the undo covers both names of the rename
+    undo(&dir, &o.undo_id.unwrap()).unwrap();
+    assert_eq!(read_file(p, "f.txt"), after);
+    assert!(p.join("new.txt").exists() && !p.join("old.txt").exists());
+    // and picked onto a branch without them
+    assert!(g(p, &["checkout", "-q", "-b", "other", "HEAD~3"]));
+    apply_changes(&dir, &changes(&one, &three, &["f.txt", "new.txt"], "pick")).unwrap();
+    assert_eq!(read_file(p, "f.txt"), after);
+    assert!(read_file(p, "new.txt").contains("nine") && !p.join("old.txt").exists());
+    let e = apply_changes(&dir, &changes(&one, &three, &["nope.txt"], "pick")).unwrap_err();
+    assert!(e.contains("nope.txt"), "{e}");
+}
+
+#[test]
+fn a_range_follows_the_first_parents_and_two_lines_of_history_are_refused() {
+    let Some(r) = repo() else { return };
+    let p = r.path();
+    let dir = d(p);
+    let root = commit(p, "f.txt", "1\n", "root");
+    assert!(g(p, &["checkout", "-q", "-b", "side"]));
+    let side = commit(p, "s.txt", "side\n", "side");
+    assert!(g(p, &["checkout", "-q", "main"]));
+    let one = commit(p, "f.txt", "2\n", "one");
+    assert!(g(p, &["merge", "-q", "--no-edit", "side"]));
+    let merge = gs(p, &["rev-parse", "HEAD"]);
+    // what the merge brought in is a change of the merge
+    apply_changes(&dir, &changes(&one, &merge, &["f.txt", "s.txt"], "revert")).unwrap();
+    assert!(!p.join("s.txt").exists());
+    assert_eq!(read_file(p, "f.txt"), "1\n");
+    assert!(g(p, &["reset", "-q", "--hard"]));
+    // a commit of the other line, and the two ends the wrong way round
+    for (a, b) in [(&side, &merge), (&merge, &one)] {
+        let e = apply_changes(&dir, &changes(a, b, &["f.txt"], "revert")).unwrap_err();
+        assert!(e.contains("一条线"), "{e}");
+    }
+    assert_eq!(read_file(p, "f.txt"), "2\n", "nothing was touched");
+    // from the root commit on: everything
+    apply_changes(&dir, &changes(&root, &merge, &["f.txt"], "revert")).unwrap();
+    assert!(!p.join("f.txt").exists());
+}
+
 // ---------------------------------------------------------------------------------------------
 // files that are not UTF-8
 // ---------------------------------------------------------------------------------------------

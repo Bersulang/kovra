@@ -546,6 +546,16 @@ export const mockGitCancel = (opId: string) => {
   return true;
 };
 export const mockGitConsole = () => consoleLog.slice();
+
+if (typeof window !== "undefined") {
+  const w = window as unknown as { __mockGitWrite?: (file: string, text: string) => void; __mockGitConsole?: () => string[] };
+  /** another program saves a file, for the checks */
+  w.__mockGitWrite = (file, text) => {
+    for (const x of works.values()) if (x.files[file]) x.files[file].wt = text;
+  };
+  /** the commands in the Git console, for the checks */
+  w.__mockGitConsole = () => consoleLog.map((e) => e.command);
+}
 export const mockGitConsoleClear = () => {
   consoleLog.length = 0;
 };
