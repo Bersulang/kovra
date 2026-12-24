@@ -36,6 +36,9 @@ use tokio::sync::{mpsc, oneshot, watch};
 pub const STOP_GRACE: Duration = Duration::from_secs(5);
 /// A start that prints nothing but computes (a compiler or a linker at one big piece) is given this many times the ready timeout.
 const BUSY_FACTOR: u32 = 10;
+/// So many notes of a terminal are taken in before its processes and port are looked at (a program that never stops printing
+/// must not keep that from happening).
+const NOTES_PER_TICK: usize = 1000;
 /// The exit code of the `else` branch of a command line that installs first: the install failed.
 pub const INSTALL_FAILED: i32 = 97;
 /// How long a command that the user ran by hand (in a service without a port) has to run before it counts as the service.
@@ -689,24 +692,39 @@ impl Entry {
         let mut collector = TextCollector::default();
         let mut tick = tokio::time::interval(Duration::from_millis(200));
         tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+        let mut ended = |n: TermNote| {
+            if let TermNote::Exit(code) = n {
+                self.shell_exited(&tid, code);
+                return true;
+            }
+            if matches!(n, TermNote::Output(_))
+                && let Some(i) = terms.info(&tid)
+            {
+                collector.set_width(i.cols as usize);
+            }
+            self.on_note(&tid, n, &mut collector);
+            false
+        };
         loop {
             tokio::select! {
                 note = rx.recv() => match note {
                     None => break,
-                    Some(TermNote::Exit(code)) => {
-                        self.shell_exited(&tid, code);
-                        break;
-                    }
-                    Some(n) => {
-                        if matches!(n, TermNote::Output(_))
-                            && let Some(i) = terms.info(&tid)
-                        {
-                            collector.set_width(i.cols as usize);
-                        }
-                        self.on_note(&tid, n, &mut collector);
-                    }
+                    Some(n) => if ended(n) { break },
                 },
                 _ = tick.tick() => {
+                    // everything the terminal has said so far comes first: a tick that takes longer than the interval (it probes a
+                    // port) is due again at once, and one note per tick would leave the notes further and further behind
+                    let mut over = false;
+                    for _ in 0..NOTES_PER_TICK {
+                        let Ok(n) = rx.try_recv() else { break };
+                        over = ended(n);
+                        if over {
+                            break;
+                        }
+                    }
+                    if over {
+                        break;
+                    }
                     self.on_tick(&terms, &tid).await;
                     self.sample_stats().await;
                 }
@@ -734,7 +752,7 @@ impl Entry {
                 let installed;
                 {
                     let mut g = self.sh.lock().unwrap();
-                    installed = g.run.as_ref().is_some_and(|r| r.install.is_some() && lines.iter().any(|l| l.trim() == r.mark));
+                    installed = g.run.as_ref().is_some_and(|r| r.install.is_some() && lines.iter().any(|l| l.trim_end().ends_with(r.mark)));
                     let keep = (g.run.is_some() && g.held_end.is_none()) || (g.ran && !g.integrated);
                     let late = !keep && g.ended_at.is_some_and(|t| t.elapsed() < LATE_OUTPUT);
                     if keep {

@@ -125,14 +125,19 @@ impl Fx {
     }
 
     async fn start(&self, svc: &str) {
-        assert!(self.sup.start_service(&key(svc)).await.unwrap().started);
+        let r = self.sup.start_service(&key(svc)).await.unwrap();
+        assert!(r.started, "{:?}", r.blocked_by_external);
     }
 
-    /// The number after `tag ` in the log of a service.
-    async fn pid(&self, svc: &str, tag: &str) -> u32 {
-        let of = || self.sup.get_logs(&key(svc), None, 10_000).into_iter().rev().find_map(|l| l.text.strip_prefix(&format!("{tag} ")).and_then(|r| r.trim().parse().ok()));
-        self.until(tag, 20, || of().is_some()).await;
-        of().unwrap()
+    /// The process id somebody writes to `name` (not taken from the log: a typed line that fills its row exactly runs on there).
+    /// The file goes, so the next call waits for the next one.
+    async fn pid(&self, name: &str) -> u32 {
+        let file = self.root.join(name);
+        let read = || std::fs::read_to_string(&file).ok().and_then(|s| s.trim().parse::<u32>().ok());
+        self.until(name, 30, || read().is_some()).await;
+        let pid = read().unwrap();
+        std::fs::remove_file(&file).unwrap();
+        pid
     }
 
     /// Every status the service has had since the last call.
@@ -164,7 +169,7 @@ fn end(pid: u32) {
 
 const SERVER: &str = "require('http').createServer((q, r) => r.end('ok')).listen(+process.env.KOVRA_PORT, '127.0.0.1', () => console.log('listening'));\n";
 /// A child in a process group (and without the console) of its own: it does not get Ctrl+C.
-const DETACHED: &str = "const c = require('child_process').spawn(process.execPath, ['-e', process.env.CHILD], { detached: true, stdio: 'ignore', windowsHide: true }); c.unref(); console.log('CHILD ' + c.pid);\n";
+const DETACHED: &str = "const c = require('child_process').spawn(process.execPath, ['-e', process.env.CHILD], { detached: true, stdio: 'ignore', windowsHide: true }); c.unref(); require('fs').writeFileSync(process.env.CHILD_PID, String(c.pid));\n";
 const LISTEN: &str = "require('http').createServer((q, r) => r.end('ok')).listen(+process.env.KOVRA_PORT, '127.0.0.1')";
 
 // ------------------------------------------------------------------------------------------
@@ -286,7 +291,7 @@ async fn a_wrapper_script_of_the_folder_starts_in_every_shell() {
         assert_eq!(fx.sup.terminals().info(&fx.rt("here").term.unwrap()).unwrap().shell, sh);
         // (cmd's batch files split at `=` themselves, whoever starts them)
         let logs = fx.logs("here");
-        assert!(logs.iter().any(|l| l.starts_with("ARGS=[\"spring-boot:run\",\"-Dspring-boot.run.profiles")), "{sh}: {logs:?}");
+        assert!(logs.iter().any(|l| l.contains("ARGS=[\"spring-boot:run\",\"-Dspring-boot.run.profiles")), "{sh}: {logs:?}");
         fx.sup.stop_all().await.unwrap();
     }
 }
@@ -403,10 +408,11 @@ async fn what_a_run_left_behind_ends_with_the_stop_and_before_the_next_start() {
     let port = free_port();
     let mut web = def(&fx.js("parent.js", &format!("{DETACHED} process.stdin.on('data', () => process.exit(1)); setInterval(() => {{}}, 1000);")), Some(port));
     web.env.insert("CHILD".into(), LISTEN.into());
+    web.env.insert("CHILD_PID".into(), fx.root.join("child.pid").display().to_string());
     fx.save(&dir, vec![("web", web)]);
     fx.start("web").await;
     fx.status("web", ServiceStatus::Running, 40).await;
-    let child = fx.pid("web", "CHILD").await;
+    let child = fx.pid("child.pid").await;
     assert!(alive(child));
     fx.sup.stop_service(&key("web")).await.unwrap();
     assert!(!alive(child), "a child that does not get Ctrl+C ends with the stop");
@@ -416,7 +422,7 @@ async fn what_a_run_left_behind_ends_with_the_stop_and_before_the_next_start() {
     fx.start("web").await;
     fx.status("web", ServiceStatus::Running, 40).await;
     let term = fx.rt("web").term.unwrap();
-    let child = fx.pid("web", "CHILD").await;
+    let child = fx.pid("child.pid").await;
     fx.sup.terminals().write(&term, "x\r").unwrap();
     fx.status("web", ServiceStatus::Crashed, 20).await;
     assert!(alive(child));
@@ -448,9 +454,7 @@ async fn what_the_user_runs_in_the_background_of_the_terminal_stays() {
         tokio::time::sleep(Duration::from_secs(4)).await;
         let line = if sh == "git-bash" { format!("node '{}' &\r", mine.display().to_string().replace('\\', "/")) } else { format!("Start-Process -WindowStyle Hidden node '{}'\r", mine.display()) };
         fx.sup.terminals().write(&t.id, &line).unwrap();
-        let read = || std::fs::read_to_string(&out).ok().and_then(|s| s.parse::<u32>().ok());
-        fx.until("the user's own process", 30, || read().is_some()).await;
-        let mine = read().unwrap();
+        let mine = fx.pid("mine.pid").await;
 
         fx.start("web").await;
         let r = fx.status("web", ServiceStatus::Running, 40).await;

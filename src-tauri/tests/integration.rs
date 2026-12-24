@@ -808,7 +808,7 @@ async fn deleting_an_environment_refuses_uncommitted_changes_and_keeps_the_branc
     std::fs::remove_file(bwt.join("work-in-progress.txt")).unwrap();
     fx.sup.delete_env("t", "tmp", true).await.unwrap();
     assert!(!fwt.exists() && !bwt.exists());
-    assert_eq!(fx.rt("tmp", "frontend/web").status, ServiceStatus::Stopped);
+    assert_eq!(fx.rt("tmp", "frontend/web"), ServiceRuntime::default(), "nothing is remembered of its services");
     assert!(branches(&fx, &frontend).contains(&"feature/tmp".to_string()), "branches are kept");
     assert!(branches(&fx, &backend).contains(&"feature/tmp".to_string()));
     assert_eq!(worktree_count(&fx, &frontend), 1);
@@ -934,17 +934,17 @@ async fn missing_dependencies_are_installed_before_the_service_starts() {
 
     fx.sup.start_env("t", MAIN_ENV, false, None).await.unwrap();
     fx.wait_status(MAIN_ENV, "app/web", ServiceStatus::Running, 120).await;
-    // the install runs in the terminal: the line that was typed is "install; if it worked, start" (PowerShell has no &&)
-    let typed = |fx: &Fx| fx.logs(MAIN_ENV, "app/web").iter().filter(|l| l.contains("npm install; if ($?) {")).count();
-    let first = typed(&fx);
-    assert!(first >= 1, "{:?}", fx.logs(MAIN_ENV, "app/web"));
+    // the install runs in the terminal, in the line that was typed: "install; if it worked, say so and start"
+    let installs = |fx: &Fx| fx.logs(MAIN_ENV, "app/web").iter().filter(|l| l.ends_with(kovra_lib::svcrun::installed_mark())).count();
+    let first = installs(&fx);
+    assert_eq!(first, 1, "{:?}", fx.logs(MAIN_ENV, "app/web"));
     assert!(app.join("node_modules/localdep").exists(), "installed into the worktree");
     fx.sup.stop_all().await.unwrap();
 
     // second start: nothing is missing any more, the line is just the command
     fx.sup.start_env("t", MAIN_ENV, false, None).await.unwrap();
     fx.wait_status(MAIN_ENV, "app/web", ServiceStatus::Running, 30).await;
-    assert_eq!(typed(&fx), first, "no second install: {:?}", fx.logs(MAIN_ENV, "app/web"));
+    assert_eq!(installs(&fx), first, "no second install: {:?}", fx.logs(MAIN_ENV, "app/web"));
     fx.sup.stop_all().await.unwrap();
 
     // and the switch turns it off
