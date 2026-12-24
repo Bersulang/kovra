@@ -391,7 +391,7 @@ pub struct GitStatus {
     pub upstream: Option<String>,
     pub ahead: u32,
     pub behind: u32,
-    /// `merge`, `rebase`, `cherry-pick` or `revert` while one is in progress.
+    /// `merge`, `rebase`, `cherry-pick`, `revert` or `am` while one is in progress.
     pub operation: Option<String>,
     /// What the merge / rebase / cherry-pick in progress is about (for the state bar).
     pub op_detail: Option<crate::gitbranch::OpDetail>,
@@ -489,20 +489,46 @@ pub fn parse_status(out: &str) -> GitStatus {
 pub(crate) fn operation_of(dir: &str) -> Option<String> {
     let gd = read(dir, &["rev-parse", "--absolute-git-dir"]).ok()?;
     let gd = PathBuf::from(gd.trim());
-    if gd.join("MERGE_HEAD").exists() {
-        Some("merge".into())
-    } else if gd.join("rebase-apply/applying").exists() {
+    if gd.join("rebase-apply/applying").exists() {
         // `git am` shares the directory of the old rebase backend
         Some("am".into())
     } else if gd.join("rebase-merge").exists() || gd.join("rebase-apply").exists() {
+        // (before the merge: a rebase that makes merge commits again stops inside one, and it is the rebase that goes on or is aborted)
         Some("rebase".into())
+    } else if gd.join("MERGE_HEAD").exists() {
+        Some("merge".into())
     } else if gd.join("CHERRY_PICK_HEAD").exists() {
         Some("cherry-pick".into())
     } else if gd.join("REVERT_HEAD").exists() {
         Some("revert".into())
     } else {
-        None
+        // several commits, between two of them (the user committed a stopped one by hand)
+        let todo = std::fs::read_to_string(gd.join("sequencer/todo")).ok()?;
+        Some(if todo.trim_start().starts_with("revert") { "revert".into() } else { "cherry-pick".into() })
     }
+}
+
+/// `b` names the same file as `a` in another spelling (`Foo.txt` and `foo.txt` on a disk that does not tell them apart).
+fn same_file(dir: &str, a: &str, b: &str) -> bool {
+    #[cfg(unix)]
+    let real = |p: &str| {
+        use std::os::unix::fs::MetadataExt;
+        safe_rel(dir, p).ok().and_then(|p| std::fs::symlink_metadata(p).ok()).map(|m| (m.dev(), m.ino()))
+    };
+    #[cfg(not(unix))]
+    let real = |p: &str| safe_rel(dir, p).ok().and_then(|p| std::fs::canonicalize(p).ok());
+    a != b && a.to_lowercase() == b.to_lowercase() && real(a).is_some_and(|x| real(b) == Some(x))
+}
+
+/// Those of `paths` that HEAD has and the index has not: a staged deletion, `git rm --cached` or the old name of a staged rename. A file
+/// that is still there under such a name is none of the index's business.
+pub(crate) fn removed_from_index(dir: &str, paths: &[String]) -> Result<Vec<String>, String> {
+    if paths.is_empty() || !has_head(dir) {
+        return Ok(vec![]);
+    }
+    let out = read(dir, &["diff", "--cached", "--name-only", "--no-renames", "--diff-filter=D", "-z", "HEAD"])?;
+    let gone: std::collections::HashSet<&str> = out.split('\0').collect();
+    Ok(paths.iter().filter(|p| gone.contains(p.as_str())).cloned().collect())
 }
 
 /// A rebase that waits for the user in the middle (an `edit` or `break` line of the todo list): no conflict, nothing is left to do for git

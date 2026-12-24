@@ -1516,6 +1516,39 @@ fn check_out_and_rebase_stays_where_it_was_when_the_rebase_cannot_run() {
 }
 
 #[test]
+fn aborting_inside_a_merge_that_a_rebase_makes_again_aborts_the_rebase() {
+    let Some(w) = repo() else { return };
+    let (p, dir) = (w.path(), d(w.path()));
+    assert!(g(p, &["switch", "-q", "-c", "feature"]));
+    commit(p, "f.txt", "one\n", "f1");
+    assert!(g(p, &["switch", "-q", "-c", "side"]));
+    commit(p, "f.txt", "side\n", "side");
+    assert!(g(p, &["switch", "-q", "feature"]));
+    commit(p, "f.txt", "two\n", "f2");
+    assert!(!g(p, &["merge", "side"]));
+    commit(p, "f.txt", "both\n", "merged");
+    let tip = gs(p, &["rev-parse", "HEAD"]);
+    assert!(g(p, &["switch", "-q", "main"]));
+    commit(p, "m.txt", "m\n", "main moves");
+    assert!(g(p, &["switch", "-q", "feature"]));
+    let r = IntegrateRequest { rebase_merges: true, ..m("rebase", "main", false) };
+    assert_eq!(integrate(&dir, &r).unwrap().status, "conflict");
+    assert!(p.join(".git/MERGE_HEAD").exists());
+    assert_eq!(operation_of(&dir).as_deref(), Some("rebase"));
+    assert_eq!(op_detail(&dir, "rebase").unwrap().branch.as_deref(), Some("feature"));
+    assert_eq!(abort_operation(&dir).unwrap(), "rebase");
+    assert_eq!(gs(p, &["rev-parse", "HEAD"]), tip);
+    // going on makes the merge commit
+    assert_eq!(integrate(&dir, &r).unwrap().status, "conflict");
+    write(p, "f.txt", "both\n");
+    assert!(g(p, &["add", "f.txt"]));
+    let o = continue_operation(&dir).unwrap();
+    assert_eq!(o.status, "ok", "{}", o.output);
+    assert_eq!(gs(p, &["log", "-1", "--format=%s %P"]).split(' ').count(), 3);
+    assert_eq!(gs(p, &["rev-list", "--count", "main..HEAD"]), "4");
+}
+
+#[test]
 fn a_branch_that_starts_from_another_remote_branch_is_pushed_under_its_own_name() {
     let Some((_bare, w)) = with_remote() else { return };
     let (p, dir) = (w.path(), d(w.path()));
