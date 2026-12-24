@@ -10,6 +10,8 @@ import {
   autoProjectName,
   buildProjectDraft,
   buildRepos,
+  nameFound,
+  rebaseDraft,
   newServiceDef,
   portTakenBy,
   repoInProject,
@@ -40,6 +42,7 @@ import {
   validateServiceDraft,
 } from "../src/lib/project.ts";
 import { LogStore } from "../src/lib/logmodel.ts";
+import { isImeKey } from "../src/lib/keys.ts";
 import { absentRepos, aggregateStatus, frontendService, ownRepos, portRange, serviceLabel, singleExplain, singleReasonText } from "../src/lib/status.ts";
 
 const L = (id, category, port_env, group = "x") => ({ id, name: id, group, category, port_mode: port_env ? "env" : "arg", port_env, default_port: 8080, cmd: "" });
@@ -822,4 +825,75 @@ test("external: a service that an external process runs counts as running in its
   assert.equal(serviceTone("external"), "ext");
   assert.deepEqual(shownStatus("external"), { status: "external", label: "外部运行中" });
   assert.equal(shownStatus("external", "starting").label, "启动中", "taking it over shows as starting");
+});
+
+test("the lines of a service: a new array after every change, the same one until then", () => {
+  const s = new LogStore();
+  const line = (seq, text = `line ${seq}`) => ({ seq, ts_ms: seq, text });
+  assert.equal(s.lines("k"), s.lines("k"), "also for a service that has printed nothing");
+  s.load("k", [line(1)]);
+  const a = s.lines("k");
+  assert.equal(s.lines("k"), a, "nothing new: the same array");
+  s.append("k", [line(2), line(3)]);
+  const b = s.lines("k");
+  assert.notEqual(b, a, "new lines: a new array (React compares the arrays)");
+  assert.deepEqual([a.length, b.length], [1, 3], "and the one that was handed out before stays as it was");
+  assert.equal(b[0], a[0], "the entries themselves are kept");
+  s.append("k", [line(3)]);
+  assert.equal(s.lines("k"), b, "a batch that was there already changes nothing");
+  s.append("other", [line(1)]);
+  assert.equal(s.lines("k"), b, "another service printed: nothing new here");
+  s.clear("k");
+  assert.equal(s.lines("k").length, 0);
+  // the oldest lines go when the list is full
+  s.cap = 2;
+  s.append("k", [line(4), line(5), line(6)]);
+  assert.deepEqual(s.lines("k").map((e) => e.seq), [5, 6]);
+});
+
+test("input methods: which key presses are theirs", () => {
+  const key = (over) => ({ key: "Enter", keyCode: 13, isComposing: false, timeStamp: 1000, ...over });
+  assert.equal(isImeKey(key({}), -Infinity), false, "a plain Enter");
+  assert.equal(isImeKey(key({ isComposing: true }), -Infinity), true, "while something is being composed");
+  assert.equal(isImeKey(key({ keyCode: 229 }), -Infinity), true, "WebKit: the composition is over, the key code still says so");
+  assert.equal(isImeKey(key({}), 995), true, "the Enter that ended the composition a moment ago");
+  assert.equal(isImeKey(key({}), 1003), true, "(it may have been pressed before the end was reported)");
+  assert.equal(isImeKey(key({}), 900), false, "the next Enter");
+  assert.equal(isImeKey(key({ key: "a", keyCode: 65 }), 995), false, "another key right after it is typed");
+});
+
+test("adding a project: folders with the same name get names that are free", () => {
+  const twin = (path) => ({ path, name: "server", checked: true, inspection: { name: "server", path, kind: "vite", worktrees: [], matched: {}, services: { web: { launcher: "vite" } } } });
+  const { list, renamed } = nameFound([twin("/a/server"), twin("/b/server")], []);
+  assert.equal(renamed, true);
+  assert.deepEqual(buildProjectDraft("Shop", list, {}, [], {}).repos.map((r) => r.name), ["server", "server-2"]);
+  // picked later: the ones that are in the list keep their names, also one the user typed
+  const named = [{ ...list[0], name: "server-2" }];
+  assert.deepEqual(nameFound([named[0], twin("/c/server"), twin("/d/server")], named).list.map((c) => c.name), ["server-2", "server", "server-3"]);
+  assert.equal(nameFound([twin("/a/server")], []).renamed, false);
+  assert.deepEqual(nameFound([twin("/a/server")], [], ["Server"]).list[0].name, "server-2", "the names of the project are taken as well");
+  assert.equal(nameFound([twin("/a/server")], [], ["server"], () => true).list[0].name, "server", "a repository that is left out keeps its name");
+});
+
+test("service settings: saving writes what the form changed, on top of what the service is now", () => {
+  const def = { launcher: "vite", port: 3000, env: { A: "1", B: "2", C: "3" }, links: [], restart_on_change: [".env"] };
+  const from = draftFromDef(def);
+  const save = (change, now) => defFromDraft(rebaseDraft(from, { ...from, ...change }, draftFromDef(now)), now);
+  // the start command was pinned meanwhile
+  const pinned = { ...def, launcher: CUSTOM, cmd: "npm run dev -- --host" };
+  assert.deepEqual(save({ port: "3111" }, pinned), { ...pinned, port: 3111 }, "the port of the form, the command of the header");
+  assert.deepEqual(save({}, pinned), pinned, "nothing changed in the form: nothing is written over");
+  // the port was fixed meanwhile
+  const fixed = { ...def, port: 4000, change_port: false };
+  assert.deepEqual(save({ profile: "dev" }, fixed), { ...fixed, profile: "dev" });
+  // changed on both sides: the form
+  assert.equal(save({ port: "3111" }, fixed).port, 3111);
+  assert.equal(save({ launcher: CUSTOM, cmd: "node a.js" }, pinned).cmd, "node a.js");
+  assert.equal(save({ launcher: "nextjs" }, pinned).launcher, "nextjs", "the launch method and its command go together");
+  assert.equal("cmd" in save({ launcher: "nextjs" }, pinned), false);
+  assert.equal("restart_on_change" in save({ restart: false, restartPatterns: [] }, { ...def, restart_on_change: [".env", "x.yml"] }), false);
+  // variables one by one: B changed and C removed in the form; A changed and D added elsewhere
+  const env = [{ k: "A", v: "1" }, { k: "B", v: "22" }, { k: "E", v: "5" }];
+  assert.deepEqual(save({ env }, { ...def, env: { A: "11", B: "2", C: "3", D: "4" } }).env, { A: "11", B: "22", E: "5", D: "4" });
+  assert.deepEqual(save({ env }, { ...def, env: { B: "x", C: "3" } }).env, { B: "22", E: "5" }, "A was removed elsewhere; B is the form's");
 });

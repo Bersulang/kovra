@@ -1,6 +1,7 @@
 import { Check, ChevronDown, GitBranch, GitGraph, LoaderCircle, Plus, Search } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { api } from "../lib/api";
+import { isImeKey } from "../lib/keys";
 import { filterBranches, usedInText, type SourceRow } from "../lib/project";
 import { useStore } from "../lib/store";
 import type { BranchItem, BranchList, EnvironmentInfo } from "../lib/types";
@@ -69,7 +70,7 @@ export function BranchPicker({ env, row, busy, variant = "chip", hideGit = false
       e.preventDefault();
       setActive((i) => Math.max(i - 1, 0));
     } else if (e.key === "Enter") {
-      if (e.nativeEvent.isComposing || (e.target as HTMLElement)?.tagName === "BUTTON") return;
+      if (isImeKey(e.nativeEvent) || (e.target as HTMLElement)?.tagName === "BUTTON") return;
       e.preventDefault();
       if (enabled[active]) pick(enabled[active]);
     } else if (e.key === "Tab") {

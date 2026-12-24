@@ -1,10 +1,10 @@
 import { FileText, Plus, SlidersHorizontal, Trash2 } from "lucide-react";
 import { useEffect, useRef, useState, type ClipboardEvent, type ReactNode } from "react";
 import { api } from "../lib/api";
-import { CUSTOM, defFromDraft, draftFromDef, portStatus, restartDefaults, restartPatternError, validateServiceDraft, type ServiceDraft } from "../lib/project";
+import { CUSTOM, defFromDraft, draftFromDef, portStatus, rebaseDraft, restartDefaults, restartPatternError, validateServiceDraft, type ServiceDraft } from "../lib/project";
 import { submitOnEnter } from "../lib/keys";
 import { useStore } from "../lib/store";
-import type { EnvironmentInfo, Launcher, ServiceDef, ServiceInfo, ServiceOptions } from "../lib/types";
+import type { EnvironmentInfo, Launcher, ServiceInfo, ServiceOptions } from "../lib/types";
 import { Button } from "./Button";
 import { RemoveServiceDialog } from "./RemoveServiceDialog";
 import { FieldError, InfoTip, RadioCard, Select, Skeleton, TextInput, Toggle, type SelectOption } from "./ui";
@@ -19,7 +19,7 @@ import { t } from "../lib/i18n";
  * - Footer utility actions: 打开项目 YAML 配置文件 + 从项目中移除服务
  */
 export function ServiceSettingsTab({ s }: { s: ServiceInfo; env: EnvironmentInfo }) {
-  const { projectId, projects, view, refresh, reloadProjects, notify, setSettingsDirty, openVarsModal } = useStore();
+  const { projectId, projects, view, refresh, reloadProjects, notify, setUnsaved, openVarsModal } = useStore();
   const project = projects.find((p) => p.id === projectId);
   const repoName = s.repo;
   const svcName = s.service;
@@ -43,10 +43,12 @@ export function ServiceSettingsTab({ s }: { s: ServiceInfo; env: EnvironmentInfo
   const loadedDefSig = useRef("");
 
   // the store asks "放弃修改？" before another tab / page replaces this one
+  const cancelRef = useRef<() => void>(() => undefined);
   useEffect(() => {
-    setSettingsDirty(dirty);
-    return () => setSettingsDirty(false);
-  }, [dirty, setSettingsDirty]);
+    if (!dirty) return;
+    setUnsaved("service-settings", { title: t("放弃修改？"), body: t("当前服务的设置尚未保存，离开后修改会丢失。"), discard: () => cancelRef.current() });
+    return () => setUnsaved("service-settings", null);
+  }, [dirty, setUnsaved]);
 
   /** 取消: back to what is saved. */
   const cancel = () => {
@@ -59,6 +61,7 @@ export function ServiceSettingsTab({ s }: { s: ServiceInfo; env: EnvironmentInfo
     setTried(false);
     setError(null);
   };
+  cancelRef.current = cancel;
 
   useEffect(() => {
     const curDef = defRef.current;
@@ -137,17 +140,20 @@ export function ServiceSettingsTab({ s }: { s: ServiceInfo; env: EnvironmentInfo
     setBusy(true);
     setError(null);
     try {
-      const nextDef = defFromDraft(draft, def as ServiceDef);
+      const before: ServiceDraft = JSON.parse(initial.current);
+      const nextDef = defFromDraft(rebaseDraft(before, draft, draftFromDef(def)), def);
       await api.saveService(projectId!, repoName, svcName, nextDef);
       // 自动重启 applies to a running service at once (the watcher is rebuilt); every other setting waits for the next start
       const withoutRestart = (d: object) => JSON.stringify({ ...d, restart: null, restartPatterns: null });
-      const before = JSON.parse(initial.current);
       const restartChanged = JSON.stringify([before.restart, before.restartPatterns]) !== JSON.stringify([draft.restart, draft.restartPatterns]);
       const onlyRestart = restartChanged && withoutRestart(before) === withoutRestart(draft);
-      initial.current = JSON.stringify(draft);
+      // the form shows what was saved (with what was changed elsewhere), and what was typed since
+      const saved = draftFromDef(nextDef);
+      initial.current = JSON.stringify(saved);
       loadedDefSig.current = JSON.stringify(nextDef);
       dirtyRef.current = false;
-      setSettingsDirty(false);
+      setDraft((d) => (d ? rebaseDraft(draft, d, saved) : d));
+      setUnsaved("service-settings", null);
       await reloadProjects();
       await refresh();
       notify(

@@ -10,6 +10,8 @@ import { AdjustRepos } from "./components/AdjustRepos";
 import { CommandPalette } from "./components/CommandPalette";
 import { GitPage } from "./components/GitPage";
 import { Main } from "./components/Main";
+import { Button } from "./components/Button";
+import { ErrorBoundary, PlainScreen } from "./components/ErrorBoundary";
 import { AddServiceDialog } from "./components/AddServiceDialog";
 import { NewEnvDialog } from "./components/NewEnvDialog";
 import { ProjectSettingsDialog } from "./components/ProjectSettings";
@@ -22,7 +24,8 @@ import { EffectiveVarsModal } from "./components/VarsTab";
 import { Toasts } from "./components/Toasts";
 import { TooltipHost } from "./components/Tooltip";
 import { Skeleton } from "./components/ui";
-import { retheme } from "./lib/termhub";
+import * as termhub from "./lib/termhub";
+import { fileInError } from "./lib/linkify";
 import { openView } from "./lib/gitactions";
 import { initGitEvents, useGitUi } from "./lib/gitstore";
 import { api, isTauri } from "./lib/api";
@@ -46,7 +49,7 @@ function useTheme() {
       document.documentElement.dataset.theme = dark ? "dark" : "light";
       // the title bar follows (null = whatever the system says)
       void api.setWindowTheme(want === "system" ? null : dark ? "dark" : "light");
-      requestAnimationFrame(retheme);
+      requestAnimationFrame(termhub.retheme);
     };
     apply();
     mq.addEventListener("change", apply);
@@ -175,7 +178,7 @@ function useDemoOpen(ready: boolean, hasView: boolean) {
 }
 
 export default function App() {
-  const { ready, fatal, projects, projectId, view, selectedEnv, init, addProject, newEnv, addService, adjustRepos, paletteOpen, projectSettings, deleteEnv, settingsOpen, closeConfirm, conflict, extConflict, extBatch, externalPage, confirm, prompt, switchAsk, switchFail, newBranch, missingAsk, gitPage, logsPage, portFix, varsModalKey } = useStore();
+  const { ready, fatal, projects, projectId, view, selectedEnv, init, addProject, newEnv, addService, adjustRepos, paletteOpen, projectSettings, deleteEnv, settingsOpen, closeConfirm, conflict, extConflict, extBatch, externalPage, confirm, prompt, switchAsk, switchFail, newBranch, missingAsk, gitPage, logsPage, portFix, varsModalKey, sel, tabs } = useStore();
   const setAddProject = useStore((s) => s.setAddProject);
   const sidebarHidden = useStore((s) => s.sidebarHidden);
   useTheme();
@@ -220,31 +223,55 @@ export default function App() {
   );
 
   if (!ready) return <div className="flex h-full items-center justify-center text-muted">{t("正在加载…")}</div>;
+  const badFile = fatal ? fileInError(fatal) : null;
   if (fatal)
     return (
-      <div className="flex h-full flex-col items-center justify-center gap-2 px-8 text-center">
-        <div className="text-[15px] font-semibold text-err">{t("无法读取数据")}</div>
-        <div className="max-w-[560px] font-mono text-[12px] text-muted">{fatal}</div>
-      </div>
+      <>
+        <PlainScreen
+          testid="fatal"
+          title={t("无法读取数据")}
+          detail={fatal}
+          actions={
+            <>
+              <Button variant="primary" data-testid="fatal-retry" onClick={() => void init()}>
+                {t("重试")}
+              </Button>
+              {badFile && (
+                <Button data-testid="fatal-open" title={badFile.file} onClick={() => termhub.hub.onOpenFile?.(badFile.file, badFile.line, badFile.col)}>
+                  {t("打开这个文件")}
+                </Button>
+              )}
+            </>
+          }
+        >
+          {badFile ? t("Kovra 的一个数据文件读不出来，多半是格式写错了。改好这个文件，再点「重试」。") : null}
+        </PlainScreen>
+        {closeConfirm && <CloseConfirm summary={closeConfirm} />}
+        <Toasts />
+      </>
     );
 
   const env = view?.environments.find((e) => e.id === selectedEnv);
   const adjustEnv = adjustRepos ? view?.environments.find((e) => e.id === adjustRepos) : undefined;
+  // going to another page tries again after one that failed to draw
+  const where = [projectId, gitPage?.tab, gitPage?.path, externalPage, logsPage, env?.id, env && sel[env.id], env && tabs[(sel[env.id] ?? "").slice(2)]].join("|");
   const page = (
     <div className={`island flex min-w-0 flex-1 ${gitPage ? "" : "overflow-hidden rounded-[10px] bg-panel"}`}>
-      {gitPage ? (
-        <GitPage key={projectId ?? ""} />
-      ) : externalPage ? (
-        <ExternalPage />
-      ) : logsPage ? (
-        <LogsPage key={projectId ?? ""} />
-      ) : env ? (
-        <Main key={env.id} env={env} />
-      ) : view ? (
-        <main className="flex flex-1 items-center justify-center text-muted">{t("这个项目里还没有可用的环境（仓库路径可能失效了）。")}</main>
-      ) : (
-        <EnvSkeleton />
-      )}
+      <ErrorBoundary area="page" resetKey={where}>
+        {gitPage ? (
+          <GitPage key={projectId ?? ""} />
+        ) : externalPage ? (
+          <ExternalPage />
+        ) : logsPage ? (
+          <LogsPage key={projectId ?? ""} />
+        ) : env ? (
+          <Main key={env.id} env={env} />
+        ) : view ? (
+          <main className="flex flex-1 items-center justify-center text-muted">{t("这个项目里还没有可用的环境（仓库路径可能失效了）。")}</main>
+        ) : (
+          <EnvSkeleton />
+        )}
+      </ErrorBoundary>
     </div>
   );
   const empty = (

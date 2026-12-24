@@ -11,7 +11,7 @@ import { t, tr } from "../lib/i18n";
  * first. When it is the last service of its repository the question whether the repository goes with it is asked in the same dialog.
  */
 export function RemoveServiceDialog({ repo, service, onClose }: { repo: string; service: string; onClose: () => void }) {
-  const { projectId, projects, view, reloadProjects, refresh, setSettingsDirty, notify } = useStore();
+  const { projectId, projects, view, reloadProjects, refresh, setUnsaved, notify } = useStore();
   const project = projects.find((p) => p.id === projectId);
   const last = Object.keys(project?.repos.find((r) => r.name === repo)?.services ?? {}).length === 1;
   const [alsoRepo, setAlsoRepo] = useState(false);
@@ -26,7 +26,7 @@ export function RemoveServiceDialog({ repo, service, onClose }: { repo: string; 
     try {
       const r = await api.removeService(projectId, repo, service, last && alsoRepo);
       // the page of the removed service goes: nothing left to guard in its settings
-      setSettingsDirty(false);
+      setUnsaved("service-settings", null);
       await reloadProjects();
       await refresh();
       useStore.getState().select("");

@@ -1,6 +1,7 @@
 import { Pin } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { api } from "../lib/api";
+import { isImeKey } from "../lib/keys";
 import { isActive } from "../lib/status";
 import { useStore } from "../lib/store";
 import type { EnvironmentInfo, PortCheck, ServiceInfo } from "../lib/types";
@@ -118,7 +119,7 @@ function PortPopover({ env, s, anchor, onClose, ignore }: { env: EnvironmentInfo
       aria-label={t("{short} 的端口", { short })}
       className="w-[300px] max-w-[88vw] p-3.5"
       onKeyDown={(e) => {
-        if (e.key === "Enter" && !locked && canSave && (e.target as HTMLElement).tagName === "INPUT") {
+        if (e.key === "Enter" && !isImeKey(e.nativeEvent) && !locked && canSave && (e.target as HTMLElement).tagName === "INPUT") {
           e.preventDefault();
           void save(Number(typed), running);
         }

@@ -105,6 +105,18 @@ export interface ConfirmState {
   onCancel?: () => void;
 }
 
+/**
+ * Work on a page that is not saved yet (`setUnsaved`): whatever leaves the page asks first (`guard`). A page registers its own
+ * under a name of its own while it has some, and takes it back when it is saved or gone.
+ */
+export interface Unsaved {
+  /** the question, and what would be lost */
+  title: string;
+  body: ReactNode;
+  /** 放弃修改 was chosen: put the page back to what is saved (it may stay on screen) */
+  discard: () => void;
+}
+
 export interface PromptState {
   title: string;
   label: string;
@@ -246,8 +258,8 @@ interface State {
   termColors: Record<string, TermColor>;
   setTermLabel: (key: string, label: string) => void;
   setTermColor: (key: string, color: TermColor | null) => void;
-  /** the settings tab has edits that are not saved: leaving it asks first */
-  settingsDirty: boolean;
+  /** what leaving the page on screen would lose, by who registered it (`service-settings`, ...): empty = nothing */
+  unsaved: Record<string, Unsaved>;
   /** the settings tab is opened with the 高级 part unfolded */
   settingsAdv: boolean;
   /** service key whose read-only effective env vars modal is open */
@@ -306,7 +318,8 @@ interface State {
 
   init: () => Promise<void>;
   reloadProjects: () => Promise<void>;
-  selectProject: (id: string) => Promise<void>;
+  /** Open a project; asks first when something is not saved. Resolves with whether it was opened. */
+  selectProject: (id: string) => Promise<boolean>;
   /** Show an environment the way it was left (the overview the first time). */
   selectEnv: (id: string) => void;
   /** Show an environment's overview. */
@@ -319,9 +332,9 @@ interface State {
   setTab: (key: string, tab: ServiceTab) => void;
   /** Show the service's own terminal ("") or one of its extra terminals on its page. */
   showTerm: (key: string, id: string) => void;
-  setSettingsDirty: (v: boolean) => void;
-  /** Run `go` now, or after "放弃修改？" when the settings tab has unsaved edits. */
-  guard: (go: () => void) => void;
+  setUnsaved: (who: string, work: Unsaved | null) => void;
+  /** Leave the page on screen: run `go` now, or after 「放弃修改」 when something on it is not saved (`stay`: the user went on editing). */
+  guard: (go: () => void, stay?: () => void) => void;
   setExpanded: (id: string | null) => void;
   setSidebarHidden: (v: boolean) => void;
   setSidebarWidth: (v: number | null) => void;
@@ -463,6 +476,12 @@ function patchView(view: EnvironmentsView, ev: ServiceStatusEvent): Environments
 
 const msg = (e: unknown) => String(e instanceof Error ? e.message : e);
 
+/** What a read that repeats in the background fails with at the moment, by what is read. */
+const failing = new Map<string, string>();
+
+/** The terminals of services that are being asked for: a second request waits for the first one instead of opening another shell. */
+const ensuring = new Map<string, Promise<string | null>>();
+
 /** The last port followed per service key, so switching back to a previously used port still follows. */
 const followed = new Map<string, number>();
 
@@ -509,6 +528,44 @@ export const useStore = create<State>((set, get) => {
       get().notify(msg(e), "error");
       return false;
     }
+  };
+
+  /** A read in the background failed: the same message is shown once, until the read works again or fails with another one. */
+  const readFailed = (what: string, e: unknown) => {
+    const text = msg(e);
+    const known = [...failing.values()].includes(text);
+    failing.set(what, text);
+    if (!known) get().notify(text, "error");
+  };
+
+  /** Leave the page on screen, unless `stays` says that it is still the one shown afterwards (nothing is lost then, nothing is asked). */
+  const leave = (stays: boolean, go: () => void) => (stays ? go() : get().guard(go));
+  const mayLeave = () => new Promise<boolean>((done) => get().guard(() => done(true), () => done(false)));
+  const onServicePages = () => !get().gitPage && !get().logsPage && !get().externalPage;
+  /** What the main area shows of the open environment: `s:<service key>`, or "" (also while another page covers it). */
+  const shownPage = () => {
+    const { selectedEnv, sel } = get();
+    return selectedEnv && onServicePages() ? (sel[selectedEnv] ?? "") : "";
+  };
+
+  /** Show a project from scratch (whatever was on screen is gone: `selectProject` asks about unsaved work). */
+  const openProject = async (id: string) => {
+    const switching = get().projectId != null;
+    lsSet("kovra.project", id);
+    set((st) => ({
+      projectId: id,
+      view: null,
+      selectedEnv: null,
+      expandedEnv: null,
+      envFilter: switching ? null : st.envFilter,
+      adjustRepos: null,
+      deleteEnv: null,
+      portFix: null,
+      unsaved: {},
+      gitPage: null,
+      varsModalKey: null,
+    }));
+    await get().refresh();
   };
 
   const mark = (keys: string[], op: PendingOp | null) =>
@@ -624,7 +681,8 @@ export const useStore = create<State>((set, get) => {
       const st = get();
       const hit = allRows().find((r) => r.s.key === key);
       if (!hit || hit.s.status !== "crashed") return;
-      if (st.selectedEnv && st.sel[st.selectedEnv] === `s:${key}`) return;
+      // (a page of Git, the logs or the external processes covers the service's own page: it does not say so then)
+      if (shownPage() === `s:${key}`) return;
       const last = logStore.lastError(key)?.text.trim();
       const blocked = hit.all.filter((d) => d.blocked_by === `${hit.s.repo}/${hit.s.service}`).map((d) => d.key);
       st.notify(t("{serviceLabel} 已崩溃", { serviceLabel: serviceLabel(hit.s, hit.all) }), "crash", { label: t("重启"), fn: () => void get().restartCrashed(key, blocked) }, { detail: last || hit.s.reason || undefined, life: 12_000 });
@@ -708,7 +766,7 @@ export const useStore = create<State>((set, get) => {
         return { termColors: next };
       });
     },
-    settingsDirty: false,
+    unsaved: {},
     settingsAdv: false,
     varsModalKey: null,
     openVarsModal: (varsModalKey) => set({ varsModalKey }),
@@ -747,6 +805,8 @@ export const useStore = create<State>((set, get) => {
     localFilesVersion: 0,
 
     async init() {
+      // (「重试」 on the screen that says that the data cannot be read)
+      if (get().fatal) set({ fatal: null, ready: false });
       try {
         if (!subscribed) {
           subscribed = true;
@@ -760,8 +820,11 @@ export const useStore = create<State>((set, get) => {
             }
             usage.record(ev.key, ev.cpu_pct, ev.mem_bytes);
             if (ev.listening_elsewhere?.length) void followProgramPort(ev.key, ev.listening_elsewhere);
-            if (ev.term) set((st) => (st.svcTerms[ev.key] === ev.term ? st : { svcTerms: { ...st.svcTerms, [ev.key]: ev.term! } }));
+            const old = get().svcTerms[ev.key];
+            if (ev.term && ev.term !== old) set((st) => ({ svcTerms: { ...st.svcTerms, [ev.key]: ev.term! } }));
             if (v) set({ view: patchView(v, ev) });
+            // the service has another shell: the terminal of the last one goes
+            if (ev.term && old && ev.term !== old) termhub.disposeTerm(old);
             if (ev.status === "crashed" && was && was !== "crashed") announceCrash(ev.key);
           });
           await api.on("log-batch", (b) => logStore.append(b.key, b.lines));
@@ -786,7 +849,17 @@ export const useStore = create<State>((set, get) => {
             termhub.exited(x.id, x.code);
             // an extra terminal whose shell ended (`exit`) is gone: its tab goes away by itself
             if (get().terms.some((term) => term.info.id === x.id)) void get().closeTerminal(x.id);
+            // the one of a service stays while it is on screen (the page gets a new shell when it is opened again, or on Enter)
+            else if (!termhub.getHandle(x.id)?.el.isConnected) termhub.disposeTerm(x.id);
           });
+          termhub.hub.onReopen = (id) => {
+            const key = Object.entries(get().svcTerms).find(([, term]) => term === id)?.[0];
+            if (!key) return;
+            termhub.hub.focusNext = true;
+            void get()
+              .ensureServiceTerm(key)
+              .then((term) => !term && (termhub.hub.focusNext = false));
+          };
           await api.on("envs-changed", (e) => {
             if (e.project_id === get().projectId) void get().refresh();
             void get().reloadProjects();
@@ -797,7 +870,7 @@ export const useStore = create<State>((set, get) => {
           await api.on("open-env", (ev) => {
             const go = () => get().selectEnv(ev.env_id);
             if (ev.project_id === get().projectId) go();
-            else void get().selectProject(ev.project_id).then(go);
+            else void get().selectProject(ev.project_id).then((opened) => opened && go());
           });
           // worktrees created elsewhere show up: look again when the window gets focus and every 5 seconds
           window.addEventListener("focus", () => void get().refresh());
@@ -821,7 +894,10 @@ export const useStore = create<State>((set, get) => {
           () => undefined,
         );
         void api.listShells().then(
-          (shells) => set({ shells }),
+          (shells) => {
+            termhub.setWindowsBuild(shells.windows_build);
+            set({ shells });
+          },
           () => set({ shells: { shells: [], default: null } }),
         );
         void api.toolsInfo().then(
@@ -829,7 +905,7 @@ export const useStore = create<State>((set, get) => {
           () => set({ tools: { vscode: false, terminal: "powershell" } }),
         );
         const first = projects.find((x) => x.id === params.get("project")) ?? projects.find((x) => x.id === lsGet("kovra.project")) ?? projects[0];
-        if (first) await get().selectProject(first.id);
+        if (first) await openProject(first.id);
         set({ ready: true });
       } catch (e) {
         set({ fatal: msg(e), ready: true });
@@ -839,34 +915,22 @@ export const useStore = create<State>((set, get) => {
     async reloadProjects() {
       try {
         const projects = await api.listProjects();
+        failing.delete("projects");
         set({ projects });
         const cur = get().projectId;
         if (cur && !projects.some((p) => p.id === cur)) {
-          if (projects[0]) await get().selectProject(projects[0].id);
+          if (projects[0]) await openProject(projects[0].id);
           else set({ projectId: null, view: null, selectedEnv: null });
         }
       } catch (e) {
-        get().notify(msg(e), "error");
+        readFailed("projects", e);
       }
     },
 
     async selectProject(id) {
-      const switching = get().projectId != null;
-      lsSet("kovra.project", id);
-      set((st) => ({
-        projectId: id,
-        view: null,
-        selectedEnv: null,
-        expandedEnv: null,
-        envFilter: switching ? null : st.envFilter,
-        adjustRepos: null,
-        deleteEnv: null,
-        portFix: null,
-        settingsDirty: false,
-        gitPage: null,
-        varsModalKey: null,
-      }));
-      await get().refresh();
+      if (!(await mayLeave())) return false;
+      await openProject(id);
+      return true;
     },
 
     async refresh() {
@@ -875,6 +939,7 @@ export const useStore = create<State>((set, get) => {
       try {
         const view = await api.getEnvironments(id);
         if (get().projectId !== id) return;
+        failing.delete("environments");
         const want = get().selectedEnv ?? params.get("env") ?? lsGet(`kovra.env.${id}`);
         const env = view.environments.find((e) => e.id === want) ?? view.environments[0];
         const cur = get().view;
@@ -887,12 +952,12 @@ export const useStore = create<State>((set, get) => {
         await Promise.all(view.environments.map((e) => syncLogs(e)));
         if (env) ensureSelection(env);
       } catch (e) {
-        get().notify(msg(e), "error");
+        readFailed("environments", e);
       }
     },
 
     selectEnv(id) {
-      get().guard(() => {
+      leave(onServicePages() && id === get().selectedEnv, () => {
         const { projectId, view } = get();
         if (projectId) lsSet(`kovra.env.${projectId}`, id);
         // a filter that is on follows the environment that is chosen
@@ -909,7 +974,7 @@ export const useStore = create<State>((set, get) => {
     },
 
     select(what) {
-      get().guard(() => {
+      leave(onServicePages() && what === shownPage(), () => {
         const { selectedEnv, projectId } = get();
         if (!selectedEnv) return;
         set((st) => ({ sel: { ...st.sel, [selectedEnv]: what }, externalPage: false, gitPage: null, logsPage: false }));
@@ -920,7 +985,7 @@ export const useStore = create<State>((set, get) => {
       });
     },
     openService(key, tab = "terminal", advanced = false) {
-      get().guard(() => {
+      leave(shownPage() === `s:${key}` && tab === (get().tabs[key] ?? "terminal"), () => {
         // the process table lists every environment: the service's own environment becomes the open one
         const owner = get().view?.environments.find((e) => e.services.some((s) => s.key === key));
         if (owner && owner.id !== get().selectedEnv) {
@@ -933,7 +998,7 @@ export const useStore = create<State>((set, get) => {
       });
     },
     setTab(key, tab) {
-      get().guard(() => set((st) => ({ tabs: { ...st.tabs, [key]: tab } })));
+      leave(tab === (get().tabs[key] ?? "terminal"), () => set((st) => ({ tabs: { ...st.tabs, [key]: tab } })));
     },
     showTerm(key, id) {
       get().guard(() =>
@@ -945,19 +1010,27 @@ export const useStore = create<State>((set, get) => {
         }),
       );
     },
-    setSettingsDirty: (settingsDirty) => set({ settingsDirty }),
-    guard(go) {
-      if (!get().settingsDirty) return go();
+    setUnsaved(who, work) {
+      const { [who]: had, ...rest } = get().unsaved;
+      if (work) set({ unsaved: { ...rest, [who]: work } });
+      else if (had) set({ unsaved: rest });
+    },
+    guard(go, stay) {
+      const [first] = Object.values(get().unsaved);
+      if (!first) return go();
       get().askConfirm({
-        title: t("放弃修改？"),
-        body: t("当前服务的设置尚未保存，离开后修改会丢失。"),
+        title: first.title,
+        body: first.body,
         confirmLabel: t("放弃修改"),
         cancelLabel: t("继续编辑"),
         danger: true,
         onConfirm: () => {
-          set({ settingsDirty: false });
+          const works = Object.values(get().unsaved);
+          set({ unsaved: {} });
+          for (const w of works) w.discard();
           go();
         },
+        onCancel: stay,
       });
     },
     setExpanded: (expandedEnv) => set({ expandedEnv }),
@@ -1260,6 +1333,8 @@ export const useStore = create<State>((set, get) => {
     hideEnv: async (env) => {
       const pid = get().projectId;
       if (!pid) return;
+      // the page of the open environment goes with it
+      if (env === get().selectedEnv && !(await mayLeave())) return;
       const name = envName(env);
       await run(async () => {
         await api.hideEnv(pid, env);
@@ -1297,19 +1372,31 @@ export const useStore = create<State>((set, get) => {
         });
       });
     },
-    ensureServiceTerm: async (key) => {
-      try {
-        const term = await api.ensureServiceTerminal(key, termhub.hub.size.cols, termhub.hub.size.rows);
-        set((st) =>
-          st.svcTerms[key] === term.id && st.shellNames[term.id] === term.shell_name && st.shellIds[term.id] === term.shell
-            ? st
-            : { svcTerms: { ...st.svcTerms, [key]: term.id }, shellNames: { ...st.shellNames, [term.id]: term.shell_name }, shellIds: { ...st.shellIds, [term.id]: term.shell } },
-        );
-        return term.id;
-      } catch (e) {
-        get().notify(msg(e), "error");
-        return null;
-      }
+    ensureServiceTerm: (key) => {
+      const asked = ensuring.get(key);
+      if (asked) return asked;
+      const ask = async (): Promise<string | null> => {
+        const before = get().svcTerms[key];
+        try {
+          const term = await api.ensureServiceTerminal(key, termhub.hub.size.cols, termhub.hub.size.rows);
+          const old = get().svcTerms[key];
+          // an event has named a newer one while the answer was on its way (the service was started in a shell of its own)
+          if (old && old !== before && old !== term.id && !termhub.hasEnded(old)) return ask();
+          set((st) =>
+            st.svcTerms[key] === term.id && st.shellNames[term.id] === term.shell_name && st.shellIds[term.id] === term.shell
+              ? st
+              : { svcTerms: { ...st.svcTerms, [key]: term.id }, shellNames: { ...st.shellNames, [term.id]: term.shell_name }, shellIds: { ...st.shellIds, [term.id]: term.shell } },
+          );
+          if (old && old !== term.id) termhub.disposeTerm(old);
+          return term.id;
+        } catch (e) {
+          get().notify(msg(e), "error");
+          return null;
+        }
+      };
+      const going = ask().finally(() => ensuring.delete(key));
+      ensuring.set(key, going);
+      return going;
     },
     resetCommand: async (key) => {
       await run(async () => {

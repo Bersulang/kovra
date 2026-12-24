@@ -2,11 +2,14 @@ import { useEffect } from "react";
 import { platformInfo } from "./format";
 import { ensureGit, openPush, updateProject } from "./gitactions";
 import { useGitUi } from "./gitstore";
+import { isImeKey } from "./keys";
 import { useStore } from "./store";
 
 /**
  * The window's shortcuts. With the focus in a terminal the terminal comes first: only Ctrl+1..9 and
  * Ctrl+Shift+<key> are taken from it (Ctrl+K and Ctrl+C are the shell's, so the palette opens with Ctrl+Shift+P there).
+ * On macOS the shell has Ctrl and the app has ⌘: nothing is left to the terminal (the items of the menu bar arrive here as key
+ * presses, whatever has the focus).
  */
 export function useShortcuts() {
   useEffect(() => {
@@ -24,11 +27,11 @@ export function useShortcuts() {
         } else st.openGit("log");
         return;
       }
-      if (e.altKey || e.isComposing || !(mac ? e.metaKey : e.ctrlKey)) return;
+      if (e.altKey || isImeKey(e) || !(mac ? e.metaKey : e.ctrlKey)) return;
       const k = e.key.toLowerCase();
       const digit = !e.shiftKey && /^[1-9]$/.test(e.key);
       const inTerm = !!(e.target as Element | null)?.closest?.(".xterm");
-      if (inTerm && !e.shiftKey && !digit) return;
+      if (inTerm && !mac && !e.shiftKey && !digit) return;
       const st = useStore.getState();
       const palette = k === "p" ? e.shiftKey : k === "k" && !e.shiftKey;
       // a dialog is open: the shortcuts wait (the palette itself is the one thing that still toggles)

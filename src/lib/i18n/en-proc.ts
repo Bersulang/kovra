@@ -245,6 +245,7 @@ export const enProc = {
   "取消只看 {name}": "Stop showing only {name}",
   "只看 {name}  {x}": "Only {name}  {x}",
   "筛选进程": "Filter processes",
+  "文件较大，只展示末尾 {linesCount} 行": (v) => `Large file; only the last ${plural(v.linesCount, "line")} are shown`,
   "筛选进程或命令": "Filter processes or commands",
   "按状态筛选": "Filter by status",
   "分组": "Group",

@@ -156,6 +156,7 @@ export const enUi = {
   "已复制终端片段，可直接粘贴给 AI": "Copied the terminal excerpt, ready to paste to an AI",
   "搜索终端": "Search terminal",
   "无结果": "No results",
+  "表达式无效": "Invalid expression",
   "正则表达式": "Regular expression",
   "上一个 (Shift+Enter)": "Previous (Shift+Enter)",
   "下一个 (Enter)": "Next (Enter)",
