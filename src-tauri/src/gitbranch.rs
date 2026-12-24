@@ -659,8 +659,11 @@ pub fn prepare_checkout(dir: &str, req: &CheckoutRequest) -> Result<Prepared, St
             if commit_of(dir, &base).is_none() {
                 return Err(trf!("基准 {base} 不存在", "The base {base} does not exist"));
             }
+            // (its own name on the remote: a push must not go to the branch it only started from)
+            let no_track = git::tracks_other_branch(dir, &target, &base).then(|| "--no-track".to_string());
             if !req.checkout {
                 let mut a = vec!["branch".to_string()];
+                a.extend(no_track);
                 if req.overwrite {
                     a.push("-f".into());
                 }
@@ -669,7 +672,10 @@ pub fn prepare_checkout(dir: &str, req: &CheckoutRequest) -> Result<Prepared, St
                 write_ok(dir, &refs, None)?;
                 return Ok(Prepared::Done(CheckoutOutcome { status: "ok".into(), branch: cur, unchanged: true, ..Default::default() }));
             }
-            (vec!["switch".into(), if req.overwrite { "-C".into() } else { "-c".into() }, target.clone(), base], Some(target.clone()))
+            let mut a = vec!["switch".to_string()];
+            a.extend(no_track);
+            a.extend([if req.overwrite { "-C".into() } else { "-c".into() }, target.clone(), base]);
+            (a, Some(target.clone()))
         }
         other => return Err(trf!("未知的签出对象：{other}", "Unknown checkout target: {other}")),
     };

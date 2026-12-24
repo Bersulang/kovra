@@ -1514,3 +1514,23 @@ fn check_out_and_rebase_stays_where_it_was_when_the_rebase_cannot_run() {
     assert_eq!((o.status.as_str(), o.branch.as_deref(), o.stash_kept), ("ok", Some("feature"), false), "{}", o.output);
     assert_eq!(read_file(p, "a.txt"), nine(&[(5, "local")]));
 }
+
+#[test]
+fn a_branch_that_starts_from_another_remote_branch_is_pushed_under_its_own_name() {
+    let Some((_bare, w)) = with_remote() else { return };
+    let (p, dir) = (w.path(), d(w.path()));
+    let create = |name: &str, base: &str, checkout: bool| CheckoutRequest { base: Some(base.into()), checkout, ..req("create", name) };
+    checkout(&dir, &create("feature", "origin/main", true)).unwrap();
+    checkout(&dir, &create("only/made", "origin/main", false)).unwrap();
+    let t = tempfile::tempdir().unwrap();
+    git::add_worktree(&dir, &t.path().join("env"), "env/x", "origin/main").unwrap();
+    git::switch_create(&t.path().join("env"), "env/y", "origin/main").unwrap();
+    for b in ["feature", "only/made", "env/x", "env/y"] {
+        let v = push_preview(&dir, Some(b), None, None).unwrap();
+        assert_eq!((v.upstream, v.target.as_str(), v.new_branch), (None, b, true));
+    }
+    // the remote branch of the same name is the upstream, as before
+    assert!(g(p, &["push", "-q", "origin", "feature:topic/a"]));
+    checkout(&dir, &create("topic/a", "origin/topic/a", true)).unwrap();
+    assert_eq!(push_preview(&dir, None, None, None).unwrap().upstream.as_deref(), Some("origin/topic/a"));
+}
