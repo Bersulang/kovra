@@ -3,7 +3,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { open as openDialog, save as saveDialog } from "@tauri-apps/plugin-dialog";
-import { openUrl, revealItemInDir } from "@tauri-apps/plugin-opener";
+import { revealItemInDir } from "@tauri-apps/plugin-opener";
 import type {
   GitShelfItem,
   GitShelfSel,
@@ -440,7 +440,7 @@ export const api = {
 
   /** Open an address in the system browser. */
   openUrl: async (url: string) => {
-    if (isTauri) await openUrl(url);
+    if (isTauri) await call<null>("open_url", { url });
     else window.open(url, "_blank", "noopener");
   },
 

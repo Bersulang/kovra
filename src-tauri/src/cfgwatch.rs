@@ -570,6 +570,11 @@ impl Supervisor {
         });
     }
 
+    /// The services whose key begins with `prefix` are gone: their watchers end.
+    pub(crate) fn cfg_forget(&self, prefix: &str) {
+        self.inner.cfg.slots.lock().unwrap().retain(|k, _| !k.starts_with(prefix));
+    }
+
     /// The setting as the service page shows it (`None`: off).
     pub(crate) fn auto_restart_info(&self, key: &str, def: &ServiceDef) -> Option<AutoRestartInfo> {
         let patterns = def.restart_on_change.clone()?;

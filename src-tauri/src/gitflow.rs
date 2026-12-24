@@ -40,6 +40,7 @@ impl Supervisor {
     /// services then stay stopped (their files are in between) and are started by the next call for this directory that does not hold
     /// them again. Returns the services that were restarted and the ones that are held.
     pub async fn with_dir_stopped_hold<T: Send + 'static>(&self, project_id: &str, dir: &str, f: impl FnOnce() -> (T, bool) + Send + 'static) -> Result<(T, Vec<String>, Vec<String>), String> {
+        let ticket = self.ticket();
         let (project, _s, plan) = self.plan(project_id).await?;
         let dir_norm = norm_path(dir);
         if self.inner.switching.lock().unwrap().contains(&dir_norm) || !self.inner.git_busy.lock().unwrap().insert(dir_norm.clone()) {
@@ -56,7 +57,7 @@ impl Supervisor {
         let mut stop_err = None;
         for (k, _) in &running {
             if self.key_is_active(k)
-                && let Err(e) = self.stop_service(k).await
+                && let Err(e) = self.halt(k).await
             {
                 stop_err = Some(e);
                 break;
@@ -73,6 +74,8 @@ impl Supervisor {
         let mut restarted = vec![];
         let mut held = vec![];
         let mut start_err = None;
+        // stopped by the user in the meantime: that stands
+        running.retain(|(k, _)| !self.stopped_since(k, ticket));
         if hold && !running.is_empty() {
             held = running.iter().map(|(_, s)| s.clone()).collect();
             self.inner.git_hold.lock().unwrap().insert(dir_norm.clone(), running.clone());
@@ -81,7 +84,7 @@ impl Supervisor {
             match self.plan(project_id).await {
                 Ok((_p, _s, plan)) => {
                     let roots: Vec<String> = running.iter().map(|(k, _)| k.clone()).filter(|k| plan.owner_of(k).is_some()).collect();
-                    match self.start_keys(&project, &plan, roots.clone()) {
+                    match self.start_keys(&project, &plan, roots.clone(), ticket) {
                         Ok(()) => restarted = running.iter().filter(|(k, _)| roots.contains(k)).map(|(_, s)| s.clone()).collect(),
                         Err(e) => start_err = Some(e),
                     }

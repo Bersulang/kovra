@@ -257,6 +257,12 @@ impl Supervisor {
 
     /// Start one service. When a listed external process holds its port nothing is started: `blocked_by_external` says who.
     pub async fn start_service(&self, key: &str) -> Result<StartServiceResult, String> {
+        self.start_service_since(key, self.ticket()).await
+    }
+
+    /// `ticket`: when what asked for the start began. A service that was stopped since stays stopped (the result is that of a start
+    /// that was stopped a moment later).
+    pub(crate) async fn start_service_since(&self, key: &str, ticket: u64) -> Result<StartServiceResult, String> {
         let (project_id, _env, short) = envs::parse_key(key).ok_or_else(|| trf!("无效的服务键：{key}", "Invalid service key: {key}"))?;
         let (project, _s, plan) = self.plan(project_id).await?;
         if plan.owner_of(key).is_none() {
@@ -265,13 +271,18 @@ impl Supervisor {
         if let Some(b) = self.external_blocks(&project, &plan, &[key.to_string()]).await?.into_iter().next() {
             return Ok(StartServiceResult { started: false, blocked_by_external: Some(b) });
         }
-        self.start_keys(&project, &plan, vec![key.to_string()])?;
+        self.start_keys(&project, &plan, vec![key.to_string()], ticket)?;
         Ok(StartServiceResult { started: true, blocked_by_external: None })
     }
 
     /// Start an environment: its own services only. Everything starts in parallel. Not started at all (`started: false`) when directories are shared with a running
     /// environment (`force` starts anyway) or when external processes hold ports: `choice` says what to do with those.
     pub async fn start_env(&self, project_id: &str, env: &str, force: bool, choice: Option<ExternalChoice>) -> Result<StartEnvResult, String> {
+        self.start_env_since(project_id, env, force, choice, self.ticket()).await
+    }
+
+    /// `ticket`: see [`Self::start_service_since`].
+    pub(crate) async fn start_env_since(&self, project_id: &str, env: &str, force: bool, choice: Option<ExternalChoice>, ticket: u64) -> Result<StartEnvResult, String> {
         let (project, _s, plan) = self.plan(project_id).await?;
         let e = plan.find_env(env).ok_or_else(|| trf!("环境 {env} 不存在", "Environment {env} does not exist"))?;
         let conflicts = self.find_conflicts(project_id, e);
@@ -308,13 +319,14 @@ impl Supervisor {
             }
             None => {}
         }
-        self.start_keys(&project, &plan, roots)?;
+        self.start_keys(&project, &plan, roots, ticket)?;
         Ok(StartEnvResult { started: true, conflicts, external: vec![] })
     }
 
     /// Take a service over: end the external process, wait up to 5 s for the port, and start
     /// the service with its current command in its own terminal.
     pub async fn take_over(&self, project_id: &str, env: &str, service: &str, pid: u32, created_at: u64) -> Result<TakeOverResult, String> {
+        let ticket = self.ticket();
         let (project, _s, plan) = self.plan(project_id).await?;
         let (key, port) = {
             let e = plan.find_env(env).ok_or_else(|| trf!("环境 {env} 不存在", "Environment {env} does not exist"))?;
@@ -331,7 +343,7 @@ impl Supervisor {
         };
         let port = port.ok_or_else(|| trf!("{service} 没有端口，不能接管", "{service} has no port, so it can't be taken over"))?;
         let ended = self.end_blockers(&[ExternalBlock { key: key.clone(), service: service.to_string(), port, process }]).await?;
-        self.start_keys(&project, &plan, vec![key])?;
+        self.start_keys(&project, &plan, vec![key], ticket)?;
         Ok(TakeOverResult { ended })
     }
 }

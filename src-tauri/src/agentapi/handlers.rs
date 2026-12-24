@@ -390,10 +390,7 @@ async fn start(ctx: &Ctx, p: &Params<'_>, restart: bool) -> Result<Value, ApiErr
     let target = named_service(&scope.env, p)?.map(|s| s.key.clone());
     match &target {
         Some(key) => {
-            if restart {
-                sup.stop_service(key).await.map_err(failed)?;
-            }
-            let r = sup.start_service(key).await.map_err(failed)?;
+            let r = if restart { sup.restart(key).await } else { sup.start_service(key).await }.map_err(failed)?;
             if !r.started {
                 return Err(blocked(&[], &r.blocked_by_external.into_iter().collect::<Vec<_>>()));
             }

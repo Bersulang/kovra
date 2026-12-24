@@ -262,6 +262,16 @@ impl LogSink {
         rx
     }
 
+    /// Number the lines from `seq` on (a service that takes the place of a deleted one of the same key: readers that remember
+    /// how far they got must not skip its lines).
+    pub fn number_from(&self, seq: u64) {
+        self.inner.lock().unwrap().next_seq = seq;
+    }
+
+    pub fn next_seq(&self) -> u64 {
+        self.inner.lock().unwrap().next_seq
+    }
+
     pub fn disarm_ready(&self) {
         self.inner.lock().unwrap().ready = None;
     }

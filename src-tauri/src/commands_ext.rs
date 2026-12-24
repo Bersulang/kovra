@@ -11,10 +11,33 @@ pub fn project_file_path(state: State<'_, AppState>, project_id: String) -> CmdR
     Ok(state.store.project_path(&project_id)?.to_string_lossy().into_owned())
 }
 
+/// Open a file or an address with the program the system has for it. The program is the user's: it stays when Kovra ends.
+async fn open_default(app: AppHandle, target: String) -> CmdResult<()> {
+    #[cfg(windows)]
+    {
+        let _ = app;
+        tauri::async_runtime::spawn_blocking(move || shellops::open_default(&target)).await.map_err(|e| e.to_string())?
+    }
+    #[cfg(not(windows))]
+    {
+        use tauri_plugin_opener::OpenerExt;
+        let r = if shellops::is_web_address(&target) { app.opener().open_url(&target, None::<&str>) } else { app.opener().open_path(&target, None::<&str>) };
+        r.map_err(|e| e.to_string())
+    }
+}
+
+/// Open an address (a service's page, a link in a terminal) in the browser.
+#[tauri::command]
+pub async fn open_url(app: AppHandle, url: String) -> CmdResult<()> {
+    if !shellops::is_web_address(&url) {
+        return Err(trf!("不能打开这个地址：{url}", "This address can't be opened: {url}"));
+    }
+    open_default(app, url.clone()).await.map_err(|e| trf!("无法打开 {url}：{e}", "Couldn't open {url}: {e}"))
+}
+
 /// Open the project file (or a repo's `.kovra.yaml`) with the system default program.
 #[tauri::command]
-pub fn open_config(app: AppHandle, state: State<'_, AppState>, project_id: String, repo: Option<String>) -> CmdResult<String> {
-    use tauri_plugin_opener::OpenerExt;
+pub async fn open_config(app: AppHandle, state: State<'_, AppState>, project_id: String, repo: Option<String>) -> CmdResult<String> {
     let path = match repo {
         None => state.store.project_path(&project_id)?,
         Some(name) => {
@@ -35,7 +58,7 @@ pub fn open_config(app: AppHandle, state: State<'_, AppState>, project_id: Strin
         return Err(trf!("文件不存在：{}", "File does not exist: {}", path.display()));
     }
     let s = path.to_string_lossy().into_owned();
-    app.opener().open_path(&s, None::<&str>).map_err(|e| trf!("无法打开 {s}：{e}", "Couldn't open {s}: {e}"))?;
+    open_default(app, s.clone()).await.map_err(|e| trf!("无法打开 {s}：{e}", "Couldn't open {s}: {e}"))?;
     Ok(s)
 }
 
