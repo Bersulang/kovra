@@ -16,13 +16,30 @@ __thk_precmd() {
   return $c
 }
 __thk_postcmd() { __thk_inprompt=0; }
+# The line that was typed, into __thk_line. BASH_COMMAND is only its first simple command (`cd app` of `cd app && npm run dev`); the
+# history has all of it. Not every line gets there (HISTCONTROL, a history that is off): the last entry is this line when its number
+# is new or when it contains the command that runs, else BASH_COMMAND has to do. (No [[ =~ ]]: it would overwrite the user's BASH_REMATCH.)
+__thk_typed() {
+  local h n
+  __thk_line=$BASH_COMMAND
+  h=$(HISTTIMEFORMAT= builtin history 1 2>/dev/null)
+  h=${h#"${h%%[![:space:]]*}"}
+  n=${h%%[!0-9]*}
+  [ -n "$n" ] || return
+  h=${h#"$n"}; h=${h#\*}
+  h=${h#"${h%%[![:space:]]*}"}
+  if [ -n "$__thk_hist" ] && [ "$n" != "$__thk_hist" ]; then __thk_line=$h
+  else case "$h" in *"$BASH_COMMAND"*) __thk_line=$h;; esac; fi
+  __thk_hist=$n
+}
 __thk_preexec() {
   [ "$__thk_inprompt" = 1 ] && return
   [ -n "$COMP_LINE" ] && return
   [ "$__thk_ran" = 1 ] && return
   case "$BASH_COMMAND" in __thk_*|*__thk_precmd*) return;; esac
   __thk_ran=1
-  __thk_osc "E;$(printf '%s' "$BASH_COMMAND" | base64 | tr -d '\r\n')"
+  __thk_typed
+  __thk_osc "E;$(printf '%s' "$__thk_line" | base64 | tr -d '\r\n')"
   __thk_osc C
 }
 if [[ "$(declare -p PROMPT_COMMAND 2>/dev/null)" == "declare -a"* ]]; then

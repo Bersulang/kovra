@@ -310,4 +310,38 @@ exit
         assert_eq!(ran.len(), 3, "echo, false and exit, nothing of PROMPT_COMMAND: {codes:?}");
         assert!(codes.contains(&"D;0") && codes.contains(&"D;1"), "{codes:?}");
     }
+
+    /// The whole line is reported, not its first command: it becomes the command Kovra types at the next start.
+    #[test]
+    fn the_bash_integration_reports_the_whole_line() {
+        let Some(bash) = detect().into_iter().find(|s| s.id == "git-bash" || s.id == "bash") else { return };
+        let dir = tempfile::tempdir().unwrap();
+        let l = launch(&bash, dir.path());
+        let mut child = std::process::Command::new(&bash.path)
+            .args(&l.args)
+            // (a home of its own: neither the user's startup files nor the user's history)
+            .env("HOME", dir.path())
+            .env("HISTFILE", dir.path().join("history"))
+            .current_dir(dir.path())
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::piped())
+            .spawn()
+            .unwrap();
+        use std::io::Write;
+        let lines = ["echo one && echo two", "echo a | cat", "echo  'x  y'; echo z", "echo  'x  y'; echo z", "HISTCONTROL=ignorespace", " echo secret && echo two"];
+        child.stdin.take().unwrap().write_all(format!("{}\nexit\n", lines.join("\n")).as_bytes()).unwrap();
+        let out = child.wait_with_output().unwrap();
+        let all = format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
+        let said: Vec<String> = crate::process::osc::OscScanner::default()
+            .feed(&all)
+            .into_iter()
+            .filter_map(|o| match o {
+                crate::process::osc::Osc::CommandLine(t) => Some(t),
+                _ => None,
+            })
+            .collect();
+        // (the last one is not in the history: its first command is all there is, never the line before it)
+        assert_eq!(said, [lines[0], lines[1], lines[2], lines[3], lines[4], "echo secret", "exit"], "{all:?}");
+    }
 }
