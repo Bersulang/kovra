@@ -14,7 +14,7 @@ use std::collections::HashMap;
 use std::io::{Read, Write};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU64, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{mpsc, Arc, Mutex};
 
 #[derive(Debug, Clone, Serialize)]
 pub struct TermInfo {
@@ -100,7 +100,9 @@ impl Scroll {
 struct Term {
     info: Mutex<TermInfo>,
     master: Mutex<Box<dyn MasterPty + Send>>,
-    writer: Mutex<Box<dyn Write + Send>>,
+    /// To the thread that writes to the terminal. Nobody else waits for a program that does not read its input (a macOS terminal
+    /// holds about 1 KB for it), and what is typed arrives in the order it was typed.
+    input: mpsc::Sender<Vec<u8>>,
     /// The shell itself.
     shell: Option<Seen>,
     killer: Mutex<Box<dyn ChildKiller + Send + Sync>>,
@@ -236,6 +238,16 @@ impl TerminalManager {
         let reader = pair.master.try_clone_reader().map_err(|e| trf!("无法读取终端输出：{e}", "Couldn't read the terminal output: {e}"))?;
         let writer = pair.master.take_writer().map_err(|e| trf!("无法写入终端：{e}", "Couldn't write to the terminal: {e}"))?;
 
+        let (input, typed) = mpsc::channel::<Vec<u8>>();
+        std::thread::spawn(move || {
+            let mut writer = writer;
+            for data in typed {
+                if writer.write_all(&data).and_then(|_| writer.flush()).is_err() {
+                    break;
+                }
+            }
+        });
+
         let id = format!("t{}", self.next.fetch_add(1, Ordering::SeqCst));
         let info = TermInfo {
             id: id.clone(),
@@ -251,7 +263,7 @@ impl TerminalManager {
         let term = Arc::new(Term {
             info: Mutex::new(info.clone()),
             master: Mutex::new(pair.master),
-            writer: Mutex::new(writer),
+            input,
             shell,
             killer: Mutex::new(killer),
             exited: AtomicBool::new(false),
@@ -313,8 +325,7 @@ impl TerminalManager {
                                 if let Some(at) = data.find(CURSOR_QUERY) {
                                     answered = true;
                                     data.replace_range(at..at + CURSOR_QUERY.len(), "");
-                                    let mut w = term.writer.lock().unwrap();
-                                    let _ = w.write_all(CURSOR_REPORT.as_bytes()).and_then(|_| w.flush());
+                                    let _ = term.input.send(CURSOR_REPORT.as_bytes().to_vec());
                                 } else {
                                     for k in (1..CURSOR_QUERY.len()).rev() {
                                         if data.ends_with(&CURSOR_QUERY[..k]) {
@@ -352,15 +363,13 @@ impl TerminalManager {
         self.terms.lock().unwrap().get(id).cloned().ok_or_else(|| tr!("这个终端已经关闭", "This terminal is closed").to_string())
     }
 
+    /// Type into the terminal. Returns at once: the program may take its time to read it.
     pub fn write(&self, id: &str, data: &str) -> Result<(), String> {
         let t = self.get(id)?;
         if t.exited.load(Ordering::SeqCst) {
             return Err(tr!("这个终端里的程序已经退出", "The program in this terminal has exited").into());
         }
-        {
-            let mut w = t.writer.lock().unwrap();
-            w.write_all(data.as_bytes()).and_then(|_| w.flush()).map_err(|e| trf!("写入终端失败：{e}", "Writing to the terminal failed: {e}"))?;
-        }
+        t.input.send(data.as_bytes().to_vec()).map_err(|e| trf!("写入终端失败：{e}", "Writing to the terminal failed: {e}"))?;
         if let Some(o) = &t.observer {
             o(TermNote::Input(data.to_string()));
         }
