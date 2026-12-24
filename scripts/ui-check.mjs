@@ -8696,6 +8696,18 @@ try {
     await mg.getByTestId("commit-history").click();
     ok(await until(async () => /Merge branch 'feature\/refactor-auth'/.test(await text(mg.getByTestId("history-popup")))), "…the merge message is in the history");
     await mg.keyboard.press("Escape");
+    // the same for the message of a squash merge
+    const sq = await bOpen("open=git&env=pay-page");
+    const md = dlg(sq, /合并/);
+    await sq.getByTestId("commit-message").fill("typed before the squash");
+    await popOpen(sq);
+    await bRow(sq, "main").first().click({ button: "right" });
+    await submenu(sq).locator('[data-menu-id="mergeDialog"]').click();
+    await md.getByTestId("chip-squash").press("Space");
+    await until(async () => md.getByTestId("merge-ok").isEnabled());
+    await md.getByTestId("merge-ok").click();
+    await restartOk5(sq, "合并");
+    ok((await toastSays(sq, /已压缩合并.*提交面板里已有消息，没有换掉它/)) && (await sq.getByTestId("commit-message").inputValue()) === "typed before the squash", "a squash merge does not replace a message either");
     // the ticks during the merge
     ok((await gf(mg, "src/components/OrderTable.vue").getByTestId("gl-check").isDisabled()) && (await gf(mg, "src/components/OrderTable.vue").getAttribute("data-state")) === "all", "a staged file is in the merge commit: ticked, and not to be unticked");
     ok(await gf(mg, "package.json").getByTestId("gl-check").isEnabled(), "a change that is not staged can still be left out");
