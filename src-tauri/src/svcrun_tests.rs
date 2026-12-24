@@ -240,6 +240,7 @@ async fn the_line_after_the_install_ends_it_also_when_it_comes_after_the_end() {
         let mut g = e.sh.lock().unwrap();
         g.integrated = true;
         g.port = Some(1);
+        g.ready_re = Some(Regex::new("listening|added").unwrap());
         let mut r = Run::new(true, "x".into());
         r.install = Some(Install { steps: vec![step("C:/w", "npm install")], cwd: "C:/w".into(), worktree: "C:/w".into(), memory: Installs::at(home.path().into()), _turns: vec![] });
         r.mark = installed_mark();
@@ -253,6 +254,11 @@ async fn the_line_after_the_install_ends_it_also_when_it_comes_after_the_end() {
     assert_eq!(installing(&e), Some(true));
     e.on_note("t1", TermNote::Output(format!("added 3 packages\r\n{}\r\n", installed_mark())), &mut c);
     assert_eq!(installing(&e), Some(false));
+    // what the install printed was not the service getting ready; what comes in the same piece as the end of it can be
+    let told = |e: &Arc<Entry>| e.sh.lock().unwrap().run.as_mut().and_then(|r| r.ready_rx.as_mut()).is_some_and(|rx| rx.try_recv().is_ok());
+    assert!(!told(&e));
+    e.on_note("t1", TermNote::Output("listening\r\n".into()), &mut c);
+    assert!(told(&e));
     e.on_osc(Osc::CommandEnd(Some(1)));
     assert_eq!(e.snapshot().reason.as_deref(), Some("exited before ready (code 1)"));
     // the service failed at once: the shell's end marker overtakes the text

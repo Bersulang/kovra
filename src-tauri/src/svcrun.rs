@@ -108,6 +108,8 @@ pub(crate) struct Run {
     /// is not up.
     pub port_before: Option<Seen>,
     pub busy_since: Option<Instant>,
+    /// When something was last seen running below the shell.
+    pub seen_at: Option<Instant>,
     pub ready_rx: Option<oneshot::Receiver<()>>,
     pub outcome_tx: Option<watch::Sender<Outcome>>,
 }
@@ -749,10 +751,11 @@ impl Entry {
                 // in the terminal (opening the 终端 tab of a service that is not started must not fill 日志 with prompts). Without the
                 // integration a command typed by hand is not seen, so after the first start everything is kept, as before.
                 let mut lines = lines;
-                let installed;
+                // the line that ends an install, when this is the run that waits for it
+                let mark;
                 {
                     let mut g = self.sh.lock().unwrap();
-                    installed = g.run.as_ref().is_some_and(|r| r.install.is_some() && lines.iter().any(|l| l.trim_end().ends_with(r.mark)));
+                    mark = g.run.as_ref().filter(|r| r.install.is_some()).map(|r| r.mark);
                     let keep = (g.run.is_some() && g.held_end.is_none()) || (g.ran && !g.integrated);
                     let late = !keep && g.ended_at.is_some_and(|t| t.elapsed() < LATE_OUTPUT);
                     if keep {
@@ -791,10 +794,11 @@ impl Entry {
                     }
                 }
                 for l in lines {
+                    let installed = mark.is_some_and(|m| l.trim_end().ends_with(m));
                     self.logs.push(l);
-                }
-                if installed {
-                    self.install_finished();
+                    if installed {
+                        self.install_finished();
+                    }
                 }
             }
             TermNote::Input(d) => {
@@ -815,9 +819,12 @@ impl Entry {
     fn install_finished(&self) {
         let (install, held) = {
             let mut g = self.sh.lock().unwrap();
+            let ready_re = g.ready_re.clone();
             let Some(r) = g.run.as_mut() else { return };
             let Some(i) = r.install.take() else { return };
             r.started = Instant::now();
+            // (only from here on: what the install prints does not say that the service is ready)
+            r.ready_rx = ready_re.map(|re| self.logs.arm_ready(re));
             (i, g.held_end.take())
         };
         install.memory.finish(&install.steps, &install.cwd, &install.worktree);
@@ -890,6 +897,10 @@ impl Entry {
 
     /// The command that ran is over: decide what that means for the service.
     fn finish_run(&self, code: Option<i32>, shell_gone: bool) {
+        // (what comes after the install was up: the install had worked, whether its mark was seen or not)
+        if self.sh.lock().unwrap().run.as_ref().is_some_and(|r| r.ready) {
+            self.install_finished();
+        }
         let (run, facts) = {
             let mut g = self.sh.lock().unwrap();
             let Some(mut run) = g.run.take() else { return };
@@ -1087,9 +1098,14 @@ impl Entry {
                         r.confirmed = true;
                         r.busy_since = Some(Instant::now());
                     }
+                    if !kids.is_empty() {
+                        r.seen_at = Some(Instant::now());
+                    }
                     let over = if r.confirmed {
-                        // the end of the command is when the last child is gone
-                        kids.is_empty() && r.busy_since.is_some_and(|t| t.elapsed() > Duration::from_millis(600))
+                        // the end of the command is when the last child is gone, and none has taken its place: between two parts of a
+                        // line (`npm install && npm run dev`) and inside a batch file there is a moment without one
+                        let gone = r.seen_at.or(r.busy_since).is_some_and(|t| r.stopping || t.elapsed() > Duration::from_millis(600));
+                        kids.is_empty() && gone && r.busy_since.is_some_and(|t| t.elapsed() > Duration::from_millis(600))
                     } else {
                         // typed into a plain shell, and nothing ever started: a built-in command (the prompt is back), or
                         // a program that is very slow to show up (a loaded machine) and has not said anything
@@ -1217,6 +1233,10 @@ impl Entry {
                 g.custom = Some(c.clone());
             }
         }
+        if up {
+            // (its mark was not seen, but what comes after the install is running)
+            self.install_finished();
+        }
         if promoted_now || (up && self.status() != ServiceStatus::Running) {
             let now = crate::supervisor::now_ms();
             let first_up = up && self.status() != ServiceStatus::Running;
@@ -1244,10 +1264,6 @@ impl Entry {
             if first_up && let Some(tx) = self.sh.lock().unwrap().run.as_ref().and_then(|r| r.outcome_tx.as_ref()) {
                 tx.send_replace(Outcome::Ready);
             }
-        }
-        if up {
-            // (its mark was not seen, but what comes after the install is running)
-            self.install_finished();
         }
         if timed_out {
             // too long without being ready and without a sign of life: end the command, the verdict says "ready timeout"
@@ -1365,10 +1381,10 @@ impl Entry {
             if let Some(i) = &install {
                 i.memory.begin(&i.steps);
             }
+            run.ready_rx = g.ready_re.clone().filter(|_| install.is_none()).map(|re| self.logs.arm_ready(re));
             run.install = install;
             run.mark = installed_mark();
             run.port_before = holder.as_ref().map(|(s, _)| *s);
-            run.ready_rx = g.ready_re.clone().map(|re| self.logs.arm_ready(re));
             run.outcome_tx = Some(outcome_tx);
             g.run = Some(run);
             g.ran = true;
@@ -1514,6 +1530,7 @@ impl Run {
             started: Instant::now(),
             port_before: None,
             busy_since: None,
+            seen_at: None,
             ready_rx: None,
             outcome_tx: None,
         }
