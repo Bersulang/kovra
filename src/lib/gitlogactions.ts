@@ -154,12 +154,9 @@ export async function undoCommit(path: string): Promise<void> {
   const s = st();
   try {
     const o = await api.gitUndoCommit(pid, path);
-    const has = ui().wt(path).message.trim();
-    if (!has) ui().patchWt(path, { message: o.message, amend: false, draft: "" });
-    s.setGitTab("commit");
-    ui().focusMessage();
+    const has = !offerMessage(path, o.message);
+    s.openGit("commit", undefined, path, () => ui().focusMessage());
     s.notify(t("已撤销提交 {shortHash} {subject}：更改回到了更改列表{p2}", { shortHash: shortHash(o.hash), subject: o.subject, p2: has ? t("（提交面板里已有消息，没有覆盖；可以从「提交消息历史」找回它）") : t("，消息已填入提交面板") }), "info", undefined, { life: 8000 });
-    ui().remember(o.message);
   } catch (e) {
     s.notify(msg(e), "error");
   }

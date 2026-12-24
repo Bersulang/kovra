@@ -4155,7 +4155,7 @@ try {
     await pg.evaluate(() => window.__mockGitWrite("src/views/Order.vue", "written elsewhere\n"));
     await pg.keyboard.press("Control+s");
     await pg.waitForTimeout(500);
-    ok(/Order\.vue 在编辑期间被别的程序改过，没有保存/.test(await toastText(pg)) && (await pg.getByTestId("diff-editor").locator("textarea").inputValue()) === "changed", "saving a file that changed on the disk since the edit started: refused, the text is still there");
+    ok(/没有保存：Order\.vue 在编辑期间被别的程序改过/.test(await toastText(pg)) && (await pg.getByTestId("diff-editor").locator("textarea").inputValue()) === "changed", "saving a file that changed on the disk since the edit started: refused, the text is still there");
     await pg.keyboard.press("Escape");
     await dlg(pg, "放弃未保存的修改？").getByRole("button", { name: "放弃修改" }).click();
     await pg.getByTestId("diff-side").waitFor();
@@ -5162,6 +5162,7 @@ try {
     ok((await pg.getByTestId("compare-files-count").innerText()).includes("个") && (await pg.getByTestId("ref-file").count()) >= 3, "the files of <cur>...<x> are listed on the right");
     await pg.getByTestId("git-diff").waitFor();
     ok(/左：.*fix\/683-order-page/.test(await text(pg.getByTestId("diff-sides"))) && /右：.*develop/.test(await text(pg.getByTestId("diff-sides"))), "the diff is read-only: left <cur>, right <x>");
+    ok(/左：[0-9a-f]{7}（fix\/683-order-page 和 develop 的共同祖先）/.test(await text(pg.getByTestId("diff-sides"))), "…the left side is where the two branches parted, like the list");
     await pg.getByTestId("ref-file").nth(1).click();
     await pg.waitForTimeout(300);
     ok((await pg.getByTestId("git-diff").getAttribute("data-loaded")) === (await pg.getByTestId("ref-file").nth(1).getAttribute("data-path")), "a click on another file shows its diff");
@@ -6399,7 +6400,7 @@ try {
     await sure.waitFor();
     ok(/更改列表/.test(await text(sure)), "get this version asks first and says where the change will be");
     await sure.getByRole("button", { name: "获取这个版本" }).click();
-    ok(await says5(pg, /已把 client\.ts 恢复成/), "the file is restored: the toast says it is not committed");
+    ok(await says5(pg, /client\.ts\s*已换成 [0-9a-f]{7} 里的版本.*更改在提交页里/), "the file is restored: the toast says where the change is");
     await pg.getByTestId("history-row").nth(1).click({ button: "right" });
     await pg.getByRole("menuitem", { name: "注解这个版本" }).click();
     await pg.waitForTimeout(500);
@@ -6977,6 +6978,20 @@ try {
     await d2.getByTestId("rebase-ok").click();
     await ig.getByTestId("rebase-row").first().waitFor();
     ok((await ig.getByTestId("rebase-row").count()) === 3, "交互式 opens the rebase list with the commits of <起点>..HEAD");
+    // onto another commit than the one they are on: there is something to do without changing a row
+    ok(await ig.waitForFunction(() => !document.querySelector('[data-testid="rebase-start"]').disabled, undefined, { timeout: 6000 }).then(() => true, () => false), "…and it can be started as it is");
+    ok(/3 个提交会接到 main 后面/.test(await text(ig.getByTestId("rebase-preview"))) && (await ig.getByTestId("rebase-reset").isDisabled()), "the line under the list says what happens");
+    // the messages step: a commit that joins later is in the text
+    await ig.getByTestId("rebase-row").nth(1).focus();
+    await ig.keyboard.press("s");
+    await ig.getByTestId("rebase-start").click();
+    const first = await ig.getByTestId("rebase-squash-input").inputValue();
+    await ig.getByTestId("rebase-back").click();
+    await ig.getByTestId("rebase-row").nth(2).focus();
+    await ig.keyboard.press("s");
+    await ig.getByTestId("rebase-start").click();
+    const second = await ig.getByTestId("rebase-squash-input").inputValue();
+    ok(second.startsWith(first) && second.length > first.length, "返回 and another 压缩: its message is added");
   });
 
   // the commit panel: checks, history, signoff
@@ -8357,6 +8372,406 @@ try {
     await as.waitForFunction(() => window.__mockCalls.add_service);
     const saved = await as.evaluate(() => window.__mockCalls.add_service.def);
     ok(saved.launcher !== "custom", `and it is saved as that preset, not as a plain command (${JSON.stringify(saved)})`);
+  });
+
+  // ---------------------------------------------------------------------------------------
+  // Git 页: work that is not saved, the ticks of several worktrees, changes from outside
+  // ---------------------------------------------------------------------------------------
+  /** a condition of a slow page: up to 6 s */
+  const until = async (fn, ms = 6000) => {
+    for (let i = 0; i < ms; i += 100) {
+      if (await fn().catch(() => false)) return true;
+      await new Promise((r) => setTimeout(r, 100));
+    }
+    return false;
+  };
+  /** the page looks at the files again, as when the window gets the focus back */
+  const lookAgain = async (pg) => {
+    await pg.evaluate(() => window.dispatchEvent(new Event("focus")));
+    await pg.waitForTimeout(500);
+  };
+  const pickWorktree = async (pg, re) => {
+    await pg.getByTestId("git-target").getByRole("combobox").click();
+    await pg.locator('[role="option"]').filter({ hasText: re }).first().click();
+  };
+  const editFile = async (pg, file, line) => {
+    await gf(pg, file).click();
+    await pg.locator(`[data-testid="git-diff"][data-loaded="${file}"]`).waitFor();
+    await pg.getByTestId("diff-edit").click();
+    const area = pg.getByTestId("diff-editor").locator("textarea");
+    await area.waitFor();
+    if (line) await area.evaluate((ta) => ta.setSelectionRange(0, 0));
+    if (line) await pg.keyboard.type(line);
+    return area;
+  };
+
+  // the diff editor: every way out asks, 继续编辑 stays with the text
+  await section(async () => {
+    const pg = await gitOpenCtx("open=git&env=main");
+    const file = "src/views/Order.vue";
+    const area = await editFile(pg, file, "// typed ");
+    const ask = dlg(pg, "放弃未保存的修改？");
+    const stays = async (what, go) => {
+      await go();
+      const asked = await until(async () => (await ask.count()) === 1, 2500);
+      if (asked) await ask.getByRole("button", { name: "继续编辑" }).click();
+      ok(asked && (await until(async () => /^\/\/ typed /.test(await area.inputValue()))), `unsaved text in the diff: ${what} asks, 继续编辑 keeps it`);
+    };
+    await stays("another file", () => gf(pg, "package.json").click());
+    await stays("the log tab", () => pg.getByTestId("git-tab-log").click());
+    await stays("another worktree", () => pickWorktree(pg, /web · feature\/682-login/));
+    await stays("进程 in the sidebar", () => pg.getByTestId("nav-processes").click());
+    await stays("an environment in the sidebar", () => envBtn(pg, "682-login").click());
+    await stays("Alt+9", () => pg.keyboard.press("Alt+9"));
+    await stays("another project", async () => {
+      await pg.getByRole("button", { name: "切换项目" }).click();
+      await pg.locator('[role="menuitem"], [role="menuitemradio"], [role="option"]').filter({ hasText: /Notes/ }).first().click();
+    });
+    await stays("quitting Kovra", () => pg.evaluate(() => window.__mockEmit("quit-requested", null)));
+    await stays("a file viewer from the menu of the list", async () => {
+      await gf(pg, file).click({ button: "right" });
+      await pg.getByRole("menuitem", { name: "查看文件" }).click();
+    });
+    ok((await pg.getByTestId("git-tab-view").count()) === 0, "…and no tab was opened");
+    // nothing would be lost: no question
+    await gf(pg, file).click();
+    await pg.keyboard.press("Alt+0");
+    await pg.waitForTimeout(300);
+    ok((await pg.getByRole("dialog").count()) === 0 && /^\/\/ typed /.test(await area.inputValue()), "the same file, the same tab: no question");
+    // the file leaves the list while it is edited (it was committed in a terminal): the editor stays
+    await pg.evaluate((f) => window.__mockGitHead(f), file);
+    await lookAgain(pg);
+    ok((await gf(pg, file).count()) === 0 && /^\/\/ typed /.test(await area.inputValue()), "a refresh without the file: the editor and the text stay");
+    // 放弃修改 goes on
+    await pg.getByTestId("git-tab-log").click();
+    await ask.getByRole("button", { name: "放弃修改" }).click();
+    ok(await until(async () => (await pg.getByTestId("gg-view").count()) === 1), "放弃修改: the log opens");
+    await pg.getByTestId("git-tab-commit").click();
+    await pg.getByTestId("gl-file").first().waitFor();
+    await pg.waitForTimeout(300);
+    ok((await pg.getByTestId("diff-editor").count()) === 0, "…and the editor is closed");
+    await pg.getByTestId("nav-processes").click();
+    await pg.getByTestId("git-page").waitFor({ state: "detached" });
+    ok(true, "nothing unsaved any more: leaving does not ask");
+  });
+
+  // the merge tool: the same
+  await section(async () => {
+    const pg = await mergeOpen("open=git&env=main&gitwork=conflicts&mergefile=src/router.ts");
+    const ask = dlg(pg, "放弃合并的修改？");
+    // a change that is typed and taken back is none
+    const before = await mText(pg);
+    await pg.getByTestId("merge-result").evaluate((ta) => {
+      const i = ta.value.indexOf('import Order from');
+      ta.focus();
+      ta.setSelectionRange(i, i);
+    });
+    await pg.keyboard.press("Backspace");
+    ok((await mText(pg)) !== before, "Backspace at the start of a block joins two lines");
+    await pg.keyboard.press("Enter");
+    ok((await mText(pg)) === before && (await remainingN(pg)) === 2, "typed back: the text is as before and both conflicts are open");
+    await chunkBtn(pg, 0, "ours", "merge-accept").click();
+    const after = await mText(pg);
+    ok(/import Home from/.test(after) && /import Login from/.test(after) && /component: Home/.test(after) && /component: Login/.test(after), "a side is taken then: the lines next to the block are still there");
+    const stays = async (what, go) => {
+      await go();
+      const asked = await until(async () => (await ask.count()) === 1, 2500);
+      if (asked) await ask.getByRole("button", { name: /继续/ }).click();
+      ok(asked && (await until(async () => (await mText(pg)) === after)), `a half merged file: ${what} asks and keeps it`);
+    };
+    await stays("进程 in the sidebar", () => pg.getByTestId("nav-processes").click());
+    await stays("Alt+9", () => pg.keyboard.press("Alt+9"));
+    await stays("Alt+0 (the tool covers the page)", () => pg.keyboard.press("Alt+0"));
+    await stays("an environment", () => envBtn(pg, "682-login").click());
+    await stays("quitting Kovra", () => pg.evaluate(() => window.__mockEmit("quit-requested", null)));
+    await pg.keyboard.press("Alt+9");
+    await ask.getByRole("button", { name: "放弃修改" }).click();
+    ok((await until(async () => (await pg.getByTestId("git-merge").count()) === 0)) && (await pg.getByTestId("gg-view").count()) === 1, "放弃修改: the tool closes and the log is there");
+    // nothing done: no question
+    const no = await mergeOpen("open=git&env=main&gitwork=conflicts&mergefile=src/router.ts");
+    await no.getByTestId("nav-processes").click();
+    await no.getByTestId("git-page").waitFor({ state: "detached" });
+    ok((await no.getByRole("dialog").count()) === 0, "a merge nobody worked on: leaving does not ask");
+  });
+
+  // the ticks belong to their worktree
+  await section(async () => {
+    const pg = await gitOpenCtx("open=git&env=main");
+    const state = (f) => gf(pg, f).getAttribute("data-state");
+    await gf(pg, "package.json").getByTestId("gl-check").uncheck();
+    await gf(pg, "docs/notes.md").getByTestId("gl-check").check();
+    await gf(pg, "src/views/Order.vue").click();
+    await pg.getByTestId("hunk-check").first().uncheck();
+    ok((await state("package.json")) === "none" && (await state("docs/notes.md")) === "all" && (await state("src/views/Order.vue")) === "some", "a file unticked, a new file ticked, a file ticked in part");
+    // back and forth, also faster than the answers come
+    for (const wait of [700, 0]) {
+      await pickWorktree(pg, /web · feature\/pay-page/);
+      await pg.waitForTimeout(wait);
+      await pickWorktree(pg, /web · fix\/683-order-page/);
+      await gf(pg, "package.json").waitFor();
+      await pg.waitForTimeout(500);
+      ok((await state("package.json")) === "none" && (await state("docs/notes.md")) === "all" && (await state("src/views/Order.vue")) === "some", `another worktree and back (${wait} ms): every tick as it was`);
+    }
+    ok((await pg.getByTestId("git-diff").count()) === 1, "…and the open diff too");
+  });
+
+  // another program changes the file that is being edited
+  await section(async () => {
+    const pg = await gitOpenCtx("open=git&env=main");
+    const file = "src/views/Order.vue";
+    const area = await editFile(pg, file, "// mine ");
+    const other = "// written by the IDE\nexport default {};\n";
+    await pg.evaluate(([f, x]) => window.__mockGitWrite(f, x), [file, other]);
+    await lookAgain(pg);
+    const banner = pg.getByTestId("banner-outside");
+    await banner.waitFor();
+    ok(/在编辑期间被别的程序改过/.test(await text(banner)) && /^\/\/ mine /.test(await area.inputValue()), "the editor says that another program changed the file; the text stays");
+    // overwrite: after a question, with what is on the disk now as the base
+    await pg.getByTestId("outside-overwrite").click();
+    const q = dlg(pg, "用你的内容覆盖？");
+    await q.waitFor();
+    await q.getByRole("button", { name: "取消" }).click();
+    ok((await pg.evaluate(() => window.__mockCalls.git_write_file)) === undefined, "取消 writes nothing");
+    await pg.getByTestId("outside-overwrite").click();
+    await q.getByRole("button", { name: "覆盖" }).click();
+    ok(await toastSays(pg, /已保存 Order\.vue/), "覆盖 saves");
+    const call = await pg.evaluate(() => window.__mockCalls.git_write_file);
+    ok(call.base === other && /^\/\/ mine /.test(call.content), "…over what the other program had written");
+    ok((await banner.count()) === 0 && /编辑工作区的文件/.test(await text(pg.getByTestId("edit-state"))), "the hint is gone, the editor is saved");
+    // saved before the page noticed: refused, then reload
+    await area.evaluate((ta) => ta.setSelectionRange(0, 0));
+    await area.focus();
+    await pg.keyboard.type("// again ");
+    await pg.evaluate(([f, x]) => window.__mockGitWrite(f, x), [file, other]);
+    await pg.keyboard.press("Control+s");
+    ok((await toastSays(pg, /没有保存：Order\.vue 在编辑期间被别的程序改过/)) && /^\/\/ again /.test(await area.inputValue()), "saving over a newer file is refused, the text stays");
+    await banner.waitFor();
+    await pg.getByTestId("outside-reload").click();
+    ok(await until(async () => (await area.inputValue()) === other), "重新载入 shows the file as it is now");
+    // nothing typed: the editor follows by itself
+    await pg.evaluate((f) => window.__mockGitWrite(f, "// newer\n"), file);
+    await lookAgain(pg);
+    ok((await until(async () => (await area.inputValue()) === "// newer\n")) && (await banner.count()) === 0, "nothing typed yet: the new content is simply there");
+    // a file the window cannot save without changing it says why
+    await pg.keyboard.press("Escape");
+    await pg.evaluate((f) => window.__mockGitWrite(f, "a\r\nb\nc\n"), "package.json");
+    await gf(pg, "package.json").click();
+    await pg.locator('[data-testid="git-diff"][data-loaded="package.json"]').waitFor();
+    await lookAgain(pg);
+    const pen = pg.getByTestId("diff-edit");
+    ok((await pen.isDisabled()) && /混用了几种换行符/.test(await pen.evaluate((e) => (e.closest("[data-tip]") ?? e.parentElement).getAttribute("data-tip") ?? e.title)), "mixed line endings: the pencil is grey and says why");
+  });
+
+  // a notification goes to the worktree it is about
+  await section(async () => {
+    const pg = await bOpen("open=git&env=main&gitwork=clean");
+    await popOpen(pg);
+    await pg.getByTestId("branch-search").fill("refactor");
+    await pg.keyboard.press("ArrowRight");
+    await submenu(pg).locator('[data-menu-id="merge"]').click();
+    ok(await toastSays(pg, /合并遇到冲突/), "a merge stops in one worktree");
+    await pickWorktree(pg, /web · feature\/pay-page/);
+    await until(async () => /pay-page/.test(await text(pg.getByTestId("branch-chip"))));
+    await pg.locator('[data-toast-action="查看更改"]').click();
+    ok(await until(async () => /fix\/683-order-page/.test(await text(pg.getByTestId("branch-chip"))) && (await pg.getByTestId("git-state-bar").count()) === 1), "查看更改 goes back to it");
+    // also from another project
+    const pr = await bOpen("open=git&env=main&gitwork=clean");
+    await popOpen(pr);
+    await pr.getByTestId("branch-search").fill("refactor");
+    await pr.keyboard.press("ArrowRight");
+    await submenu(pr).locator('[data-menu-id="merge"]').click();
+    ok(await toastSays(pr, /合并遇到冲突/), "…");
+    await pr.getByRole("button", { name: "切换项目" }).click();
+    await pr.locator('[role="menuitem"], [role="menuitemradio"], [role="option"]').filter({ hasText: /Notes/ }).first().click();
+    await until(async () => /Notes/.test(await text(pr.getByRole("button", { name: "切换项目" }))));
+    await pr.locator('[data-toast-action="查看更改"]').click();
+    ok(await until(async () => !/Notes/.test(await text(pr.getByRole("button", { name: "切换项目" }))) && (await pr.getByTestId("git-state-bar").count()) === 1), "with another project open: that project and worktree are opened");
+  });
+
+  // local changes that an operation set aside
+  await section(async () => {
+    const pg = await gitOpenCtx("open=git&env=682-login&backendLink=0");
+    // a merge with local changes in its way, which stops on a conflict
+    await pg.evaluate(() => window.__mockGitWrite("src/views/Login.vue", "<template>\n  <form>mine</form>\n</template>\n"));
+    const merge = async () => {
+      await popOpen(pg);
+      await pg.getByTestId("branch-search").fill("refactor");
+      await pg.keyboard.press("ArrowRight");
+      await submenu(pg).locator('[data-menu-id="rebaseOnto"]').click();
+      const r = pg.getByRole("dialog").getByRole("button", { name: "变基并重启" });
+      if (await until(async () => (await r.count()) === 1, 1500)) await r.click();
+      await dlg(pg, "本地更改挡住了变基").getByRole("button", { name: "储藏后继续" }).click();
+      if (await until(async () => (await r.count()) === 1, 1500)) await r.click();
+    };
+    await merge();
+    ok(await toastSays(pg, /变基遇到冲突.*本地更改先收在储藏 [0-9a-f]{7}里，结束后可以恢复/), "a rebase that stops: the toast says which stash has the local changes");
+    const kept = pg.getByTestId("git-kept-bar");
+    await kept.waitFor();
+    ok(/本地更改收在储藏“Kovra 智能变基/.test(await text(kept)) && (await pg.getByTestId("kept-restore").count()) === 0, "the state bar says it too, without a button while the rebase waits");
+    // abort: they did not come back, the way back is offered
+    await pg.getByTestId("state-abort").click();
+    await dlg(pg, "中止变基？").getByRole("button", { name: "中止变基" }).click();
+    const again = pg.getByRole("dialog").getByRole("button", { name: /并重启$/ });
+    if (await until(async () => (await again.count()) === 1, 1500)) await again.click();
+    ok(await toastSays(pg, /已中止变基.*本地更改没有放回工作区，它们在储藏 [0-9a-f]{7}里/), "aborted: the toast says they are still in the stash");
+    ok((await until(async () => /没有放回工作区/.test(await text(kept)))) && (await pg.locator('[data-toast-action="恢复本地更改"]').count()) === 1, "…with 恢复本地更改 there and in the bar");
+    const sha = await kept.getAttribute("data-sha");
+    await pg.getByTestId("kept-restore").click();
+    ok(await toastSays(pg, /已弹出储藏/), "恢复本地更改 takes them out of the stash");
+    const call = await pg.evaluate(() => window.__mockCalls.git_stash_apply.request);
+    ok(call.sha === sha && call.pop === true, "…by its hash");
+    ok(await until(async () => (await kept.count()) === 0 && (await gf(pg, "src/views/Login.vue").count()) === 1), "the bar is gone, the change is back in the list");
+    // a checkout whose changes could not be put back, for another reason than a conflict
+    const po = await bOpen("open=git&env=main&gitwork=popfail");
+    await po.getByTestId("gl-file").first().waitFor();
+    await popOpen(po);
+    await po.getByTestId("branch-search").fill("release");
+    await po.keyboard.press("Enter");
+    await dlg(po, "签出 release/2.3 会覆盖本地更改").locator("[data-primary]").click();
+    ok(await toastSays(po, /已签出 release\/2\.3。本地更改没有放回工作区，它们在储藏 [0-9a-f]{7}里/), "a checkout that could not restore them says so, and never that they are back");
+    ok((await po.locator('[data-toast-action="恢复本地更改"]').count()) === 1 && !/签出后恢复/.test(await toastText(po)), "…with the way back");
+    await po.getByTestId("kept-dismiss").click();
+    ok(await until(async () => (await po.getByTestId("git-kept-bar").count()) === 0), "暂不恢复 hides the bar");
+  });
+
+  // the push of a branch that is not checked out is rejected
+  await section(async () => {
+    const pg = await bOpen("open=git&env=main&gitwork=rejected");
+    await popOpen(pg);
+    await pg.getByTestId("branch-search").fill("refactor");
+    await pg.keyboard.press("ArrowRight");
+    await submenu(pg).locator('[data-menu-id="push"]').click();
+    await dlg(pg, /^推送 /).getByTestId("push-ok").click();
+    const r = dlg(pg, /^推送被拒绝/);
+    await r.waitFor();
+    ok((await r.getByTestId("rejected-merge").count()) === 0 && (await r.getByTestId("rejected-rebase").count()) === 0 && /现在签出的是 fix\/683-order-page，不是 feature\/refactor-auth/.test(await text(r)), "merging or rebasing the current branch is not offered, the reason is");
+    ok((await pg.evaluate(() => window.__mockCalls.git_integrate)) === undefined, "nothing was merged");
+  });
+
+  // 获取这个版本 in the history looks at the file when it is asked
+  await section(async () => {
+    const pg = await g5("env=main&viewhist=src/main.ts");
+    const row = pg.getByTestId("history-row").nth(1);
+    await row.waitFor();
+    // (saved in an editor after the tab was opened)
+    await pg.evaluate(() => window.__mockGitWrite("src/main.ts", "// edited meanwhile\n"));
+    await row.click({ button: "right" });
+    await pg.getByRole("menuitem", { name: /获取这个版本/ }).click();
+    const d = dlg(pg, /^获取 .* 的版本/);
+    await d.waitFor();
+    ok(/这个文件现在有没提交的更改，它们会被覆盖/.test(await text(d)), "the question knows about the edit made since");
+    await d.getByRole("button", { name: "获取这个版本" }).click();
+    ok(await toastSays(pg, /已换成 .* 里的版本/), "taken");
+    await pg.locator('[data-toast-action="撤销"]').click();
+    ok(await toastSays(pg, /已撤销获取/), "…and it can be undone");
+  });
+
+  // the message and 修正上一次提交
+  await section(async () => {
+    const pg = await gitOpenCtx("open=git&env=main");
+    const box = pg.getByTestId("commit-message");
+    await box.fill("wip: my own words");
+    await pg.getByTestId("amend").check();
+    ok((await box.inputValue()) !== "wip: my own words", "修正上一次提交 shows the message of the commit");
+    await pg.getByTestId("commit-btn").click();
+    ok(await toastSays(pg, /已修正提交/), "amended");
+    ok(await until(async () => (await box.inputValue()) === "wip: my own words" && !(await pg.getByTestId("amend").isChecked())), "…and what was written before is back");
+    // HEAD moves: the tick was for another commit
+    await pg.getByTestId("amend").check();
+    await box.fill("a better message for that commit");
+    await pg.evaluate(() => window.__mockGitCommitOutside("chore: from a terminal"));
+    await lookAgain(pg);
+    ok(await until(async () => !(await pg.getByTestId("amend").isChecked()) && (await box.inputValue()) === "wip: my own words"), "another last commit: the tick is gone, the message written before is back");
+    await pg.getByTestId("commit-history").click();
+    ok(await until(async () => /a better message for that commit/.test(await text(pg.getByTestId("history-popup")))), "…and the one typed for the old commit is in the history");
+    await pg.keyboard.press("Escape");
+    // 继续（去提交） of a merge
+    const mg = await bOpen("open=git&env=main&gitwork=merging");
+    await mg.getByTestId("commit-message").fill("typed while merging");
+    await gf(mg, "src/router.ts").click({ button: "right" });
+    await mg.getByRole("menuitem", { name: /标记为已解决/ }).click();
+    await until(async () => mg.getByTestId("state-continue").isEnabled());
+    await mg.getByTestId("state-continue").click();
+    ok((await toastSays(mg, /提交面板里已有消息，没有换掉它/)) && (await mg.getByTestId("commit-message").inputValue()) === "typed while merging", "继续 on a merge does not replace a message");
+    await mg.getByTestId("commit-history").click();
+    ok(await until(async () => /Merge branch 'feature\/refactor-auth'/.test(await text(mg.getByTestId("history-popup")))), "…the merge message is in the history");
+    await mg.keyboard.press("Escape");
+    // the ticks during the merge
+    ok((await gf(mg, "src/components/OrderTable.vue").getByTestId("gl-check").isDisabled()) && (await gf(mg, "src/components/OrderTable.vue").getAttribute("data-state")) === "all", "a staged file is in the merge commit: ticked, and not to be unticked");
+    ok(await gf(mg, "package.json").getByTestId("gl-check").isEnabled(), "a change that is not staged can still be left out");
+    await gf(mg, "src/views/Order.vue").click();
+    await mg.locator('[data-testid="git-diff"][data-loaded="src/views/Order.vue"]').waitFor();
+    ok((await mg.getByTestId("hunk-check").count()) === 0 && /只能整个提交/.test(await text(mg.getByTestId("diff-toolbar"))), "no single blocks while merging");
+    ok(await mg.getByTestId("amend").isDisabled(), "and no amend");
+  });
+
+  // the log: a commit far down, a refresh that keeps the place
+  await section(async () => {
+    const pg = await g5("env=main&viewhist=src/main.ts&gitpage=5");
+    const rows = pg.getByTestId("history-row");
+    await rows.first().waitFor();
+    const last = rows.nth((await rows.count()) - 1);
+    const hash = await last.getAttribute("data-hash");
+    await last.click({ button: "right" });
+    await pg.getByRole("menuitem", { name: "在日志中查看" }).click();
+    ok(await until(async () => (await pg.locator(`#gg-row-${hash}[aria-selected="true"]`).count()) === 1, 12000), "在日志中查看 loads further pages until the commit is there, and selects it");
+    // a refresh (when the pages around it are loaded)
+    await pg.waitForTimeout(1000);
+    const sc = pg.getByTestId("gg-scroller");
+    const top = await sc.evaluate((e) => e.scrollTop);
+    const loaded = await text(pg.getByTestId("gg-loaded"));
+    ok(top > 0, `the table is scrolled down (${top}, ${loaded})`);
+    await pg.getByTestId("gg-refresh").click();
+    await pg.waitForTimeout(1200);
+    ok((await pg.locator(`#gg-row-${hash}[aria-selected="true"]`).count()) === 1 && Math.abs((await sc.evaluate((e) => e.scrollTop)) - top) < 2 && (await text(pg.getByTestId("gg-loaded"))) === loaded, "刷新: the same commits are loaded, the same one is selected, at the same place");
+  });
+
+  // the viewer follows the file
+  await section(async () => {
+    const pg = await g5("env=main&viewfile=src/views/Order.vue");
+    await pg.getByTestId("file-row").first().waitFor();
+    await pg.evaluate(() => window.__mockGitWrite("src/views/Order.vue", "one\ntwo\nthree\n"));
+    await lookAgain(pg);
+    ok(await until(async () => /^3 行/.test(await text(pg.getByTestId("file-lines"))) && /two/.test(await text(pg.getByTestId("file-text")))), "a file that changes on the disk is read again");
+  });
+
+  // 储藏这些更改… is about these
+  await section(async () => {
+    const pg = await gitOpenCtx("open=git&env=main");
+    await gf(pg, "src/views/Refund.vue").click({ button: "right" });
+    await pg.getByRole("menuitem", { name: "储藏这些更改…" }).click();
+    const d = dlg(pg, "储藏更改");
+    await d.waitFor();
+    ok((await until(async () => /只储藏这 1 个文件的更改/.test(await text(d)))) && /src\/views\/Refund\.vue/.test(await text(d.getByTestId("stash-files"))) && (await d.getByTestId("stash-only").count()) === 0, "the dialog names the file and stashes only it");
+    await until(async () => d.getByTestId("stash-ok").isEnabled());
+    await d.getByTestId("stash-ok").click();
+    await pg.waitForFunction(() => window.__mockCalls.git_stash_push);
+    const req = await pg.evaluate(() => window.__mockCalls.git_stash_push.request);
+    ok(JSON.stringify(req.paths) === JSON.stringify(["src/views/Refund.vue", "src/views/Return.vue"]), `a renamed file goes with its old name (${JSON.stringify(req.paths)})`);
+    // 只储藏勾选的文件: one tracked file less, one new file more is not "everything"
+    await gf(pg, "package.json").getByTestId("gl-check").uncheck();
+    await gf(pg, "docs/notes.md").getByTestId("gl-check").check();
+    await pg.getByTestId("changes-stash").click();
+    await d.waitFor();
+    ok(await until(async () => d.getByTestId("stash-only").isEnabled()), "只储藏勾选的文件 can be chosen when a file is left out");
+  });
+
+  // copy the paths of several files of a commit; compare a renamed file with the worktree
+  await section(async () => {
+    const ctx = await mkctx({ viewport: { width: 1280, height: 800 }, locale: "zh-CN", permissions: ["clipboard-read", "clipboard-write"] });
+    const pg = await ctx.newPage();
+    pg.setDefaultTimeout(15000);
+    await pg.goto(`${base}/?open=git&env=main&gittab=log&platform=windows`);
+    await pg.getByTestId("gg-row").nth(1).click();
+    await pg.getByTestId("gg-file").nth(1).waitFor();
+    const paths = [await pg.getByTestId("gg-file").nth(0).getAttribute("data-path"), await pg.getByTestId("gg-file").nth(1).getAttribute("data-path")];
+    await pg.getByTestId("gg-file").nth(0).click();
+    await pg.getByTestId("gg-file").nth(1).click({ modifiers: ["Control"] });
+    await pg.getByTestId("gg-file").nth(1).click({ button: "right" });
+    await pg.getByRole("menuitem", { name: "复制路径（每行一个）" }).click();
+    await pg.waitForTimeout(300);
+    const clip = await pg.evaluate(() => navigator.clipboard.readText());
+    ok(clip.replace(/\r/g, "") === paths.join("\n"), `two files: both paths are copied (${JSON.stringify(clip)})`);
   });
 
 } finally {

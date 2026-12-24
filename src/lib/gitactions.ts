@@ -386,7 +386,8 @@ export async function pushNow(path: string, req: GitPushRequest): Promise<boolea
       // (merging or rebasing would change the commits: the one that was chosen is no longer there)
       s.notify(t("推送被拒绝：远程分支 {remote}/{target} 有本地没有的提交。先更新项目，再推送", { remote: req.remote, target: req.target }), "error", undefined, { output: r.output });
     } else if (o.rejected) {
-      ui().setDialog({ kind: "rejected", path, branch: req.branch ?? "", remote: req.remote, target: req.target, behind: o.rejected.behind, stale: o.rejected.kind === "stale", tags: !!req.tags, setUpstream: !!req.set_upstream, force: !!req.force_lease });
+      const current = await api.gitStatus(pid, path).then((x) => x.branch, () => req.branch ?? null);
+      ui().setDialog({ kind: "rejected", path, branch: req.branch ?? current ?? "", current, remote: req.remote, target: req.target, behind: o.rejected.behind, stale: o.rejected.kind === "stale", tags: !!req.tags, setUpstream: !!req.set_upstream, force: !!req.force_lease });
     } else if (!r.ok) {
       const actions = r.auth ? [{ label: t("在终端里打开"), fn: () => void s.openIn("terminal", [path]), primary: true }] : undefined;
       s.notify(r.auth ? t("推送失败：{AUTH_TEXT}", { AUTH_TEXT: AUTH_TEXT() }) : t("推送失败"), "error", undefined, { output: r.output, actions });

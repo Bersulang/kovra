@@ -649,9 +649,18 @@ const useStoreAsk = (title: string, body: string, confirmLabel: string) => ask({
 
 function Rejected({ d, onClose }: { d: Extract<GitDialog, { kind: "rejected" }>; onClose: () => void }) {
   const full = `${d.remote}/${d.target}`;
+  const pid = useStore((s) => s.projectId) ?? "";
+  // merging and rebasing work on the branch that is checked out
+  const here = d.current === d.branch;
+  const switchTo = () => {
+    onClose();
+    void checkout(d.path, { kind: "local", target: d.branch }).then((o) => o?.status === "ok" && o.branch === d.branch && useGitUi.getState().setDialog({ ...d, current: d.branch }));
+  };
   const again = (kind: "merge" | "rebase") => {
     onClose();
     void (async () => {
+      const current = await api.gitStatus(pid, d.path).then((s) => s.branch, () => null);
+      if (current !== d.branch) return useGitUi.getState().setDialog({ ...d, current });
       const ok = await integrate(d.path, { kind, target: full }, kind === "merge" ? t("合并") : t("变基"));
       if (ok) await pushNow(d.path, { branch: d.branch || undefined, remote: d.remote, target: d.target, set_upstream: d.setUpstream, tags: d.tags, force_lease: d.force });
     })();
@@ -665,12 +674,20 @@ function Rejected({ d, onClose }: { d: Extract<GitDialog, { kind: "rejected" }>;
         <>
           <span className="flex-1" />
           <Button onClick={onClose}>{t("取消")}</Button>
-          <Button data-testid="rejected-rebase" onClick={() => again("rebase")}>
-            {t("变基后推送")}
-          </Button>
-          <Button variant="primary" data-primary data-testid="rejected-merge" onClick={() => again("merge")}>
-            {t("合并后推送")}
-          </Button>
+          {here ? (
+            <>
+              <Button data-testid="rejected-rebase" onClick={() => again("rebase")}>
+                {t("变基后推送")}
+              </Button>
+              <Button variant="primary" data-primary data-testid="rejected-merge" onClick={() => again("merge")}>
+                {t("合并后推送")}
+              </Button>
+            </>
+          ) : (
+            <Button variant="primary" data-primary data-testid="rejected-checkout" onClick={switchTo}>
+              {t("签出 {branch}", { branch: d.branch })}
+            </Button>
+          )}
         </>
       }
     >
@@ -680,7 +697,8 @@ function Rejected({ d, onClose }: { d: Extract<GitDialog, { kind: "rejected" }>;
         ) : (
           <p className="m-0">{tr("远程分支 {span} 上有{p1}本地没有的提交（non-fast-forward）。先把它们并进来，再推送。", { span: <span className="font-mono">{full}</span>, p1: d.behind != null ? t(" {behind} 个", { behind: d.behind }) : t("一些") })}</p>
         )}
-        <p className="m-0 text-[13px] text-muted">{tr("{b}：把 {full} 合并进当前分支，再推送。 {b2}：把你的提交接到 {full2} 后面，再推送。遇到冲突会停在页顶的状态条上，解决后再推送。", { b: <b className=" text-fg">{t("合并后推送")}</b>, full, b2: <b className=" text-fg">{t("变基后推送")}</b>, full2: full })}</p>
+        {!here && <p className="m-0 text-[13px] text-muted" data-testid="rejected-elsewhere">{t("现在签出的是 {current}，不是 {branch}。合并和变基只能在签出的分支上做，所以要先签出 {branch}，再选择合并或变基。", { current: d.current ?? "detached HEAD", branch: d.branch })}</p>}
+        {here && <p className="m-0 text-[13px] text-muted">{tr("{b}：把 {full} 合并进当前分支，再推送。 {b2}：把你的提交接到 {full2} 后面，再推送。遇到冲突会停在页顶的状态条上，解决后再推送。", { b: <b className=" text-fg">{t("合并后推送")}</b>, full, b2: <b className=" text-fg">{t("变基后推送")}</b>, full2: full })}</p>}
       </div>
     </Modal>
   );

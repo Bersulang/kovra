@@ -4,7 +4,7 @@
 import { create } from "zustand";
 import { api } from "./api";
 import { buildPatch, computeDiff, textSig } from "./diffmodel";
-import { fileCheck, includedFiles, loadHistory, pushHistory, reconcile, saveHistory, subjectOf, type Selection } from "./gitchanges";
+import { fileCheck, includedFiles, loadHistory, mergeSelection, pushHistory, reconcile, saveHistory, subjectOf, type Selection } from "./gitchanges";
 import { useStore, type ConfirmState } from "./store";
 export type { GitTab } from "./store";
 import { fetchText } from "./gitbranches";
@@ -63,13 +63,15 @@ export interface WtState {
   amend: boolean;
   /** the message written before 修正上一次提交 was ticked */
   draft: string;
+  /** the commit 修正上一次提交 was ticked for, with the message it had */
+  amendOf: { hash: string; message: string } | null;
   /** the file whose diff is open */
   openFile: string | null;
   /** folded keys of the list */
   collapsed: Set<string>;
 }
 
-const blankWt = (): WtState => ({ sel: { checked: {}, partial: {} }, seen: new Set(), message: "", amend: false, draft: "", openFile: null, collapsed: new Set() });
+const blankWt = (): WtState => ({ sel: { checked: {}, partial: {} }, seen: new Set(), message: "", amend: false, draft: "", amendOf: null, openFile: null, collapsed: new Set() });
 
 export interface GitOp {
   id: string;
@@ -142,7 +144,7 @@ export type GitDialog =
   | { kind: "compareRefs"; path: string }
   | { kind: "tagDelete"; path: string; name: string }
   | { kind: "tagPush"; path: string; name: string }
-  | { kind: "rejected"; path: string; branch: string; remote: string; target: string; behind: number | null; stale: boolean; tags: boolean; setUpstream: boolean; force: boolean };
+  | { kind: "rejected"; path: string; branch: string; /** the branch that is checked out */ current: string | null; remote: string; target: string; behind: number | null; stale: boolean; tags: boolean; setUpstream: boolean; force: boolean };
 
 /** A closable tab of the Git page that shows one file: the viewer (`file`) or its history (`history`); the tab is `view:<id>`. */
 export interface ViewTab {
@@ -193,7 +195,6 @@ interface GitUi extends Prefs {
   views: Record<string, ViewTab[]>;
   per: Record<string, WtState>;
   ops: Record<string, GitOp>;
-  messages: string[];
   /** the Git console is open */
   consoleOpen: boolean;
   /** bumped when the page should read the status again */
@@ -479,24 +480,31 @@ export async function commitSelected(c: CommitInput): Promise<CommitEnd> {
   if (!pid) return { kind: "error" };
   const ui = useGitUi.getState();
   try {
-    const sel = ui.wt(c.path).sel;
-    const files = await commitFiles(pid, c.path, c.entries, sel);
+    const { sel, amendOf } = ui.wt(c.path);
+    if (c.amend && amendOf) {
+      const last = await api.gitLastCommit(pid, c.path);
+      if (settleAmend(c.path, last)) throw t("最近一次提交已经不是 {short} 了，没有修正它。你写的消息还在，看一下再提交", { short: amendOf.hash.slice(0, 7) });
+    }
+    const files = await commitFiles(pid, c.path, c.entries, c.status.operation === "merge" ? mergeSelection(sel, c.entries) : sel);
     const out = await withOp(c.path, c.push ? t("正在提交并推送…") : t("正在提交…"), (id) =>
       api.gitCommit(pid, c.path, { message: c.message, amend: c.amend, no_verify: c.noVerify, push: c.push, signoff: !!c.signoff, files }, id),
     );
     if (out.status === "hook_failed") return { kind: "hook", output: out.output };
-    ui.remember(c.message);
     // what was committed is no longer ticked; the next status decides about the rest
     const committed = new Set(files.map((f) => f.path));
     ui.patchWt(c.path, (s) => ({
-      message: "",
+      // (an amend: the message that was written before; otherwise whatever was typed while the commit ran)
+      message: s.amend ? s.draft : s.message.trim() === c.message.trim() ? "" : s.message,
       amend: false,
       draft: "",
+      amendOf: null,
       sel: { checked: Object.fromEntries(Object.entries(s.sel.checked).filter(([k]) => !committed.has(k))), partial: Object.fromEntries(Object.entries(s.sel.partial).filter(([k]) => !committed.has(k))) },
       seen: new Set([...s.seen].filter((k) => !committed.has(k))),
     }));
     const short = out.hash?.slice(0, 7) ?? "";
-    const title = `${c.amend ? t("已修正提交") : t("已提交")} ${short} ${subjectOf(c.message)}`.trim();
+    // a merge ends with this commit: what was set aside when it started can come back
+    const local = c.status.operation === "merge" ? await localChangesAfter(c.path, {}) : null;
+    const title = `${c.amend ? t("已修正提交") : t("已提交")} ${short} ${subjectOf(c.message)}`.trim() + (local?.note ?? "");
     if (out.push) {
       const p = out.push;
       if (p.ok) {
