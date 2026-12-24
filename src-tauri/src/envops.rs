@@ -974,6 +974,7 @@ impl Supervisor {
         })
         .await
         .map_err(|e| trf!("内部错误：{e}", "Internal error: {e}"))??;
+        self.forget(&format!("{project_id}::{env}::"));
         self.emit_envs_changed(project_id);
         Ok(())
     }

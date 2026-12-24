@@ -27,6 +27,7 @@ use regex::Regex;
 use std::collections::hash_map::DefaultHasher;
 use std::hash::{Hash, Hasher};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use tokio::sync::{mpsc, oneshot, watch};
@@ -180,6 +181,8 @@ pub(crate) struct Entry {
     making_shell: tokio::sync::Mutex<()>,
     /// One start or stop works in the shell at a time.
     turn: tokio::sync::Mutex<()>,
+    /// The service is gone (its environment or project was deleted): no shell is made for it any more.
+    retired: AtomicBool,
 }
 
 /// What decides the status when a command ends.
@@ -465,6 +468,7 @@ impl Entry {
             sh: Mutex::new(ShState::default()),
             making_shell: Default::default(),
             turn: Default::default(),
+            retired: AtomicBool::new(false),
         })
     }
 
@@ -488,6 +492,10 @@ impl Entry {
             self.logs.mark_run();
         }
         self.status_tx.send_replace(snap.status);
+        // (a deleted service has no row any more, and a new one may have its key)
+        if self.retired.load(Ordering::SeqCst) {
+            return;
+        }
         self.sink.emit(Event::ServiceStatus(ServiceStatusEvent { key: self.key.clone(), runtime: snap }));
     }
 
@@ -539,6 +547,13 @@ impl Entry {
     }
 
     // ---- the shell ----
+
+    /// Nothing is started for this service any more (its environment or project is gone).
+    pub fn retire(&self, terms: &Arc<TerminalManager>) {
+        self.retired.store(true, Ordering::SeqCst);
+        self.cancel_pending();
+        self.close_shell(terms);
+    }
 
     /// The shell of the service: the one that is there, or a new one. With `rebuild_if_stale` a shell whose
     /// variables are out of date is replaced (if a command is running in it, that run is stopped first).
@@ -600,6 +615,7 @@ impl Entry {
             rows,
             observer: Some(observer),
             owner: Some(self.key.clone()),
+            project: None,
         };
         let t2 = terms.clone();
         let info = tokio::task::spawn_blocking(move || t2.create(req)).await.map_err(|e| trf!("内部错误：{e}", "Internal error: {e}"))??;
@@ -620,6 +636,10 @@ impl Entry {
                 ready_timeout,
                 ..Default::default()
             };
+        }
+        if self.retired.load(Ordering::SeqCst) {
+            self.close_shell(terms);
+            return Err(tr!("这个服务已经不在了", "This service no longer exists").into());
         }
         let me = self.clone();
         let (terms2, tid) = (terms.clone(), info.id.clone());

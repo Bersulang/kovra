@@ -118,10 +118,12 @@ pub fn rename_project(state: State<'_, AppState>, id: String, name: String) -> C
 }
 
 #[tauri::command]
-pub fn delete_project(state: State<'_, AppState>, id: String) -> CmdResult<()> {
+pub async fn delete_project(state: State<'_, AppState>, id: String) -> CmdResult<()> {
     if !state.supervisor.active_keys(&id).is_empty() {
         return Err(tr!("该项目还有服务在运行，请先停止后再移除", "Services of this project are still running; stop them before removing it").into());
     }
+    // the shells of its services and its terminals would keep the folders in use, and a queued start would start something
+    state.supervisor.close_project(&id).await?;
     state.store.delete_project(&id)?;
     state.supervisor.emit_envs_changed(&id);
     Ok(())
@@ -590,7 +592,7 @@ pub async fn create_terminal(
     let sh = crate::shells::pick(&shells, chosen.as_deref()).cloned().ok_or(tr!("没有找到可用的 shell", "No usable shell found"))?;
     let launch = crate::shells::launch(&sh, &crate::shells::script_dir());
     let env = vars.into_iter().chain(launch.env).collect();
-    let req = crate::terminals::TermRequest { shell: sh, args: Some(launch.args), cwd: std::path::PathBuf::from(cwd), env, cols, rows, observer: None, owner: None };
+    let req = crate::terminals::TermRequest { shell: sh, args: Some(launch.args), cwd: std::path::PathBuf::from(cwd), env, cols, rows, observer: None, owner: None, project: Some(project_id) };
     // spawning a ConPTY takes a moment: keep it off the async threads
     let terminals = state.terminals.clone();
     blocking(move || terminals.create(req)).await

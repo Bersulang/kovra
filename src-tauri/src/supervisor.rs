@@ -225,6 +225,8 @@ pub(crate) struct Inner {
     ready_timeout: Duration,
     pub(crate) terms: Arc<TerminalManager>,
     entries: Mutex<HashMap<String, Arc<Entry>>>,
+    /// Where the numbering of the log lines goes on for keys that were forgotten.
+    log_seq: Mutex<HashMap<String, u64>>,
     /// Serialises batch construction so concurrent starts never double-start a service, and orders stops and starts.
     start_lock: Mutex<Stops>,
     /// Who installs dependencies where, by normalised directory.
@@ -566,6 +568,7 @@ impl Supervisor {
                 ready_timeout,
                 terms,
                 entries: Mutex::new(HashMap::new()),
+                log_seq: Mutex::new(HashMap::new()),
                 start_lock: Mutex::new(Stops::default()),
                 installing: Mutex::new(HashMap::new()),
                 plan_lock: Mutex::new(()),
@@ -594,7 +597,13 @@ impl Supervisor {
     fn entry(&self, key: &str) -> Arc<Entry> {
         let mut g = self.inner.entries.lock().unwrap();
         g.entry(key.to_string())
-            .or_insert_with(|| Entry::new(key, self.inner.sink.clone(), self.inner.handle.clone()))
+            .or_insert_with(|| {
+                let e = Entry::new(key, self.inner.sink.clone(), self.inner.handle.clone());
+                if let Some(seq) = self.inner.log_seq.lock().unwrap().remove(key) {
+                    e.logs.number_from(seq);
+                }
+                e
+            })
             .clone()
     }
 
@@ -924,6 +933,36 @@ impl Supervisor {
         let keys = self.keys_with_prefix(prefix);
         let results = futures::future::join_all(keys.iter().map(|k| self.bring_down(k))).await;
         results.into_iter().collect::<Result<Vec<_>, _>>().map(|_| ())
+    }
+
+    /// Forget what is known about the services whose key begins with `prefix` (an environment or a project that was deleted): a
+    /// new one may get the same id, and must not come with the old status, logs, command, restarts and shell.
+    pub(crate) fn forget(&self, prefix: &str) {
+        self.note_stop(prefix);
+        let gone: Vec<Arc<Entry>> = {
+            let mut g = self.inner.entries.lock().unwrap();
+            let keys: Vec<String> = g.keys().filter(|k| k.starts_with(prefix)).cloned().collect();
+            keys.iter().filter_map(|k| g.remove(k)).collect()
+        };
+        for e in gone {
+            e.retire(&self.inner.terms);
+            self.inner.log_seq.lock().unwrap().insert(e.key.clone(), e.logs.next_seq());
+        }
+        self.cfg_forget(prefix);
+        self.outbound_forget(prefix);
+    }
+
+    /// The project is being removed: its queued starts, its services' shells and the terminals that were opened in it end.
+    pub async fn close_project(&self, project_id: &str) -> Result<(), String> {
+        let prefix = format!("{project_id}::");
+        self.stop_prefix(&prefix).await?;
+        self.forget(&prefix);
+        for t in self.inner.terms.list() {
+            if t.project.as_deref() == Some(project_id) {
+                self.inner.terms.close(&t.id);
+            }
+        }
+        Ok(())
     }
 
     /// Close the shells of the environment's own services (after they were stopped).

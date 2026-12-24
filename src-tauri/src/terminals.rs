@@ -29,6 +29,9 @@ pub struct TermInfo {
     pub exited: bool,
     /// The service whose shell this is (`None`: a terminal the user opened).
     pub owner: Option<String>,
+    /// The project the terminal was opened in (it ends when the project is removed).
+    #[serde(skip)]
+    pub project: Option<String>,
 }
 
 /// What a terminal tells whoever watches it (the supervisor watches the terminals of the services).
@@ -58,11 +61,13 @@ pub struct TermRequest {
     pub observer: Option<Observer>,
     /// The service this is the shell of.
     pub owner: Option<String>,
+    /// The project the terminal was opened in.
+    pub project: Option<String>,
 }
 
 impl TermRequest {
     pub fn plain(shell: Shell, cwd: PathBuf, env: Vec<(String, String)>, cols: u16, rows: u16) -> Self {
-        Self { shell, args: None, cwd, env, cols, rows, observer: None, owner: None }
+        Self { shell, args: None, cwd, env, cols, rows, observer: None, owner: None, project: None }
     }
 }
 
@@ -259,6 +264,7 @@ impl TerminalManager {
             rows: size.rows,
             exited: false,
             owner: req.owner.clone(),
+            project: req.project.clone(),
         };
         let term = Arc::new(Term {
             info: Mutex::new(info.clone()),

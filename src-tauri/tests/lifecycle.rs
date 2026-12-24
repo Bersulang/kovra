@@ -1,11 +1,13 @@
 //! Starting, stopping and what is left of a service: real shells, `node` and `npm`, temp directories only.
 
+use kovra_lib::envops::NewEnvRepo;
 use kovra_lib::envs::{MAIN_ENV, service_key};
 use kovra_lib::events::{ChannelSink, Event};
 use kovra_lib::model::*;
 use kovra_lib::process::ready;
 use kovra_lib::store::Store;
 use kovra_lib::supervisor::Supervisor;
+use kovra_lib::terminals::TermRequest;
 use std::net::TcpListener;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -520,4 +522,60 @@ async fn a_stop_while_the_port_is_looked_at_is_a_stop() {
     tokio::time::sleep(Duration::from_secs(3)).await;
     assert_eq!(fx.rt("web").status, ServiceStatus::Stopped);
     assert!(!fx.seen("web").contains(&ServiceStatus::Crashed));
+}
+
+// ------------------------------------------------------------------------------------------
+// deleting
+// ------------------------------------------------------------------------------------------
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_new_environment_with_the_name_of_a_deleted_one_starts_from_nothing() {
+    let fx = Fx::new(None);
+    let dir = fx.repo(&[]);
+    fx.save(&dir, vec![("worker", def("node -e \"console.log('old words'); process.exit(4)\"", None))]);
+    // (the branch of a deleted environment stays, so each has its own)
+    let new = |branch: &str| vec![NewEnvRepo { repo: "app".into(), base: Some("main".into()), branch: Some(branch.into()), dir: None }];
+    let id = fx.sup.create_env("t", "again", new("first")).await.unwrap();
+    let k = service_key("t", &id, "app/worker");
+    fx.sup.start_service(&k).await.unwrap();
+    fx.until("crashed", 40, || fx.sup.runtime_of(&k).status == ServiceStatus::Crashed).await;
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    let last = fx.sup.get_logs(&k, None, 1000).last().expect("a log").seq;
+    fx.sup.delete_env("t", &id, true).await.unwrap();
+    assert!(fx.sup.terminals().list().is_empty());
+
+    let id2 = fx.sup.create_env("t", "again", new("second")).await.unwrap();
+    assert_eq!(id2, id);
+    assert_eq!(fx.sup.runtime_of(&k), ServiceRuntime::default());
+    assert!(fx.sup.get_logs(&k, None, 1000).is_empty() && fx.sup.run_from(&k).is_none());
+    // a window that remembers how far it read the old one gets the new lines
+    fx.sup.start_service(&k).await.unwrap();
+    fx.until("lines after the old ones", 40, || !fx.sup.get_logs(&k, Some(last), 1000).is_empty()).await;
+    fx.sup.stop_all().await.unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn removing_a_project_ends_its_shells_terminals_and_queued_starts() {
+    let fx = Fx::new(Some(Duration::from_secs(60)));
+    let dir = fx.repo(&[]);
+    let cmd = fx.js("server.js", SERVER);
+    let never = fx.js("never.js", "setInterval(() => {}, 1000);");
+    let mut web = def(&cmd, Some(free_port()));
+    web.wait_for = vec!["app/api".into()];
+    fx.save(&dir, vec![("web", web), ("api", def(&never, Some(free_port())))]);
+    fx.sup.ensure_service_terminal(&key("web"), 100, 30).await.unwrap();
+    let shells = kovra_lib::shells::detect();
+    let sh = kovra_lib::shells::pick(&shells, None).unwrap().clone();
+    let of = |project: Option<&str>| TermRequest { project: project.map(str::to_string), ..TermRequest::plain(sh.clone(), dir.clone(), vec![], 100, 30) };
+    fx.sup.terminals().create(of(Some("t"))).unwrap();
+    let other = fx.sup.terminals().create(of(Some("another"))).unwrap();
+    fx.start("web").await; // (waits for api)
+    fx.until("queued", 20, || fx.sup.start_pending(&key("web")) && fx.rt("api").status == ServiceStatus::Starting).await;
+
+    fx.sup.close_project("t").await.unwrap();
+    let left: Vec<String> = fx.sup.terminals().list().into_iter().map(|t| t.id).collect();
+    assert_eq!(left, [other.id], "only the terminal of the other project");
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    assert_eq!(fx.sup.terminals().list().len(), 1, "nothing started afterwards");
+    assert!(fx.sup.active_keys("t").is_empty() && !fx.sup.start_pending(&key("web")));
 }

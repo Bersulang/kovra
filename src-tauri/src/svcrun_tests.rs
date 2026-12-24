@@ -186,9 +186,14 @@ async fn two_that_ask_for_the_shell_at_once_get_the_same_one() {
     let (a, b) = tokio::join!(ask(), ask());
     let made = terms.list().len();
     let same = a == b && a.is_ok() && e.term_id() == a.clone().ok();
+    // and none is made for a service that is gone
+    e.retire(&terms);
+    let after = ask().await;
+    let left = terms.list().len();
     terms.kill_all();
     assert!(same, "{a:?} {b:?}");
     assert_eq!(made, 1);
+    assert!(after.is_err() && left == 0, "{after:?} {left}");
 }
 
 #[tokio::test]

@@ -54,6 +54,12 @@ impl Supervisor {
         self.inner.outbound.links.lock().unwrap().get(key).cloned().unwrap_or_default()
     }
 
+    /// The services whose key begins with `prefix` are gone.
+    pub(crate) fn outbound_forget(&self, prefix: &str) {
+        self.inner.outbound.links.lock().unwrap().retain(|k, _| !k.starts_with(prefix));
+        self.inner.outbound.hardcoded.lock().unwrap().retain(|k, _| !k.starts_with(prefix));
+    }
+
     /// The facts of a project's plan, read again at most every [`FACTS_TTL`].
     fn plan_facts(&self, project_id: &str) -> Option<PlanFacts> {
         if let Some((at, f)) = self.inner.outbound.plans.lock().unwrap().get(project_id)

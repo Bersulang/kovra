@@ -1,6 +1,7 @@
 import { TriangleAlert } from "lucide-react";
 import { useState } from "react";
 import { api } from "../lib/api";
+import { forgetServices } from "../lib/forget";
 import { useStore } from "../lib/store";
 import type { CloseChoice, Conflict, RunningSummary } from "../lib/types";
 import { Button } from "./Button";
@@ -115,6 +116,7 @@ export function DeleteEnvDialog({ envId }: { envId: string }) {
     setError(null);
     try {
       await api.deleteEnv(projectId, env.id, remove);
+      if (remove) forgetServices(env.services.map((s) => s.key));
       selectEnv("main");
       await refresh();
       notify(remove ? t("已删除环境“{name}”，分支保留", { name: env.name }) : t("已隐藏环境“{name}”，工作树保留", { name: env.name }));
