@@ -79,10 +79,7 @@ export function ProjectMenu({ mac, place = "toolbar" }: { mac?: boolean; place?:
           id: `p-${p.id}`,
           label: p.name,
           icon: p.id === projectId ? <Check size={14} /> : undefined,
-          onSelect: () => {
-            if (p.id === projectId) return;
-            useStore.getState().guard(() => void selectProject(p.id));
-          },
+          onSelect: () => (p.id === projectId ? undefined : void selectProject(p.id)),
         })),
         { separator: true },
         { id: "project-settings", label: t("项目设置"), icon: <SquarePen size={14} />, onSelect: () => setProjectSettings(true) },
@@ -232,10 +229,7 @@ function WinTitleBar() {
               id: `p-${p.id}`,
               label: p.name,
               icon: p.id === projectId ? <Check size={14} /> : undefined,
-              onSelect: () => {
-                if (p.id === projectId) return;
-                useStore.getState().guard(() => void selectProject(p.id));
-              },
+              onSelect: () => (p.id === projectId ? undefined : void selectProject(p.id)),
             })),
             { separator: true },
             { id: "project-settings", label: t("项目设置"), icon: <SquarePen size={14} />, onSelect: () => setProjectSettings(true) },

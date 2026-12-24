@@ -10,6 +10,7 @@ import {
   autoProjectName,
   buildProjectDraft,
   buildRepos,
+  rebaseDraft,
   newServiceDef,
   portTakenBy,
   repoInProject,
@@ -858,4 +859,27 @@ test("input methods: which key presses are theirs", () => {
   assert.equal(isImeKey(key({}), 1003), true, "(it may have been pressed before the end was reported)");
   assert.equal(isImeKey(key({}), 900), false, "the next Enter");
   assert.equal(isImeKey(key({ key: "a", keyCode: 65 }), 995), false, "another key right after it is typed");
+});
+
+test("service settings: saving writes what the form changed, on top of what the service is now", () => {
+  const def = { launcher: "vite", port: 3000, env: { A: "1", B: "2", C: "3" }, links: [], restart_on_change: [".env"] };
+  const from = draftFromDef(def);
+  const save = (change, now) => defFromDraft(rebaseDraft(from, { ...from, ...change }, draftFromDef(now)), now);
+  // the start command was pinned meanwhile
+  const pinned = { ...def, launcher: CUSTOM, cmd: "npm run dev -- --host" };
+  assert.deepEqual(save({ port: "3111" }, pinned), { ...pinned, port: 3111 }, "the port of the form, the command of the header");
+  assert.deepEqual(save({}, pinned), pinned, "nothing changed in the form: nothing is written over");
+  // the port was fixed meanwhile
+  const fixed = { ...def, port: 4000, change_port: false };
+  assert.deepEqual(save({ profile: "dev" }, fixed), { ...fixed, profile: "dev" });
+  // changed on both sides: the form
+  assert.equal(save({ port: "3111" }, fixed).port, 3111);
+  assert.equal(save({ launcher: CUSTOM, cmd: "node a.js" }, pinned).cmd, "node a.js");
+  assert.equal(save({ launcher: "nextjs" }, pinned).launcher, "nextjs", "the launch method and its command go together");
+  assert.equal("cmd" in save({ launcher: "nextjs" }, pinned), false);
+  assert.equal("restart_on_change" in save({ restart: false, restartPatterns: [] }, { ...def, restart_on_change: [".env", "x.yml"] }), false);
+  // variables one by one: B changed and C removed in the form; A changed and D added elsewhere
+  const env = [{ k: "A", v: "1" }, { k: "B", v: "22" }, { k: "E", v: "5" }];
+  assert.deepEqual(save({ env }, { ...def, env: { A: "11", B: "2", C: "3", D: "4" } }).env, { A: "11", B: "22", E: "5", D: "4" });
+  assert.deepEqual(save({ env }, { ...def, env: { B: "x", C: "3" } }).env, { B: "22", E: "5" }, "A was removed elsewhere; B is the form's");
 });

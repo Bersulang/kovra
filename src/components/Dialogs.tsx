@@ -1,6 +1,7 @@
 import { TriangleAlert } from "lucide-react";
 import { useState } from "react";
 import { api } from "../lib/api";
+import { samePath } from "../lib/project";
 import { useStore } from "../lib/store";
 import type { CloseChoice, Conflict, RunningSummary } from "../lib/types";
 import { Button } from "./Button";
@@ -102,7 +103,7 @@ export function ConflictDialog({ env, conflicts, restart }: { env: string; confl
 
 /** "删除环境": stop it, optionally delete its worktrees (refused with uncommitted changes), branches stay. */
 export function DeleteEnvDialog({ envId }: { envId: string }) {
-  const { view, projectId, setDeleteEnv, refresh, notify, selectEnv } = useStore();
+  const { view, projectId, setDeleteEnv, refresh, notify, selectEnv, guard } = useStore();
   const env = view?.environments.find((e) => e.id === envId);
   const [remove, setRemove] = useState(true);
   const [busy, setBusy] = useState(false);
@@ -110,12 +111,17 @@ export function DeleteEnvDialog({ envId }: { envId: string }) {
   if (!env || !projectId) return null;
   const own = env.members.filter((m) => m.worktree);
   const close = () => setDeleteEnv(null);
-  const go = async () => {
+  const go = async (open: boolean) => {
     setBusy(true);
     setError(null);
+    // (the Git page may be on one of its worktrees while another environment is open)
+    const git = useStore.getState().gitPage?.path;
+    const onGit = !!git && own.some((m) => samePath(m.worktree!, git));
     try {
       await api.deleteEnv(projectId, env.id, remove);
-      selectEnv("main");
+      // only what went away is left: the page of another environment stays
+      if (open) selectEnv("main");
+      else if (onGit) selectEnv(useStore.getState().selectedEnv ?? "main");
       await refresh();
       notify(remove ? t("已删除环境“{name}”，分支保留", { name: env.name }) : t("已隐藏环境“{name}”，工作树保留", { name: env.name }));
       close();
@@ -124,6 +130,11 @@ export function DeleteEnvDialog({ envId }: { envId: string }) {
     } finally {
       setBusy(false);
     }
+  };
+  const start = () => {
+    const open = useStore.getState().selectedEnv === env.id;
+    if (open) guard(() => void go(true));
+    else void go(false);
   };
   return (
     <Modal
@@ -134,7 +145,7 @@ export function DeleteEnvDialog({ envId }: { envId: string }) {
         <>
           <span className="flex-1" />
           <Button onClick={close}>{t("取消")}</Button>
-          <Button variant="primary" className="btn-danger" disabled={busy} onClick={() => void go()}>
+          <Button variant="primary" className="btn-danger" disabled={busy} onClick={start}>
             {remove ? t("删除环境") : t("隐藏环境")}
           </Button>
         </>

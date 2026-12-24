@@ -337,6 +337,38 @@ export function defFromDraft(d: ServiceDraft, base: ServiceDef): ServiceDef {
   return out;
 }
 
+/**
+ * What the form changed (`mine` against `from`, what it was filled with), on top of `to`, the definition as it is now: somebody
+ * else may have changed it meanwhile (the page's header, the project file). A field changed on both sides is the form's.
+ * The launch method and its command are one field; the environment variables are looked at one by one.
+ */
+export function rebaseDraft(from: ServiceDraft, mine: ServiceDraft, to: ServiceDraft): ServiceDraft {
+  const out = { ...to };
+  const take = <K extends keyof ServiceDraft>(...keys: K[]) => {
+    if (keys.some((k) => JSON.stringify(mine[k]) !== JSON.stringify(from[k]))) for (const k of keys) out[k] = mine[k];
+  };
+  take("launcher", "cmd");
+  take("port");
+  take("owner");
+  take("script");
+  take("profile");
+  take("restart", "restartPatterns");
+  if (JSON.stringify(mine.env) !== JSON.stringify(from.env)) {
+    const was = new Map(from.env.map((x) => [x.k.trim(), x.v]));
+    const names = new Set(mine.env.map((x) => x.k.trim()));
+    const now = new Map(to.env.map((x) => [x.k, x.v]));
+    // the form's rows in their order: untouched ones have today's value (or are gone, when they were removed meanwhile)
+    const rows = mine.env.flatMap(({ k, v }) => {
+      const n = k.trim();
+      if (was.get(n) !== v) return [{ k, v }];
+      return now.has(n) ? [{ k, v: now.get(n)! }] : [];
+    });
+    // and what appeared meanwhile
+    out.env = [...rows, ...to.env.filter((x) => !was.has(x.k) && !names.has(x.k))];
+  }
+  return out;
+}
+
 export type ServiceErrors = Partial<Record<"port" | "cmd" | "env" | "restart", string>>;
 
 /** Validation of the service settings form. */

@@ -52,9 +52,10 @@ export function AddProject({ onClose }: { onClose: () => void }) {
         if (!draft.repos.length) throw new Error(t("没有可添加的仓库"));
         const p = await api.createProject(draft);
         await reloadProjects();
-        await selectProject(p.id);
         notify(t("已添加项目“{name}”：{reposCount} 个仓库", { name: p.name, reposCount: p.repos.length }));
+        // (the dialog goes first: opening the project may ask about unsaved settings)
         onClose();
+        await selectProject(p.id);
       } catch (e) {
         setError(msg(e));
         setPhase("review");

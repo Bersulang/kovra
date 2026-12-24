@@ -8022,6 +8022,81 @@ try {
     ok(JSON.stringify(await pg.evaluate(() => window.__kovraTerm.windowsPty())) === "{}", "macOS: nothing of it is set");
   });
 
+  // ---- the settings form and changes made elsewhere; leaving it --------------------------------------------------------
+  await section(async () => {
+    const pg = await open("env=main&renderer=dom");
+    const port = pg.locator("#svc-port");
+    // a start command pinned from the header while the form has an unsaved port
+    await pick(pg, "web");
+    await waitText(pg, /PS C:\\Users\\demo\\code\\web>/);
+    await term(pg).click();
+    await pg.keyboard.type("npm run dev -- --host");
+    await pg.keyboard.press("Enter");
+    await pg.waitForFunction(() => document.querySelector('[data-testid="command-chip"]')?.getAttribute("data-custom") === "true");
+    await pg.locator('[role="tab"][data-tab="settings"]').click();
+    await port.waitFor();
+    await port.fill("3111");
+    await pg.getByTestId("command-chip").click();
+    await pg.getByRole("menuitem", { name: "设为该服务的固定启动命令" }).click();
+    await pg.waitForFunction(() => document.querySelector('[data-testid="command-chip"]')?.getAttribute("data-custom") !== "true");
+    ok(/有改动尚未保存/.test(await text(pg.getByTestId("settings-footer"))), "the unsaved port is still in the form");
+    await pg.getByTestId("settings-footer").getByRole("button", { name: "保存" }).click();
+    await pg.waitForFunction(() => !/有改动尚未保存/.test(document.querySelector('[data-testid="settings-footer"]')?.textContent ?? ""));
+    await sleep(pg, 300);
+    ok(/npm run dev -- --host/.test(await text(pg.getByTestId("command-text"))) && (await pg.locator("#svc-cmd").inputValue()) === "npm run dev -- --host", "saving the port keeps the start command that was pinned meanwhile, and the form shows it");
+    ok((await port.inputValue()) === "3111", "and the port is saved");
+
+  });
+
+  // 放弃修改 discards; nothing is asked when the settings stay on screen; every way out asks
+  await section(async () => {
+    const pg = await open("env=main&renderer=dom");
+    const form = pg.getByTestId("settings-tab");
+    const port = pg.locator("#svc-port");
+    const ask = dlg(pg, "放弃修改？");
+    const settings = async () => {
+      await pg.locator('[role="tab"][data-tab="settings"]').click();
+      await port.waitFor();
+    };
+    const dirty = async () => /有改动尚未保存/.test(await text(pg.getByTestId("settings-footer")));
+    await pick(pg, "web");
+    await settings();
+    await port.fill("3222");
+    await pg.locator('[role="tab"][data-tab="settings"]').click();
+    await sleep(pg, 200);
+    ok((await ask.count()) === 0 && (await port.inputValue()) === "3222", "a click on the tab that is open asks nothing and changes nothing");
+    await pg.getByTestId("settings-open-vars").click();
+    await pg.getByRole("button", { name: "前往服务设置" }).click();
+    await sleep(pg, 200);
+    ok((await ask.count()) === 0 && (await port.inputValue()) === "3222", "前往服务设置 from the variables of the same service: neither");
+    await pg.getByTestId("nav-logs").click();
+    await ask.waitFor();
+    await ask.getByRole("button", { name: "继续编辑" }).click();
+    ok((await port.inputValue()) === "3222" && (await pg.getByTestId("logs-page").count()) === 0, "继续编辑 stays, with the edits");
+    await pg.getByTestId("nav-logs").click();
+    await ask.getByRole("button", { name: "放弃修改" }).click();
+    await pg.getByTestId("logs-page").waitFor();
+    await pick(pg, "web");
+    await settings();
+    ok((await port.inputValue()) === "3000" && !(await dirty()), "放弃修改 throws the edits away");
+
+    // the notification of a crash in another project, and in another environment
+    await port.fill("3333");
+    await pg.evaluate(() => window.__mockEmit("open-env", { project_id: "notes", env_id: "main" }));
+    await ask.waitFor();
+    ok((await port.inputValue()) === "3333", "a click on another project's crash notification asks before it leaves the form");
+    await ask.getByRole("button", { name: "继续编辑" }).click();
+    ok((await port.inputValue()) === "3333" && /demo|商城|示例/i.test(await text(pg.getByTestId("project-name"))), "继续编辑: still this project");
+    // hiding the open environment, and adding a project
+    await pg.getByTestId("project-name").click();
+    await pg.getByRole("menuitem", { name: "添加项目" }).click();
+    await ask.waitFor();
+    ok((await port.inputValue()) === "3333", "添加项目: the new project is opened after the same question");
+    await ask.getByRole("button", { name: "放弃修改" }).click();
+    await pg.waitForFunction(() => /shop/.test(document.querySelector('[data-testid="project-name"]')?.textContent ?? ""));
+    ok((await form.count()) === 0, "放弃修改 opens it");
+  });
+
   // the search belongs to the terminal that is shown
   await section(async () => {
     const se = await open("env=pay-page&svc=web/web&renderer=dom");
@@ -8040,6 +8115,23 @@ try {
     await se.locator('[role="tab"][data-tab="terminal"]').click();
     await sleep(se, 500);
     ok(/\d\/\d/.test(await hits()), `and back: ${await hits()}`);
+
+  });
+
+  // deleting an environment leaves the page of another one alone
+  await section(async () => {
+    const de = await open("env=682-login&svc=web/web&renderer=dom");
+    const remove = async (id) => {
+      await envBtn(de, id).click({ button: "right" });
+      await de.getByRole("menuitem", { name: "删除环境…" }).click();
+      await de.getByRole("dialog").getByRole("button", { name: "删除环境" }).click();
+      await de.waitForFunction((x) => !document.querySelector(`button[data-env="${x}"]`), id);
+      await sleep(de, 300);
+    };
+    await remove("686-search");
+    ok((await de.getByTestId("svc-title").count()) === 1 && (await text(de.getByTestId("crumb-env"))) === "682-login", "deleting another environment: the service page stays");
+    await remove("682-login");
+    ok((await envBtn(de, "main").getAttribute("aria-current")) !== null || (await de.getByTestId("svc-title").count()) === 0, "deleting the open one goes to the main environment");
 
   });
 
