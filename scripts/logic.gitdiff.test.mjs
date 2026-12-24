@@ -3,7 +3,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { applySelected, blockRows, buildPatch, buildRows, computeDiff, joinLines, revertBlock, splitLines, stats, textSig, wordSegs } from "../src/lib/diffmodel.ts";
@@ -234,4 +234,62 @@ test("patch: random edits, random selections (seeded)", () => {
       check(dir, a, b, sel);
     }
   });
+});
+
+test("mixed line endings: each line keeps its own, in a partial commit and in a block that is put back", () => {
+  let seed = 99;
+  const rnd = () => (seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0) / 4294967296;
+  const eol = () => (rnd() < 0.5 ? "\n" : "\r\n");
+  const mixed = (ls) => new Set(ls.map((l) => (l.endsWith("\r\n") ? 2 : 1))).size > 1;
+  let commits = 0;
+  let reverts = 0;
+  withRepo((dir) => {
+    for (let round = 0; round < 400; round++) {
+      const old = Array.from({ length: 4 + Math.floor(rnd() * 25) }, (_, i) => `row ${i}${eol()}`);
+      // the lines of the new text; `src`: the old line it is
+      const next = old.map((text, src) => ({ text, src }));
+      for (let k = 0; k < 1 + Math.floor(rnd() * 5); k++) {
+        const at = Math.floor(rnd() * next.length);
+        const r = rnd();
+        if (r < 0.4) next.splice(at, 0, { text: `new ${round}-${k}${eol()}`, src: -1 });
+        else if (r < 0.65 && next.length > 1) next.splice(at, 1);
+        else next[at] = { text: `changed ${round}-${k}${eol()}`, src: -1 };
+      }
+      if (!mixed(old) || !mixed(next.map((l) => l.text))) continue;
+      const a = old.join("");
+      const b = next.map((l) => l.text).join("");
+      const m = computeDiff(a, b);
+      const sel = new Set(m.blocks.filter(() => rnd() < 0.5).map((x) => x.id));
+      // (git is asked now and then: a process each time is slow)
+      const ask = round % 25 === 0;
+      if (ask) check(dir, a, b, sel);
+      // what git has in the index is made of the exact lines of the two texts
+      const want = [];
+      let oi = 0;
+      for (const x of m.blocks) {
+        want.push(...old.slice(oi, x.oldStart), ...(sel.has(x.id) ? next.slice(x.newStart, x.newStart + x.newCount).map((l) => l.text) : old.slice(x.oldStart, x.oldStart + x.oldCount)));
+        oi = x.oldStart + x.oldCount;
+      }
+      want.push(...old.slice(oi));
+      assert.equal(applySelected(m, sel), want.join(""), `round ${round}`);
+      if (sel.size) commits++;
+      for (const x of m.blocks) {
+        const text = [...next.slice(0, x.newStart).map((l) => l.text), ...old.slice(x.oldStart, x.oldStart + x.oldCount), ...next.slice(x.newStart + x.newCount).map((l) => l.text)].join("");
+        assert.equal(revertBlock(m, x.id), text, `round ${round}, block ${x.id} put back`);
+        reverts++;
+        if (!ask || x.id) continue;
+        // and git agrees: taking the change of the block out of the file with `git apply -R`
+        writeFileSync(join(dir, "f.txt"), b);
+        const one = computeDiff(text, b);
+        const patch = buildPatch("f.txt", one, new Set(one.blocks.map((y) => y.id)));
+        if (patch) gitIn(dir, patch, "apply", "-R", "--whitespace=nowarn", "-");
+        assert.equal(readFileSync(join(dir, "f.txt"), "utf8"), text);
+      }
+    }
+    git(dir, "reset", "-q", "--hard");
+  });
+  assert.ok(commits > 60 && reverts > 150, `${commits} commits, ${reverts} reverts`);
+  // a file of one kind on each side: the conversion of autocrlf, in both directions
+  assert.equal(revertBlock(computeDiff("a\nb\nc\n", "a\r\nB\r\nc\r\n"), 0), "a\r\nb\r\nc\r\n");
+  assert.equal(applySelected(computeDiff("a\nb\nc\n", "a\r\nB\r\nc\r\n"), new Set([0])), "a\nB\nc\n");
 });

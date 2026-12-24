@@ -49,7 +49,15 @@ export function entryTip(e: GitStatusEntry): string {
   return lines.join("\n");
 }
 
-export const ignorePattern = (e: Pick<GitStatusEntry, "path">) => `/${e.path}`;
+/** The rule of a .gitignore that means this very file or folder (`[slug]`, `*`, `?` and a space at the end are more than text there). */
+export const ignorePattern = (e: Pick<GitStatusEntry, "path">) => `/${e.path.replace(/[\\*?[]/g, "\\$&").replace(/ $/, "\\ ")}`;
+
+/** The absolute path of `rel` (a path as git writes it) in the worktree `root`, with the separators of the system the root is on. */
+export function absPath(root: string, rel: string): string {
+  const dir = root.replace(/[\\/]+$/, "");
+  const file = bare(rel);
+  return root.startsWith("/") && !root.startsWith("//") ? `${dir}/${file}` : `${dir}\\${file}`.replace(/\//g, "\\");
+}
 
 export function fmtBytes(n: number): string {
   if (n < 1024) return `${n} B`;
@@ -170,6 +178,19 @@ export function filesCheck(files: GitStatusEntry[], sel: Selection): Check {
 /** The files the next commit includes: checked, committable, and still there. */
 export function includedFiles(entries: GitStatusEntry[], sel: Selection): GitStatusEntry[] {
   return entries.filter((e) => checkable(e) && fileCheck(e.path, sel) !== "none");
+}
+
+/** Is the change of the file (or part of it) in the index? */
+export const isStaged = (e: GitStatusEntry) => checkable(e) && !".?!".includes(e.index);
+
+/**
+ * What a commit takes while a merge is in progress: git commits the whole index then, so every staged file is in, whatever its tick says,
+ * and there are no single blocks. A file with some blocks ticked that is not staged stays out (it was not asked for as a whole).
+ */
+export function mergeSelection(sel: Selection, entries: GitStatusEntry[]): Selection {
+  const checked: Record<string, boolean> = {};
+  for (const e of entries) checked[e.path] = isStaged(e) || fileCheck(e.path, sel) === "all";
+  return { checked, partial: {} };
 }
 
 /** Tick or untick files; a file ticked as a whole has no partial selection. */

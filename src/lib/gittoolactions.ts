@@ -5,10 +5,11 @@
 import { api } from "./api";
 import { buildPatch, computeDiff, textSig } from "./diffmodel";
 import { confirmRestart, notifyDeps, openCompare, refreshAll, restartedText } from "./gitactions";
+import { localChanges, localChangesAfter } from "./gitkept";
 import { openMerge } from "./gitstashactions";
 import { fileCheck, includedFiles } from "./gitchanges";
 import { patchFileName } from "./gittools";
-import { ask, useGitUi, withOp } from "./gitstore";
+import { ask, offerMessage, startAmend, useGitUi, withOp } from "./gitstore";
 import { useStore } from "./store";
 import type { GitIntegrateRequest, GitPatchSel, GitRebasePlan, GitRebaseRequest, GitShelfItem, GitShelfSel, GitStatusEntry } from "./types";
 import { sep, t } from "./i18n.ts";
@@ -35,15 +36,15 @@ export async function runRewrite(path: string, req: GitRebaseRequest, what: stri
     const res = await withOp(path, t("正在{what}…", { what }), (id) => api.gitRebase(pid, path, req, id));
     const o = res.outcome;
     if (o.status !== "ok") {
-      s.notify(t("{what}停在了中间：{p1}。在上方的状态条里解决后继续，或中止{restartedText}", { what, p1: o.status === "conflict" ? t("有文件冲突") : t("需要处理"), restartedText: restartedText(res.restarted) }), "error", undefined, { output: o.output, life: 12_000 });
+      s.notify(t("{what}停在了中间：{p1}。在上方的状态条里解决后继续，或中止{restartedText}", { what, p1: o.status === "conflict" ? t("有文件冲突") : t("需要处理"), restartedText: restartedText(res.restarted) }) + localChanges(path, o, "", true).note, "error", undefined, { output: o.output, life: 12_000 });
       refreshAll();
       return true;
     }
-    const stash = o.stash_conflict ? t("。本地更改恢复时有冲突：储藏保留着，冲突的文件在更改列表里") : o.stashed ? t("；本地更改已先储藏、完成后恢复") : "";
-    s.notify(t("已{what}：{before} 个提交变成 {after} 个{stash}{restartedText}", { what, before: o.before, after: o.after, stash, restartedText: restartedText(res.restarted) }), o.stash_conflict ? "error" : "info", undefined, {
+    const local = localChanges(path, o, t("；本地更改已先储藏、完成后恢复"));
+    s.notify(t("已{what}：{before} 个提交变成 {after} 个{stash}{restartedText}", { what, before: o.before, after: o.after, stash: local.note, restartedText: restartedText(res.restarted) }), local.kept ? "error" : "info", undefined, {
       output: o.output,
       life: 14_000,
-      actions: o.head ? [{ label: t("撤销"), primary: true, fn: () => void undoRewrite(path, o.orig, o.head!) }] : undefined,
+      actions: [...local.actions, ...(o.head ? [{ label: t("撤销"), primary: !local.actions.length, fn: () => void undoRewrite(path, o.orig, o.head!) }] : [])],
     });
     notifyDeps(res.deps);
     refreshAll();
@@ -110,18 +111,19 @@ export async function runMerge(path: string, req: GitIntegrateRequest): Promise<
       return ok ? runMerge(path, { ...req, smart: true }) : false;
     }
     if (o.status === "conflict") {
-      s.notify(t("合并遇到冲突：解决冲突后点页顶的「继续」，或「中止」"), "error", undefined, { output: o.output, actions: [{ label: t("查看更改"), fn: () => s.openGit("commit", undefined, path), primary: true }] });
+      s.notify(t("合并遇到冲突：解决冲突后点页顶的「继续」，或「中止」") + localChanges(path, o, "", true).note, "error", undefined, { output: o.output, actions: [{ label: t("查看更改"), fn: () => s.openGit("commit", undefined, path), primary: true }] });
       refreshAll();
       return false;
     }
+    const local = localChanges(path, o, t("；本地更改已先储藏、完成后恢复"));
     if (o.pending_commit) {
-      if (o.message) ui().patchWt(path, { message: o.message, amend: false });
-      s.notify(req.squash ? t("已压缩合并：更改留在工作区，没有提交。去提交页检查并提交") : t("合并完成但还没有提交：结果在工作区里。去提交页检查并提交"), "info", undefined, {
+      const own = !!o.message && !offerMessage(path, o.message);
+      s.notify((req.squash ? t("已压缩合并：更改留在工作区，没有提交。去提交页检查并提交") : t("合并完成但还没有提交：结果在工作区里。去提交页检查并提交")) + (own ? t("。提交面板里已有消息，没有换掉它；合并的消息在「提交消息历史」里") : "") + local.note, local.kept ? "error" : "info", undefined, {
         output: o.output,
         life: 10_000,
-        actions: [{ label: t("去提交页"), primary: true, fn: () => (s.setGitTab("commit"), ui().focusMessage()) }],
+        actions: [{ label: t("去提交页"), primary: true, fn: () => s.openGit("commit", undefined, path, () => ui().focusMessage()) }],
       });
-    } else s.notify(t("合并完成{p0}{restartedText}", { p0: o.stashed ? t("；本地更改已先储藏、完成后恢复") : "", restartedText: restartedText(res.restarted) }), o.stash_conflict ? "error" : "info", undefined, { output: o.output, life: o.output ? 6000 : undefined });
+    } else s.notify(t("合并完成{p0}{restartedText}", { p0: local.note, restartedText: restartedText(res.restarted) }), local.kept ? "error" : "info", undefined, { output: o.output, life: o.output && !local.kept ? 6000 : undefined, actions: local.actions });
     notifyDeps(res.deps);
     refreshAll();
     return true;
@@ -150,7 +152,8 @@ export async function continueRebase(path: string, fold = false): Promise<void> 
     else if (o.status === "unresolved") st().notify(t("还有 {filesCount} 个文件有冲突，全部解决（标记为已解决）后才能继续", { filesCount: o.files.length }), "error");
     else if (o.status === "stopped" && o.stop) st().notify(t("变基停在 {short} {subject}{heldText}", { short: o.stop.short, subject: o.stop.subject, heldText: heldText(res.held) }), "info", undefined, { output: o.output });
     else {
-      st().notify(t("变基已完成{restartedText}", { restartedText: restartedText(res.restarted) }), "info", undefined, { output: o.output });
+      const local = await localChangesAfter(path, o);
+      st().notify(t("变基已完成{restartedText}", { restartedText: restartedText(res.restarted) }) + local.note, local.kept ? "error" : "info", undefined, { output: o.output, actions: local.actions });
       notifyDeps(res.deps);
     }
   } catch (e) {
@@ -163,10 +166,8 @@ export async function continueRebase(path: string, fold = false): Promise<void> 
 export async function modifyStoppedCommit(path: string) {
   const pid = st().projectId;
   const last = pid ? await api.gitLastCommit(pid, path).catch(() => null) : null;
-  // (what was typed so far is kept in `draft`, like ticking 修正上一次提交 does)
-  ui().patchWt(path, { amend: true, draft: ui().wt(path).message, message: last?.message ?? ui().wt(path).message });
-  st().setGitTab("commit");
-  ui().focusMessage();
+  startAmend(path, last);
+  st().setGitTab("commit", () => ui().focusMessage());
 }
 
 // ---- the file-level actions of a commit --------------------------------------------------------------------------------------
@@ -174,14 +175,14 @@ export async function modifyStoppedCommit(path: string) {
 const filesText = (n: number, first: string) => (n === 1 ? first : t("{n} 个文件", { n }));
 
 function undoAction(path: string, id: string | null, what: string) {
-  return id
+  // (the project the change was made in: another one can be open when it is undone)
+  const pid = st().projectId;
+  return id && pid
     ? [
         {
           label: t("撤销"),
           primary: true,
           fn: () => {
-            const pid = st().projectId;
-            if (!pid) return;
             void api
               .gitUndoApply(pid, path, id)
               .then(() => st().notify(t("已撤销{what}", { what })))
@@ -226,7 +227,14 @@ export async function getVersions(path: string, rev: string, files: { file: stri
   const names = files.map((f) => f.file);
   const shown = names.slice(0, 8).join(sep()) + (names.length > 8 ? t(" 等 {namesCount} 个文件", { namesCount: names.length }) : "");
   const ok = await ask({ title: t("获取 {label} 里的版本？", { label }), body: t("{shown} 会被换成 {label} 里的内容，写进工作区，不提交。工作区里这些文件没有提交的更改会被覆盖（完成后的通知里可以撤销）。", { shown, label }), confirmLabel: t("获取"), danger: true });
-  if (!ok) return false;
+  return ok && takeVersions(path, rev, files, label);
+}
+
+/** `getVersions` without the question (it has been asked). */
+export async function takeVersions(path: string, rev: string, files: { file: string; rev_path: string }[], label = short(rev)): Promise<boolean> {
+  const pid = st().projectId;
+  if (!pid) return false;
+  const names = files.map((f) => f.file);
   const s = st();
   try {
     const o = await api.gitGetVersions(pid, path, rev, files);

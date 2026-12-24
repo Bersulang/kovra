@@ -1005,10 +1005,26 @@ pub fn delete_untracked(dir: &str, paths: &[String]) -> Result<usize, String> {
     Ok(abs.len())
 }
 
+/// A line of a .gitignore as git reads it: without the line break and the spaces at its end (`\ ` stays).
+fn rule_of(line: &[u8]) -> &[u8] {
+    let mut l = line;
+    while let [head @ .., b'\r' | b'\n'] = l {
+        l = head;
+    }
+    while let [head @ .., b' '] = l {
+        if head.iter().rev().take_while(|&&b| b == b'\\').count() % 2 == 1 {
+            break;
+        }
+        l = head;
+    }
+    l
+}
+
 /// Add `pattern` to the `.gitignore` of the worktree (once).
 pub fn add_ignore(dir: &str, pattern: &str) -> Result<bool, String> {
-    let pattern = pattern.trim();
-    if pattern.is_empty() || pattern.contains('\n') {
+    // (blanks belong to the rule, like for git; only the ones at the end do not, unless they are escaped)
+    let pattern = std::str::from_utf8(rule_of(pattern.as_bytes())).unwrap_or(pattern);
+    if pattern.trim().is_empty() || pattern.contains('\n') {
         return Err(tr!("规则不能为空，也不能有换行", "The rule can't be empty or contain line breaks").into());
     }
     let lock = dir_lock(dir);
@@ -1026,7 +1042,7 @@ pub fn add_ignore(dir: &str, pattern: &str) -> Result<bool, String> {
     if text.starts_with(&[0xff, 0xfe]) || text.starts_with(&[0xfe, 0xff]) {
         return Err(tr!(".gitignore 是 UTF-16 编码，git 读不懂它，里面的规则都没有生效。请先把它另存为 UTF-8，再添加", ".gitignore is in UTF-16, which git can't read, so none of its rules work. Save it as UTF-8 first, then add the rule").into());
     }
-    if text.split(|&b| b == b'\n').any(|l| l.trim_ascii() == pattern.as_bytes()) {
+    if text.split(|&b| b == b'\n').any(|l| rule_of(l) == pattern.as_bytes()) {
         return Ok(false);
     }
     if !text.is_empty() && !text.ends_with(b"\n") {
@@ -2051,6 +2067,12 @@ u UU N... 100644 100644 100644 100644 a b c both.txt\0\
         assert!(add_ignore(&d(p), "/x.log").unwrap());
         assert_eq!(std::fs::read_to_string(p.join(".gitignore")).unwrap(), "a\nno-newline\n/x.log\n");
         assert!(add_ignore(&d(p), "").is_err());
+        // an escaped space at the end is part of the rule, for git too
+        assert!(add_ignore(&d(p), "/blank\\ ").unwrap());
+        assert!(!add_ignore(&d(p), "/blank\\ ").unwrap());
+        assert!(std::fs::read_to_string(p.join(".gitignore")).unwrap().ends_with("\n/blank\\ \n"));
+        assert!(add_ignore(&d(p), "/blank  ").unwrap());
+        assert!(std::fs::read_to_string(p.join(".gitignore")).unwrap().ends_with("\n/blank\n"));
         // comments in another encoding: every byte stays
         let gbk = [&b"# "[..], &[0xd6, 0xd0, 0xce, 0xc4], b"\r\nnode_modules/\r\n.env"].concat();
         std::fs::write(p.join(".gitignore"), &gbk).unwrap();

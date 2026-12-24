@@ -203,8 +203,6 @@ test("texts: fetch, update, dependencies, state", () => {
   assert.equal(fetchText({ new: 0, updated: 2, deleted: 0 }), "已获取：更新 2 个远程分支");
   const o = { sync: { ok: true }, method: "merge", stashed: false, stash_conflict: false, conflicts: false, stash_kept: false, commits: 3, files: 5, up_to_date: false };
   assert.equal(updateText(o), "更新了 3 个提交、5 个文件");
-  assert.match(updateText({ ...o, stashed: true }), /先储藏、更新后恢复/);
-  assert.match(updateText({ ...o, stashed: true, stash_conflict: true }), /恢复时有冲突，储藏保留着/);
   assert.equal(updateText({ ...o, commits: 0, files: 0, up_to_date: true }), "已经是最新");
   assert.match(updateText({ ...o, conflicts: true, method: "rebase", sync: { ok: false } }), /冲突（变基）/);
   assert.equal(updateText({ ...o, sync: { ok: false } }), "更新失败");

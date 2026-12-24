@@ -4,7 +4,7 @@ import { create } from "zustand";
 import { api, isTauri } from "./api";
 import { logStore } from "./logmodel";
 import * as termhub from "./termhub";
-import { sourceRows } from "./project";
+import { samePath, sourceRows } from "./project";
 import { aggregateStatus, serviceLabel, shellShort } from "./status";
 import { usage } from "./usage";
 import { appearedTitle, extKey } from "./external";
@@ -117,6 +117,10 @@ export interface Unsaved {
   /** 放弃修改 was chosen: put the page back to what is saved (it may stay on screen) */
   discard: () => void;
 }
+
+/** The names the editors of the Git page register their unsaved work under. */
+export const UNSAVED_MERGE = "git-merge";
+export const UNSAVED_DIFF = "git-diff";
 
 export interface PromptState {
   title: string;
@@ -411,12 +415,13 @@ interface State {
   setNewBranch: (target: SwitchTarget | null) => void;
   /**
    * Show the Git page on a tab. Without a repository it goes to where it was last, else to the open environment's first repository;
-   * `path` is the directory to read (default: the repository's own directory).
+   * `path` is the directory to read (default: the repository's own directory). A path alone (the actions of notifications) goes to that
+   * worktree, whatever project is open by now. `then` runs when the page is there (not when unsaved work keeps the user where they are).
    */
-  openGit: (tab: GitTab, repo?: string, path?: string) => void;
+  openGit: (tab: GitTab, repo?: string, path?: string, then?: () => void) => void;
   /** Another repository or worktree on the Git page. */
   setGitTarget: (repo: string, path: string) => void;
-  setGitTab: (tab: GitTab) => void;
+  setGitTab: (tab: GitTab, then?: () => void) => void;
   confirmMissing: (copy: boolean) => Promise<void>;
   dismissMissing: () => void;
   /** Copy the local files an environment's worktrees lack. */
@@ -549,6 +554,41 @@ export const useStore = create<State>((set, get) => {
   const shownPage = () => {
     const { selectedEnv, sel } = get();
     return selectedEnv && onServicePages() ? (sel[selectedEnv] ?? "") : "";
+  };
+
+  /** The worktrees the Git page has shown, with their project and repository: a notification can be about any of them. */
+  const gitPlaces = new Map<string, { projectId: string; repo: string }>();
+  /** The project and repository `path` belongs to: in the open project, as the Git page knew it, or the directory of a repository of another one. */
+  const gitPlace = (path: string): { projectId: string; repo: string } | null => {
+    const { projectId, projects, view } = get();
+    const has = (at: { projectId: string; repo: string }) => projects.some((p) => p.id === at.projectId && p.repos.some((r) => r.name === at.repo));
+    const known = [...gitPlaces].filter(([p, at]) => samePath(p, path) && has(at)).map(([, at]) => at);
+    const row = (view?.environments ?? []).flatMap((e) => sourceRows(e)).find((r) => r.path && samePath(r.path, path));
+    if (projectId && row) return { projectId, repo: row.repo };
+    const own = projects.flatMap((p) => p.repos.filter((r) => samePath(r.path, path)).map((r) => ({ projectId: p.id, repo: r.name })));
+    const all = [...known, ...own];
+    return all.find((at) => at.projectId === projectId) ?? all[0] ?? null;
+  };
+  /** Where `openGit` goes in the open project. */
+  const gitTarget = (repo?: string, path?: string): { repo: string; path: string } | null => {
+    const { projectId, projects, gitPage, gitLast, view, selectedEnv } = get();
+    const project = projects.find((p) => p.id === projectId);
+    if (!project || !projectId) return null;
+    let want: { repo: string; path: string } | undefined = repo ? { repo, path: path ?? "" } : (gitPage ?? gitLast[projectId]);
+    // (the repository it was on may have left the project meanwhile)
+    if (!repo && want && !project.repos.some((x) => x.name === want!.repo)) want = undefined;
+    if (!want) {
+      const env = view?.environments.find((e) => e.id === selectedEnv);
+      const row = env ? sourceRows(env).find((r) => r.kind !== "absent" && r.path) : undefined;
+      want = row ? { repo: row.repo, path: row.path ?? "" } : { repo: project.repos[0]?.name ?? "", path: "" };
+    }
+    const r = project.repos.find((x) => x.name === want!.repo);
+    return r ? { repo: r.name, path: want.path || r.path } : null;
+  };
+  /** Go to a tab of a worktree on the Git page. The tab that is shown stays as it is, only the merge tool (it covers the page) is left for it. */
+  const leaveGit = (tab: GitTab, path: string, go: () => void) => {
+    const { gitPage, unsaved } = get();
+    leave(!!gitPage && gitPage.tab === tab && samePath(gitPage.path, path) && !unsaved[UNSAVED_MERGE], go);
   };
 
   /** Show a project from scratch (whatever was on screen is gone: `selectProject` asks about unsaved work). */
@@ -870,6 +910,15 @@ export const useStore = create<State>((set, get) => {
           });
           await api.on("external-changed", (e) => get().applyExternal(e.items));
           await api.on("close-requested", (summary) => set({ closeConfirm: summary }));
+          // the backend only asks before quitting when it knows that something would be lost
+          await api.on("quit-requested", () => get().answerClose("stop_and_exit", false));
+          let told = false;
+          const tell = () => {
+            const some = Object.keys(get().unsaved).length > 0;
+            if (some !== told) void api.setUnsaved((told = some)).catch(() => undefined);
+          };
+          void api.setUnsaved(false).catch(() => undefined);
+          useStore.subscribe(tell);
           // a click on the "service crashed" notification: show that environment
           await api.on("open-env", (ev) => {
             const go = () => get().selectEnv(ev.env_id);
@@ -1169,6 +1218,7 @@ export const useStore = create<State>((set, get) => {
 
     async answerClose(choice, remember) {
       set({ closeConfirm: null });
+      if (choice === "stop_and_exit" && !(await mayLeave())) return;
       await run(async () => {
         await api.closeChoice(choice, remember);
         if (remember) set({ settings: await api.getSettings() });
@@ -1469,33 +1519,37 @@ export const useStore = create<State>((set, get) => {
     dismissSwitch: () => set({ switchAsk: null }),
     dismissSwitchFail: () => set({ switchFail: null }),
     setNewBranch: (newBranch) => set({ newBranch }),
-    openGit(tab, repo, path) {
-      get().guard(() => {
-        const { projectId, projects, gitPage, gitLast, view, selectedEnv } = get();
-        const project = projects.find((p) => p.id === projectId);
-        if (!project || !projectId) return;
-        let want: { repo: string; path: string } | undefined = repo ? { repo, path: path ?? "" } : (gitPage ?? gitLast[projectId]);
-        // (the repository it was on may have left the project meanwhile)
-        if (!repo && want && !project.repos.some((x) => x.name === want!.repo)) want = undefined;
-        if (!want) {
-          const env = view?.environments.find((e) => e.id === selectedEnv);
-          const row = env ? sourceRows(env).find((r) => r.kind !== "absent" && r.path) : undefined;
-          want = row ? { repo: row.repo, path: row.path ?? "" } : { repo: project.repos[0]?.name ?? "", path: "" };
-        }
-        const r = project.repos.find((x) => x.name === want!.repo);
-        if (!r) return;
-        const target = { repo: r.name, path: want.path || r.path };
+    openGit(tab, repo, path, then) {
+      if (!repo && path) {
+        const at = gitPlace(path);
+        if (!at) return get().notify(t("找不到 {path}：它可能已经从项目里移除", { path }), "error");
+        if (at.projectId !== get().projectId) return void get().selectProject(at.projectId).then((opened) => opened && get().openGit(tab, at.repo, path, then));
+        repo = at.repo;
+      }
+      const target = gitTarget(repo, path);
+      const { projectId } = get();
+      if (!target || !projectId) return;
+      leaveGit(tab, target.path, () => {
+        gitPlaces.set(target.path, { projectId, repo: target.repo });
         set((st) => ({ gitPage: { tab, ...target }, gitLast: { ...st.gitLast, [projectId]: target }, externalPage: false, logsPage: false }));
+        then?.();
       });
     },
     setGitTarget(repo, path) {
       const { projectId, gitPage } = get();
       if (!projectId || !gitPage) return;
-      set((st) => ({ gitPage: { ...gitPage, repo, path }, gitLast: { ...st.gitLast, [projectId]: { repo, path } } }));
+      leaveGit(gitPage.tab, path, () => {
+        gitPlaces.set(path, { projectId, repo });
+        set((st) => ({ gitPage: { ...gitPage, repo, path }, gitLast: { ...st.gitLast, [projectId]: { repo, path } } }));
+      });
     },
-    setGitTab(tab) {
+    setGitTab(tab, then) {
       const g = get().gitPage;
-      if (g) set({ gitPage: { ...g, tab } });
+      if (!g) return;
+      leaveGit(tab, g.path, () => {
+        set({ gitPage: { ...g, tab } });
+        then?.();
+      });
     },
     // ---- local configuration files ----
     async confirmMissing(copy) {

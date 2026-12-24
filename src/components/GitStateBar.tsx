@@ -1,13 +1,15 @@
-import { GitMerge, GitPullRequestArrow, Layers, Pause, Undo2 } from "lucide-react";
-import { useEffect, useRef } from "react";
+import { Archive, GitMerge, GitPullRequestArrow, Layers, Pause, Undo2 } from "lucide-react";
+import { useEffect, useRef, useState } from "react";
 import { abortOperation, continueOperation, skipOperation } from "../lib/gitactions";
 import { continueRebase, modifyStoppedCommit } from "../lib/gittoolactions";
 import { stateText } from "../lib/gitbranches";
 import { stashConflictText } from "../lib/gitstash";
 import { openConflicts } from "../lib/gitstashactions";
-import { ask, useGitUi } from "../lib/gitstore";
+import { findKept, restoreKept } from "../lib/gitkept";
+import { opName } from "../lib/gitlog";
+import { ask, forgetKept, offerMessage, useGitUi, useKept } from "../lib/gitstore";
 import { useStore } from "../lib/store";
-import type { GitStatus } from "../lib/types";
+import type { GitStashEntry, GitStatus } from "../lib/types";
 import { Button } from "./Button";
 import { t } from "../lib/i18n";
 
@@ -20,6 +22,55 @@ export const mergeMessage = (m: string | null | undefined) =>
     .trim();
 
 /**
+ * The local changes that an operation set aside and that are not back in the files: which stash has them, and (once nothing is in progress)
+ * the button that brings them back. While a rebase holds them itself, it only says so.
+ */
+export function LocalChangesBar({ path, status }: { path: string; status: GitStatus }) {
+  const pid = useStore((s) => s.projectId);
+  const sha = useKept(path);
+  const [entry, setEntry] = useState<GitStashEntry | null>(null);
+  const [busy, setBusy] = useState(false);
+  // (it can be applied or dropped anywhere: the list says whether it is still there)
+  useEffect(() => {
+    if (!pid || !sha) return setEntry(null);
+    let live = true;
+    void findKept(pid, path).then(
+      (e) => live && setEntry(e),
+      () => undefined,
+    );
+    return () => {
+      live = false;
+    };
+  }, [pid, path, sha, status]);
+  const op = status.operation;
+  const held = op === "rebase" && !!status.op_detail?.autostash;
+  const conflicts = status.entries.some((e) => e.kind === "conflicted");
+  const here = entry && entry.sha === sha ? entry : null;
+  if (!held && !here) return null;
+  const text = held
+    ? t("本地更改由 git 收着，变基结束时自动放回工作区")
+    : op
+      ? t("本地更改收在储藏“{message}”（{hash}）里，{op}结束后可以恢复", { message: here!.message, hash: here!.sha.slice(0, 7), op: opName(op) })
+      : t("本地更改没有放回工作区，它们在储藏“{message}”（{hash}）里", { message: here!.message, hash: here!.sha.slice(0, 7) });
+  return (
+    <div role="status" data-testid="git-kept-bar" data-sha={here?.sha} className="flex min-h-[34px] shrink-0 flex-wrap items-center gap-x-3 gap-y-1 border-b border-line bg-panel2 px-5 py-1 text-[13px] max-[1000px]:px-4">
+      <Archive size={14} className="shrink-0 text-muted" aria-hidden />
+      <span className="min-w-0 flex-1 [overflow-wrap:anywhere]">{text}</span>
+      {here && !op && pid && (
+        <>
+          <Button className="!h-7 shrink-0" data-testid="kept-restore" busy={busy} disabled={conflicts} why={conflicts ? t("先解决有冲突的文件") : undefined} onClick={() => (setBusy(true), void restoreKept(pid, path, here.sha).finally(() => setBusy(false)))}>
+            {t("恢复本地更改")}
+          </Button>
+          <Button className="!h-7 shrink-0" data-testid="kept-dismiss" data-tip={t("不再提示。储藏保留着，随时可以在「储藏与搁置」标签里应用")} onClick={() => forgetKept(path, here.sha)}>
+            {t("暂不恢复")}
+          </Button>
+        </>
+      )}
+    </div>
+  );
+}
+
+/**
  * The bar under the page header while a merge, rebase or cherry-pick is in progress, whoever started it:
  * what is going on, how many files still have conflicts, 中止 and 继续.
  */
@@ -27,6 +78,7 @@ export function GitStateBar({ path, status }: { path: string; status: GitStatus 
   const op = status.operation;
   const d = status.op_detail;
   const setGitTab = useStore((s) => s.setGitTab);
+  const notify = useStore((s) => s.notify);
   const continueTick = useGitUi((s) => s.continueTick);
   const cont = useRef<HTMLButtonElement>(null);
   const conflictsNow = status.entries.filter((e) => e.kind === "conflicted").length;
@@ -70,9 +122,8 @@ export function GitStateBar({ path, status }: { path: string; status: GitStatus 
     if (merge) {
       // a merge is finished with a commit: the message git prepared is put in the commit panel
       const text = mergeMessage(detail.message) || `Merge ${detail.target ?? "branch"} into ${detail.branch ?? "HEAD"}`;
-      useGitUi.getState().patchWt(path, { message: text, amend: false });
-      setGitTab("commit");
-      useGitUi.getState().focusMessage();
+      if (!offerMessage(path, text)) notify(t("提交面板里已有消息，没有换掉它；合并的消息在「提交消息历史」里"));
+      setGitTab("commit", () => useGitUi.getState().focusMessage());
     } else if (op === "rebase") void continueRebase(path);
     else void continueOperation(path);
   };

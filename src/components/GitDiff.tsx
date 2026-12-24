@@ -2,11 +2,11 @@ import { ArrowDown, ArrowUp, ChevronsUpDown, ExternalLink, FileX, GitCompareArro
 import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from "react";
 import { api } from "../lib/api";
 import { buildRows, computeDiff, revertBlock, splitLines, stats, textSig, type Cell, type DiffModel, type Row } from "../lib/diffmodel";
-import { blocksOn, fmtBytes, KIND_LABEL, setBlock, splitPath, type Selection } from "../lib/gitchanges";
-import { overlay, type HlLine } from "../lib/highlightcore";
+import { absPath, blocksOn, fmtBytes, KIND_LABEL, setBlock, splitPath, type Selection } from "../lib/gitchanges";
+import { lineText, overlay, type HlLine } from "../lib/highlightcore";
 import { useHighlight } from "../lib/highlight";
 import { ask, useGitUi } from "../lib/gitstore";
-import { useStore } from "../lib/store";
+import { UNSAVED_DIFF, useStore } from "../lib/store";
 import type { GitFileDiff, GitStatusEntry } from "../lib/types";
 import { Button } from "./Button";
 import { AnnoCell, useAnnoModel, useAnnoUi, useBlame } from "./GitBlame";
@@ -34,10 +34,14 @@ interface Props {
   reloadKey: string;
   sel: Selection;
   onSel: (s: Selection) => void;
+  /** why the file goes into the commit whole or not at all at the moment (a merge is in progress) */
+  wholeOnly?: string;
   jump: "first" | "last" | null;
   onJumped: () => void;
   /** the file was saved or a block reverted: the status changes */
   onChanged: () => void;
+  /** the editor opened or closed */
+  onEditing?: (editing: boolean) => void;
   onClose: () => void;
   onResolve: () => void;
   /** take the focus as soon as the diff is shown (a double click, Ctrl+D, Enter) */
@@ -72,7 +76,8 @@ const HlCtx = createContext<{ l: HlLine[] | null; r: HlLine[] | null }>({ l: nul
 function Text({ cell, tone, side }: { cell: Cell; tone: "add" | "del" | "ctx"; side: "l" | "r" }) {
   const segs = cell.segs;
   const hl = useContext(HlCtx)[side]?.[cell.no - 1];
-  const pieces = hl ? overlay(hl, segs) : null;
+  // (after a refresh the colours are those of the text before for a moment)
+  const pieces = hl && lineText(hl) === cell.text ? overlay(hl, segs) : null;
   const wordCls = tone === "add" ? "dw-add" : "dw-del";
   return (
     <>
@@ -82,11 +87,22 @@ function Text({ cell, tone, side }: { cell: Cell; tone: "add" | "del" | "ctx"; s
   );
 }
 
+/** Why the worktree's file cannot be edited in the window (`null`: it can). */
+function editWhy(d: GitFileDiff | null, kind: GitStatusEntry["kind"], tooComplex: boolean): string | null {
+  if (d?.note) return t("{note}，不能在这里编辑", { note: d.note });
+  if (!d || d.binary || d.too_large || tooComplex) return t("这个文件不能在这里编辑");
+  if (!d.new_exists || kind === "deleted") return t("文件已被删除");
+  // (a text box knows one kind of line break only: saving would change lines that were not edited)
+  if (d.eol_new === "mixed" || /\r(?!\n)/.test(d.new_text)) return t("文件里混用了几种换行符，在这里保存会把它们改成一种。请在编辑器里改");
+  if (d.eol_changed) return t("换行符变了，不能在这里编辑");
+  return null;
+}
+
 /**
  * The diff viewer: side by side or unified, line numbers, word highlights, folded unchanged lines,
  * F7 / Shift+F7, the ticks of the blocks for a partial commit, the worktree side editable.
  */
-export function GitDiff({ projectId, path, entry, reloadKey, sel, onSel, jump, onJumped, onChanged, onClose, onResolve, autoFocus, onFocused, handle, readOnly, annotate }: Props) {
+export function GitDiff({ projectId, path, entry, reloadKey, sel, onSel, wholeOnly, jump, onJumped, onChanged, onEditing, onClose, onResolve, autoFocus, onFocused, handle, readOnly, annotate }: Props) {
   const mode = useGitUi((s) => s.diffMode);
   const ws = useGitUi((s) => s.ignoreWs);
   const setPrefs = useGitUi((s) => s.setPrefs);
@@ -96,10 +112,10 @@ export function GitDiff({ projectId, path, entry, reloadKey, sel, onSel, jump, o
   const [loading, setLoading] = useState(true);
   const [expanded, setExpanded] = useState<Set<number>>(new Set());
   const [cur, setCur] = useState<number | null>(null);
-  const [editing, setEditing] = useState(false);
+  /** the file is being edited; `base`: its text when the edit started: what is saved replaces this and nothing newer */
+  const [edit, setEdit] = useState<{ base: string; crlf: boolean } | null>(null);
+  const editing = !!edit;
   const [draft, setDraft] = useState("");
-  /** the text of the file when the edit started: what is saved replaces this and nothing newer */
-  const base = useRef("");
   const [saving, setSaving] = useState(false);
   const [width, setWidth] = useState(900);
   const [view, setView] = useState({ top: 0, height: 400 });
@@ -109,6 +125,7 @@ export function GitDiff({ projectId, path, entry, reloadKey, sel, onSel, jump, o
   const lock = useRef(false);
   const fileKey = `${entry.path}\u0000${entry.from ?? ""}`;
   const lastKey = useRef("");
+  const lastPath = useRef("");
   const seq = useRef(0);
   const jumpRef = useRef(jump);
   jumpRef.current = jump;
@@ -135,8 +152,10 @@ export function GitDiff({ projectId, path, entry, reloadKey, sel, onSel, jump, o
       setData(null);
       setCur(null);
       setExpanded(new Set());
-      setEditing(false);
     }
+    // (a file that became a renamed one meanwhile is still the one being edited)
+    if (lastPath.current !== entry.path) setEdit(null);
+    lastPath.current = entry.path;
     setLoading(true);
     setError(null);
     (readOnly ? readOnly.load() : api.gitFileDiff(projectId, path, entry.path, entry.from))
@@ -159,10 +178,11 @@ export function GitDiff({ projectId, path, entry, reloadKey, sel, onSel, jump, o
   const blocks = model?.blocks ?? [];
   const st = model ? stats(model) : null;
   const ids = exact?.blocks.map((b) => b.id) ?? [];
-  const partialOk = !readOnly && !!exact && entry.kind === "modified" && !data?.eol_changed && !ws && ids.length > 0;
-  const partialWhy = !exact || readOnly ? "" : entry.kind === "conflicted" ? t("有冲突的文件要先解决冲突") : entry.kind !== "modified" ? t("{p0}的文件只能整个提交", { p0: KIND_LABEL[entry.kind] }) : data?.eol_changed ? t("换行符变了，只能整个提交这个文件") : ws ? t("忽略空白时不能按块勾选") : "";
+  const partialOk = !readOnly && !wholeOnly && !!exact && entry.kind === "modified" && !data?.eol_changed && !ws && ids.length > 0;
+  const partialWhy = !exact || readOnly ? "" : entry.kind === "conflicted" ? t("有冲突的文件要先解决冲突") : entry.kind !== "modified" ? t("{p0}的文件只能整个提交", { p0: KIND_LABEL[entry.kind] }) : wholeOnly ? wholeOnly : data?.eol_changed ? t("换行符变了，只能整个提交这个文件") : ws ? t("忽略空白时不能按块勾选") : "";
   const on = useMemo(() => (partialOk ? blocksOn(sel, entry.path, ids, sig) : new Set<number>()), [partialOk, sel, entry.path, ids.join(","), sig]); // eslint-disable-line react-hooks/exhaustive-deps
-  const canEdit = !readOnly && !!data && text && data.new_exists && entry.kind !== "deleted" && data.eol_new !== "mixed" && !data.eol_changed;
+  const noEdit = readOnly ? null : editWhy(data, entry.kind, text && !exact);
+  const canEdit = !readOnly && !noEdit;
   const maxNo = Math.max(model?.old.length ?? 0, model?.new.length ?? 0);
   const gw = digits(maxNo) * 7.4 + 16;
   const maxCols = useMemo(() => {
@@ -289,24 +309,53 @@ export function GitDiff({ projectId, path, entry, reloadKey, sel, onSel, jump, o
       setLoading(false);
     }
   };
-  const startEdit = () => {
-    if (!data) return;
-    base.current = data.new_text;
-    setDraft(data.eol_new === "crlf" ? data.new_text.replace(/\r\n/g, "\n") : data.new_text);
-    setEditing(true);
+  /** the text as the text box has it: `\n` only */
+  const boxed = (d: { text: string; crlf: boolean }) => (d.crlf ? d.text.replace(/\r\n/g, "\n") : d.text);
+  const editFrom = (d: GitFileDiff) => {
+    const crlf = d.eol_new === "crlf";
+    setEdit({ base: d.new_text, crlf });
+    setDraft(boxed({ text: d.new_text, crlf }));
   };
-  const dirty = editing && !!data && draft !== (data.eol_new === "crlf" ? data.new_text.replace(/\r\n/g, "\n") : data.new_text);
-  const save = async () => {
-    if (!data || saving) return;
+  const startEdit = () => {
+    if (data && canEdit) editFrom(data);
+  };
+  const dirty = !!edit && draft !== boxed({ text: edit.base, crlf: edit.crlf });
+  /** another program changed the file since the edit started */
+  const outside = !!edit && !!data && !saving && (!data.new_exists || !isText(data) || data.new_text !== edit.base);
+  // nothing typed yet: go on with the new content
+  useEffect(() => {
+    if (!outside || dirty || !data) return;
+    if (canEdit) editFrom(data);
+    else setEdit(null);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [outside, dirty, data]);
+  // whatever leaves the editor asks first
+  const setUnsaved = useStore((s) => s.setUnsaved);
+  useEffect(() => {
+    if (!dirty) return;
+    setUnsaved(UNSAVED_DIFF, { title: t("放弃未保存的修改？"), body: t("{path} 里的修改还没有保存，离开后会丢失。", { path: entry.path }), discard: () => setEdit(null) });
+    return () => setUnsaved(UNSAVED_DIFF, null);
+  }, [dirty, entry.path, setUnsaved]);
+  useEffect(() => {
+    if (!editing) return;
+    onEditing?.(true);
+    return () => onEditing?.(false);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [editing]);
+  /** `over`: the content on the disk that the user agreed to replace (`null`: whatever is there). */
+  const save = async (over: string | null | undefined = edit?.base) => {
+    if (!edit || saving) return;
     setSaving(true);
     try {
-      const text = data.eol_new === "crlf" ? draft.replace(/\n/g, "\r\n") : draft;
-      const o = await api.gitWriteFile(projectId, path, entry.path, text, base.current);
+      const text = edit.crlf ? draft.replace(/\n/g, "\r\n") : draft;
+      const o = await api.gitWriteFile(projectId, path, entry.path, text, over);
       if (o.status === "changed") {
-        notify(t("{name} 在编辑期间被别的程序改过，没有保存，以免盖掉那些更改。先复制你写的内容，放弃修改，再在新的内容上改一次", { name: splitPath(entry.path).name }), "error", undefined, { life: 12_000 });
+        await reload();
+        notify(t("没有保存：{name} 在编辑期间被别的程序改过。在编辑器上方选择重新载入，还是用你的内容覆盖", { name: splitPath(entry.path).name }), "error", undefined, { life: 12_000 });
         return;
       }
-      base.current = text;
+      setEdit({ ...edit, base: text });
+      setData((d) => d && { ...d, new_exists: true, new_text: text });
       await reload();
       onChanged();
       notify(t("已保存 {name}", { name: splitPath(entry.path).name }));
@@ -317,18 +366,28 @@ export function GitDiff({ projectId, path, entry, reloadKey, sel, onSel, jump, o
       setSaving(false);
     }
   };
+  const overwrite = async () => {
+    if (!data) return;
+    const ok = await ask({ title: t("用你的内容覆盖？"), body: t("{path} 在你编辑期间被别的程序改过。覆盖后，那些更改会丢失，不能撤销。", { path: entry.path }), confirmLabel: t("覆盖"), danger: true });
+    // (it replaces what is on the disk now; one more change by then is asked about again)
+    if (ok) await save(isText(data) && data.new_exists ? data.new_text : null);
+  };
+  const reloadEdit = () => {
+    if (data && canEdit) editFrom(data);
+    else setEdit(null);
+  };
   const stopEdit = async () => {
     if (dirty && !(await ask({ title: t("放弃未保存的修改？"), body: t("编辑器里的修改还没有保存。"), confirmLabel: t("放弃修改"), cancelLabel: t("继续编辑"), danger: true }))) {
       setTimeout(() => root.current?.querySelector("textarea")?.focus());
       return;
     }
-    setEditing(false);
+    setEdit(null);
     setTimeout(() => (right.current ?? left.current)?.focus({ preventScroll: true }));
   };
 
   const { dir, name } = splitPath(entry.path);
   const modeChanged = !!entry.mode_head && !!entry.mode_wt && entry.mode_head !== entry.mode_wt && entry.mode_head !== "000000" && entry.mode_wt !== "000000";
-  const openEditor = () => void api.openFileAt(`${path.replace(/[\\/]+$/, "")}\\${entry.path.replace(/\//g, "\\")}`, 1).catch((e) => notify(msg(e), "error"));
+  const openEditor = () => void api.openFileAt(absPath(path, entry.path), 1).catch((e) => notify(msg(e), "error"));
 
   // ---- one row ----
   const gutter = (c: Cell | undefined, extra?: React.ReactNode) => (
@@ -468,6 +527,9 @@ export function GitDiff({ projectId, path, entry, reloadKey, sel, onSel, jump, o
   // ---- what the body shows ----
   const empty = !!data && text && model != null && blocks.length === 0;
   const body = (() => {
+    // (whatever became of the file meanwhile: what was typed stays on screen)
+    if (editing)
+      return <Editor draft={draft} setDraft={setDraft} onSave={() => void save()} onExit={() => void stopEdit()} saving={saving} dirty={dirty} />;
     if (error && !data) {
       return (
         <Center icon={<TriangleAlert size={22} className="text-err" />} title={t("读不到这个文件的差异")} testid="diff-error">
@@ -515,8 +577,6 @@ export function GitDiff({ projectId, path, entry, reloadKey, sel, onSel, jump, o
           <p className="m-0 text-[13px] text-muted">{t("差异计算超时。仍可以整个提交，或在编辑器里查看。")}</p>
         </Center>
       );
-    if (editing)
-      return <Editor draft={draft} setDraft={setDraft} onSave={() => void save()} onExit={() => void stopEdit()} saving={saving} dirty={dirty} />;
     if (empty)
       return (
         <Center icon={<GitCompareArrows size={22} className="text-faint" />} title={ws ? t("忽略空白后没有差异") : t("没有内容差异")} testid="diff-empty">
@@ -632,7 +692,7 @@ export function GitDiff({ projectId, path, entry, reloadKey, sel, onSel, jump, o
           </>
         ) : (
           <>
-            <Button variant="icon" aria-label={t("编辑工作区的文件")} title={canEdit ? t("编辑工作区的文件") : t("这个文件不能在这里编辑")} data-testid="diff-edit" disabled={!canEdit} onClick={startEdit}>
+            <Button variant="icon" aria-label={t("编辑工作区的文件")} title={noEdit ?? t("编辑工作区的文件")} data-testid="diff-edit" disabled={!canEdit} onClick={startEdit}>
               <Pencil size={14} />
             </Button>
             <Button variant="icon" aria-label={t("在编辑器中打开")} title={t("在编辑器中打开")} disabled={!data?.new_exists} onClick={openEditor}>
@@ -667,6 +727,18 @@ export function GitDiff({ projectId, path, entry, reloadKey, sel, onSel, jump, o
       )}
       {data?.eol_changed && (
         <Banner tone="warn" testid="banner-eol">{tr("换行符变化：{eolName} → {eolName2}。这个文件只能整个提交。", { eolName: eolName(data.eol_old), eolName2: eolName(data.eol_new) })}</Banner>
+      )}
+      {outside && dirty && (
+        <Banner tone="warn" testid="banner-outside">
+          <TriangleAlert size={13} className="shrink-0" />
+          <span className="min-w-0 flex-1">{data?.new_exists ? t("{name} 在编辑期间被别的程序改过。", { name }) : t("{name} 在编辑期间被删除了。", { name })}</span>
+          <Button className="!h-6 shrink-0" data-testid="outside-reload" onClick={reloadEdit}>
+            {data?.new_exists ? t("重新载入（放弃我的修改）") : t("关闭（放弃我的修改）")}
+          </Button>
+          <Button className="!h-6 shrink-0" data-testid="outside-overwrite" onClick={() => void overwrite()}>
+            {t("用我的内容覆盖…")}
+          </Button>
+        </Banner>
       )}
       {error && data && (
         <Banner tone="err">

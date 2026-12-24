@@ -4,11 +4,12 @@
 import { create } from "zustand";
 import { api } from "./api";
 import { buildPatch, computeDiff, textSig } from "./diffmodel";
-import { fileCheck, includedFiles, loadHistory, pushHistory, reconcile, saveHistory, subjectOf, type Selection } from "./gitchanges";
+import { fileCheck, includedFiles, loadHistory, mergeSelection, pushHistory, reconcile, saveHistory, subjectOf, type Selection } from "./gitchanges";
 import { useStore, type ConfirmState } from "./store";
 export type { GitTab } from "./store";
 import { fetchText } from "./gitbranches";
-import type { GitCheckoutRequest, GitCommitFile, GitCommitOutcome, GitStatus, GitStatusEntry, GitSyncResult } from "./types";
+import { localChangesAfter } from "./gitkept";
+import type { GitCheckoutRequest, GitCommitFile, GitCommitOutcome, GitLastCommit, GitStatus, GitStatusEntry, GitSyncResult } from "./types";
 import { colon, sep, t } from "./i18n.ts";
 
 
@@ -62,13 +63,15 @@ export interface WtState {
   amend: boolean;
   /** the message written before 修正上一次提交 was ticked */
   draft: string;
+  /** the commit 修正上一次提交 was ticked for, with the message it had */
+  amendOf: { hash: string; message: string } | null;
   /** the file whose diff is open */
   openFile: string | null;
   /** folded keys of the list */
   collapsed: Set<string>;
 }
 
-const blankWt = (): WtState => ({ sel: { checked: {}, partial: {} }, seen: new Set(), message: "", amend: false, draft: "", openFile: null, collapsed: new Set() });
+const blankWt = (): WtState => ({ sel: { checked: {}, partial: {} }, seen: new Set(), message: "", amend: false, draft: "", amendOf: null, openFile: null, collapsed: new Set() });
 
 export interface GitOp {
   id: string;
@@ -78,6 +81,36 @@ export interface GitOp {
   line: string;
   startedAt: number;
 }
+
+const KEPT_KEY = "kovra.git.kept";
+
+function loadKept(): Record<string, string[]> {
+  try {
+    const v = JSON.parse(ls()?.getItem(KEPT_KEY) ?? "{}");
+    return Object.fromEntries(Object.entries(v).filter((e): e is [string, string[]] => Array.isArray(e[1]) && e[1].every((x) => typeof x === "string")));
+  } catch {
+    return {};
+  }
+}
+
+function setKept(path: string, change: (shas: string[]) => string[]) {
+  const { [norm(path)]: had = [], ...rest } = useGitUi.getState().kept;
+  const now = change(had);
+  const kept = now.length ? { ...rest, [norm(path)]: now } : rest;
+  useGitUi.setState({ kept });
+  try {
+    ls()?.setItem(KEPT_KEY, JSON.stringify(kept));
+  } catch {
+    /* known until the window closes */
+  }
+}
+
+export const keptOf = (path: string): string | null => useGitUi.getState().kept[norm(path)]?.slice(-1)[0] ?? null;
+/** The local changes of the worktree are in the stash `sha`. */
+export const keep = (path: string, sha: string) => setKept(path, (l) => [...l.filter((x) => x !== sha), sha]);
+/** They came back, or the user does not want them. */
+export const forgetKept = (path: string, sha: string) => setKept(path, (l) => l.filter((x) => x !== sha));
+export const useKept = (path: string): string | null => useGitUi((s) => s.kept[norm(path)]?.slice(-1)[0]) ?? null;
 
 /** A dialog of the Git page (shown by `GitDialogs`). */
 export type GitDialog =
@@ -91,7 +124,7 @@ export type GitDialog =
   | { kind: "reword"; path: string; hash: string; message: string; above: number }
   | { kind: "tag"; path: string; hash: string }
   | { kind: "revert"; path: string; hash: string; parents: { hash: string; subject: string }[] }
-  | { kind: "stash"; path: string }
+  | { kind: "stash"; path: string; /** only these files */ files?: string[] }
   | { kind: "unstash"; path: string; sha: string; pop?: boolean }
   | { kind: "stashBranch"; path: string; sha: string; message: string }
   | { kind: "stashRefused"; path: string; sha: string; message: string; files: string[]; output: string }
@@ -111,7 +144,7 @@ export type GitDialog =
   | { kind: "compareRefs"; path: string }
   | { kind: "tagDelete"; path: string; name: string }
   | { kind: "tagPush"; path: string; name: string }
-  | { kind: "rejected"; path: string; branch: string; remote: string; target: string; behind: number | null; stale: boolean; tags: boolean; setUpstream: boolean; force: boolean };
+  | { kind: "rejected"; path: string; branch: string; /** the branch that is checked out */ current: string | null; remote: string; target: string; behind: number | null; stale: boolean; tags: boolean; setUpstream: boolean; force: boolean };
 
 /** A closable tab of the Git page that shows one file: the viewer (`file`) or its history (`history`); the tab is `view:<id>`. */
 export interface ViewTab {
@@ -162,7 +195,6 @@ interface GitUi extends Prefs {
   views: Record<string, ViewTab[]>;
   per: Record<string, WtState>;
   ops: Record<string, GitOp>;
-  messages: string[];
   /** the Git console is open */
   consoleOpen: boolean;
   /** bumped when the page should read the status again */
@@ -190,9 +222,10 @@ interface GitUi extends Prefs {
   wt: (path: string) => WtState;
   patchWt: (path: string, p: Partial<WtState> | ((s: WtState) => Partial<WtState>)) => void;
   reconcileWt: (path: string, entries: GitStatusEntry[]) => void;
+  /** worktree → the stashes with local changes that an operation set aside there and that did not come back, the newest last (`gitkept.ts`) */
+  kept: Record<string, string[]>;
   setConsole: (v: boolean) => void;
   bump: () => void;
-  remember: (message: string) => void;
 }
 
 export const useGitUi = create<GitUi>((set, get) => ({
@@ -205,7 +238,7 @@ export const useGitUi = create<GitUi>((set, get) => ({
   views: {},
   per: {},
   ops: {},
-  messages: loadHistory(ls()),
+  kept: loadKept(),
   consoleOpen: false,
   tick: 0,
   logTick: 0,
@@ -248,12 +281,60 @@ export const useGitUi = create<GitUi>((set, get) => ({
   },
   setConsole: (consoleOpen) => set({ consoleOpen }),
   bump: () => set((s) => ({ tick: s.tick + 1 })),
-  remember(message) {
-    const list = pushHistory(get().messages, message);
-    set({ messages: list });
-    saveHistory(ls(), list);
-  },
 }));
+
+// ---- the message being written: something else may take its place in the box, it is never gone -----------------------
+
+/** The storage of the messages that were written in a worktree and not committed (the pure functions know one key). */
+const typedStore = (path: string) => {
+  const key = (k: string) => `${k}:${norm(path)}`;
+  return { getItem: (k: string) => ls()?.getItem(key(k)) ?? null, setItem: (k: string, v: string) => ls()?.setItem(key(k), v) };
+};
+/** Messages that were in the box of the commit panel and made room for another one, the newest first (提交消息历史 lists them). */
+export const typedMessages = (path: string): string[] => loadHistory(typedStore(path));
+export function rememberTyped(path: string, message: string) {
+  if (message.trim()) saveHistory(typedStore(path), pushHistory(typedMessages(path), message));
+}
+
+/** 修正上一次提交 ticked: the box shows the message of the commit, what was written so far waits in `draft`. */
+export function startAmend(path: string, last: GitLastCommit | null | undefined) {
+  const { wt, patchWt } = useGitUi.getState();
+  if (wt(path).amend) {
+    if (last && wt(path).amendOf?.hash === last.hash) return;
+    stopAmend(path);
+  }
+  patchWt(path, (s) => ({ amend: true, draft: s.message, message: last?.message ?? s.message, amendOf: last ? { hash: last.hash, message: last.message } : null }));
+}
+
+/** …and unticked: what was written before is back; a changed message of the commit is kept in the history. */
+export function stopAmend(path: string) {
+  const { wt, patchWt } = useGitUi.getState();
+  const s = wt(path);
+  if (!s.amend) return;
+  if (s.message.trim() !== (s.amendOf?.message ?? "").trim()) rememberTyped(path, s.message);
+  patchWt(path, { amend: false, message: s.draft, draft: "", amendOf: null });
+}
+
+/** The last commit is `last` now. When 修正上一次提交 was ticked for another one it is unticked (a checkout, an abort, a commit in a terminal …). */
+export function settleAmend(path: string, last: GitLastCommit | null): boolean {
+  const s = useGitUi.getState().wt(path);
+  if (!s.amend || !s.amendOf || s.amendOf.hash === last?.hash) return false;
+  stopAmend(path);
+  return true;
+}
+
+/** Put the message that git or Kovra prepared for the next commit into the box, unless the user has written one: then it waits in the history. */
+export function offerMessage(path: string, message: string): boolean {
+  stopAmend(path);
+  const { wt, patchWt } = useGitUi.getState();
+  const own = wt(path).message;
+  if (own.trim() && own.trim() !== message.trim()) {
+    rememberTyped(path, message);
+    return false;
+  }
+  patchWt(path, { message });
+  return true;
+}
 
 // ---- events -------------------------------------------------------------------------------------
 
@@ -399,24 +480,31 @@ export async function commitSelected(c: CommitInput): Promise<CommitEnd> {
   if (!pid) return { kind: "error" };
   const ui = useGitUi.getState();
   try {
-    const sel = ui.wt(c.path).sel;
-    const files = await commitFiles(pid, c.path, c.entries, sel);
+    const { sel, amendOf } = ui.wt(c.path);
+    if (c.amend && amendOf) {
+      const last = await api.gitLastCommit(pid, c.path);
+      if (settleAmend(c.path, last)) throw t("最近一次提交已经不是 {short} 了，没有修正它。你写的消息还在，看一下再提交", { short: amendOf.hash.slice(0, 7) });
+    }
+    const files = await commitFiles(pid, c.path, c.entries, c.status.operation === "merge" ? mergeSelection(sel, c.entries) : sel);
     const out = await withOp(c.path, c.push ? t("正在提交并推送…") : t("正在提交…"), (id) =>
       api.gitCommit(pid, c.path, { message: c.message, amend: c.amend, no_verify: c.noVerify, push: c.push, signoff: !!c.signoff, files }, id),
     );
     if (out.status === "hook_failed") return { kind: "hook", output: out.output };
-    ui.remember(c.message);
     // what was committed is no longer ticked; the next status decides about the rest
     const committed = new Set(files.map((f) => f.path));
     ui.patchWt(c.path, (s) => ({
-      message: "",
+      // (an amend: the message that was written before; otherwise whatever was typed while the commit ran)
+      message: s.amend ? s.draft : s.message.trim() === c.message.trim() ? "" : s.message,
       amend: false,
       draft: "",
+      amendOf: null,
       sel: { checked: Object.fromEntries(Object.entries(s.sel.checked).filter(([k]) => !committed.has(k))), partial: Object.fromEntries(Object.entries(s.sel.partial).filter(([k]) => !committed.has(k))) },
       seen: new Set([...s.seen].filter((k) => !committed.has(k))),
     }));
     const short = out.hash?.slice(0, 7) ?? "";
-    const title = `${c.amend ? t("已修正提交") : t("已提交")} ${short} ${subjectOf(c.message)}`.trim();
+    // a merge ends with this commit: what was set aside when it started can come back
+    const local = c.status.operation === "merge" ? await localChangesAfter(c.path, {}) : null;
+    const title = `${c.amend ? t("已修正提交") : t("已提交")} ${short} ${subjectOf(c.message)}`.trim() + (local?.note ?? "");
     if (out.push) {
       const p = out.push;
       if (p.ok) {
@@ -428,7 +516,7 @@ export async function commitSelected(c: CommitInput): Promise<CommitEnd> {
           output: p.output,
           actions: p.auth ? [{ label: t("在终端里打开"), fn: () => void st.openIn("terminal", [c.path]), primary: true }] : undefined,
         });
-    } else st.notify(title, "info", undefined, { output: out.output, life: 6000 });
+    } else st.notify(title, "info", undefined, { output: out.output, life: local?.kept ? undefined : 6000, actions: local?.actions });
     useGitUi.getState().bump();
     void st.refresh();
     return { kind: "ok", outcome: out };

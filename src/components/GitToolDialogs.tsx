@@ -878,8 +878,7 @@ export function ContinueDirtyDialog({ d, onClose }: { d: Extract<GitDialog, { ki
             data-testid="dirty-new-commit"
             onClick={() => {
               onClose();
-              setGitTab("commit");
-              useGitUi.getState().focusMessage();
+              setGitTab("commit", () => useGitUi.getState().focusMessage());
             }}
           >
             {t("作为一个新提交…")}

@@ -8,6 +8,7 @@
 // `feature/refactor-auth` always conflicts.
 
 import type {
+  GitAbortOutcome,
   GitBranches,
   GitCheckoutOutcome,
   GitCheckoutRequest,
@@ -36,6 +37,7 @@ import { cancelledOps, dropChanges, logGit, mockSleep, workFor } from "./mockgit
 import type { GitWorkCtx } from "./mockgitwork";
 import { fileTextAt } from "./mockgitfile";
 import { clearPick, continueEdit, endEdit, goOn, mockGitLogOps, pushedUpto, uptoPreview } from "./mockgitlog";
+import { stashAside } from "./mockgitstash";
 import type { History } from "./mockgit";
 import { ZE } from "./mockl";
 
@@ -228,20 +230,23 @@ function checkout(ctx: GitWorkCtx, h: BranchHooks, r: GitCheckoutRequest): GitFl
   if (refuses) return { outcome: { ...base, status: "would_overwrite", files: dirtyFiles, output: "error: Your local changes to the following files would be overwritten by checkout" }, restarted: ctx.running(), deps: [] };
   let stashed = false;
   let conflict = false;
+  let kept: string | null = null;
+  const from = h.current();
   if (strategy === "smart" && dirty) {
     stashed = true;
     st.stashes += 1;
+    // (`popfail`: the changes do not come back, for another reason than a conflict)
+    if (SCENARIO === "popconflict" || SCENARIO === "popfail") kept = stashAside(ctx, ZE(`Kovra 智能签出 ${from} → ${end ?? r.target}`, `Kovra smart checkout ${from} → ${end ?? r.target}`));
     if (SCENARIO === "popconflict") conflict = true;
     else st.stashes -= 1;
   }
   if (strategy === "force") dropChanges(ctx.path);
-  const from = h.current();
   h.setBranch(end);
   h.setDetachedHead(end == null ? detachAt : null);
   if (from) st.reflog = [from, ...st.reflog.filter((n) => n !== from)];
   h.changed();
   return {
-    outcome: { ...base, branch: end, detached: detach, stashed, stash_conflict: conflict, stash_kept: conflict, ff, output: detach ? `HEAD is now at ${sha(r.target).slice(0, 7)}` : `Switched to branch '${end}'` },
+    outcome: { ...base, branch: end, detached: detach, stashed, stash_conflict: conflict, stash_kept: !!kept, stash_sha: kept, ff, output: detach ? `HEAD is now at ${sha(r.target).slice(0, 7)}` : `Switched to branch '${end}'` },
     restarted: ctx.running(),
     deps: r.target.includes("pay") || r.target === "release/2.3" ? [{ service: `${h.repo}/${h.repo === "web" ? "web" : "api"}`, files: ["package.json", "package-lock.json"], install: h.repo === "web" ? "npm install" : null }] : [],
   };
@@ -345,6 +350,7 @@ function integrate(ctx: GitWorkCtx, h: BranchHooks, r: GitIntegrateRequest): Git
   if (r.target === CONFLICT_MERGE || (r.kind === "checkout_rebase" && r.base === CONFLICT_MERGE)) {
     operation(ctx, r.kind === "merge" || r.kind === "ff" ? "merge" : "rebase", r.kind === "checkout_rebase" ? (r.base ?? r.target) : r.target, h.current());
     out.status = "conflict";
+    if (out.stashed) out.stash_sha = stashAside(ctx, ZE(`Kovra 智能${r.kind === "merge" ? "合并" : "变基"} ${r.target}`, `Kovra smart ${r.kind === "merge" ? "merge" : "rebase"} ${r.target}`));
     out.stash_kept = out.stashed;
     out.output = "CONFLICT (content): Merge conflict in src/router.ts\nAutomatic merge failed; fix conflicts and then commit the result.";
     logGit(ctx.path, `git ${r.kind === "rebase" || r.kind === "checkout_rebase" ? "rebase" : "merge"} ${r.target}`, out.output, { code: 1 });
@@ -464,7 +470,7 @@ export async function mockGitBranch(cmd: string, ctx: GitWorkCtx, h: BranchHooks
         const output = "CONFLICT (content): Merge conflict in src/router.ts\nAutomatic merge failed; fix conflicts and then commit the result.";
         logGit(ctx.path, command, output, { code: 1 });
         h.changed();
-        return flow({ ...base, sync: { ok: false, cancelled: false, auth: false, output, set_upstream: false, command }, conflicts: true, stash_kept: stashed } satisfies GitUpdateOutcome, ctx);
+        return flow({ ...base, sync: { ok: false, cancelled: false, auth: false, output, set_upstream: false, command }, conflicts: true, stash_kept: stashed, stash_sha: stashed ? stashAside(ctx, ZE(`Kovra 更新项目 ${h.current()}`, `Kovra update project ${h.current()}`)) : null } satisfies GitUpdateOutcome, ctx);
       }
       if (method === "ff" && w.ahead > 0 && w.behind > 0) {
         const output = "fatal: Not possible to fast-forward, aborting.";
@@ -485,14 +491,14 @@ export async function mockGitBranch(cmd: string, ctx: GitWorkCtx, h: BranchHooks
     case "git_op_abort": {
       if (!w.op) throw ZE("没有正在进行的合并 / 变基 / 优选", "No merge / rebase / cherry-pick in progress");
       const edit = w.op.kind === "rebase" ? endEdit(ctx, h, "abort") : null;
-      if (edit) return { ...edit, outcome: "rebase" } as GitFlow<string>;
+      if (edit) return { ...edit, outcome: { kind: "rebase" } } satisfies GitFlow<GitAbortOutcome>;
       const kind = w.op.kind;
       w.op = null;
       clearPick(ctx.path);
       for (const f of Object.values(w.files)) f.conflict = false;
       logGit(ctx.path, `git ${kind} --abort`, "");
       h.changed();
-      return flow(kind, ctx);
+      return flow({ kind } satisfies GitAbortOutcome, ctx);
     }
     case "git_op_continue": {
       if (!w.op) throw ZE("没有正在进行的合并 / 变基 / 优选", "No merge / rebase / cherry-pick in progress");
@@ -561,7 +567,7 @@ export async function mockGitBranch(cmd: string, ctx: GitWorkCtx, h: BranchHooks
       const nc = strHash(x) % 3;
       const files = compareFiles(h, x);
       logGit(ctx.path, `git log HEAD..${x}`, "", { read: true });
-      return { cur, x, only_x: h.commits(0, nx), count_x: nx, only_cur: h.commits(nx + 4, nc), count_cur: nc, files, total_files: files.length, truncated: false } satisfies GitCompareResult;
+      return { cur, x, base: h.commits(nx + 4 + nc, 1)[0]?.hash ?? null, only_x: h.commits(0, nx), count_x: nx, only_cur: h.commits(nx + 4, nc), count_cur: nc, files, total_files: files.length, truncated: false } satisfies GitCompareResult;
     }
     case "git_compare_worktree": {
       await mockSleep(100);

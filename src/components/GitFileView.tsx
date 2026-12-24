@@ -6,8 +6,9 @@ import { ArrowDown, ArrowUp, CaseSensitive, ExternalLink, FileX, History as Hist
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { api } from "../lib/api";
 import { openView } from "../lib/gitactions";
+import { absPath } from "../lib/gitchanges";
 import { findMatches, firstMatchFrom, parseLine, shortHash, splitLines, stepMatch, type Match } from "../lib/gitblame";
-import type { ViewTab } from "../lib/gitstore";
+import { useGitUi, type ViewTab } from "../lib/gitstore";
 import { useStore } from "../lib/store";
 import type { GitFileView } from "../lib/types";
 import { Button, Spinner } from "./Button";
@@ -89,17 +90,21 @@ export function GitFileViewer({ projectId, path, tab }: { projectId: string; pat
 
   // ---- reading ----
   useEffect(() => {
-    let alive = true;
     setData(null);
+  }, [projectId, path, tab.file, tab.rev]);
+  // the file of the worktree is read again when something changed there (what is shown stays until the new text is there)
+  const tick = useGitUi((s) => (tab.rev === null ? s.tick : 0));
+  useEffect(() => {
+    let alive = true;
     setError(null);
     api
       .gitFileView(projectId, path, tab.file, tab.rev)
-      .then((d) => alive && setData(d))
+      .then((d) => alive && setData((was) => (was && JSON.stringify(was) === JSON.stringify(d) ? was : d)))
       .catch((e) => alive && setError(msg(e)));
     return () => {
       alive = false;
     };
-  }, [projectId, path, tab.file, tab.rev]);
+  }, [projectId, path, tab.file, tab.rev, tick]);
   useEffect(() => {
     if (tab.annotate) setAnnotate(true);
   }, [tab.annotate]);
@@ -191,7 +196,7 @@ export function GitFileViewer({ projectId, path, tab }: { projectId: string; pat
 
   const name = tab.file.split("/").pop() ?? tab.file;
   const dir = tab.file.includes("/") ? tab.file.slice(0, tab.file.lastIndexOf("/") + 1) : "";
-  const openEditor = () => void api.openFileAt(`${path.replace(/[\\/]+$/, "")}\\${tab.file.replace(/\//g, "\\")}`, 1).catch((e) => notify(msg(e), "error"));
+  const openEditor = () => void api.openFileAt(absPath(path, tab.file), 1).catch((e) => notify(msg(e), "error"));
 
   const onKey = (e: React.KeyboardEvent) => {
     if (e.nativeEvent.isComposing) return;

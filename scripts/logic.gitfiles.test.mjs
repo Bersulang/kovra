@@ -25,6 +25,7 @@ import {
   buildRequest,
   canJoin,
   defaultGroupMessage,
+  groupText,
   doneText,
   firstKept,
   firstProblem,
@@ -368,4 +369,21 @@ test("remotes: credentials in an address, the advice, names and addresses", () =
   assert.match(remoteUrlError("ext::sh -c x"), /助手/);
   assert.match(remoteUrlError(" x"), /空白/);
   assert.equal(remoteUrlError("C:\\my repos\\x.git"), null);
+});
+
+test("the message of a squash: a commit that joins later is added to what was typed", () => {
+  const c = (n) => ({ hash: String(n).repeat(40), short: String(n), subject: `s${n}`, message: `m${n}`, author: "a", email: "a@x", time: 1, pushed: false });
+  const rows = (...actions) => actions.map((action, i) => ({ c: c(i + 1), action, text: null }));
+  const at = (r, prev) => groupText(r, groupsOf(r)[0], prev);
+  const first = at(rows("pick", "squash", "pick"));
+  assert.equal(first.text, "m1\n\nm2");
+  // nothing typed: put together again
+  assert.equal(at(rows("pick", "squash", "squash"), first).text, "m1\n\nm2\n\nm3");
+  assert.equal(at(rows("pick", "fixup", "squash"), first).text, "m1\n\nm3");
+  // typed: it stays, only what is new is added
+  const typed = { ...first, text: "my own words" };
+  const again = at(rows("pick", "squash", "squash"), typed);
+  assert.equal(again.text, "my own words\n\nm3");
+  assert.equal(at(rows("pick", "squash", "squash"), again).text, "my own words\n\nm3", "once");
+  assert.equal(at(rows("pick", "squash", "pick"), typed).text, "my own words");
 });

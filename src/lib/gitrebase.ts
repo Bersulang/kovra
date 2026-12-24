@@ -110,6 +110,25 @@ export function defaultGroupMessage(rows: Row[], g: Group): string {
   return parts.join("\n\n");
 }
 
+/** The message of a group as the dialog shows it: `text`, and the messages of the commits it was put together from. */
+export interface GroupText {
+  text: string;
+  parts: string[];
+}
+
+/** What the dialog shows for a group when the step with the messages opens (again): what was typed stays, commits that came in since are added. */
+export function groupText(rows: Row[], g: Group, prev?: GroupText): GroupText {
+  const parts = [messageOf(rows[g.head]), ...g.members.filter((m) => rows[m].action === "squash").map((m) => messageOf(rows[m]))];
+  if (!prev || prev.text === prev.parts.join("\n\n")) return { text: defaultGroupMessage(rows, g), parts };
+  const left = [...prev.parts];
+  const added = parts.filter((p) => {
+    const i = left.indexOf(p);
+    if (i >= 0) left.splice(i, 1);
+    return i < 0;
+  });
+  return { text: added.length ? [prev.text.trimEnd(), ...added].join("\n\n") : prev.text, parts };
+}
+
 /** Groups that have a `squash` row: the ones whose message the dialog asks about before it starts. */
 export function squashGroups(rows: Row[]): Group[] {
   return groupsOf(rows).filter((g) => g.members.some((m) => rows[m].action === "squash"));

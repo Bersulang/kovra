@@ -1,4 +1,4 @@
-import { openBranchFiles } from "../lib/gittoolactions";
+import { openBranchFiles, takeVersions } from "../lib/gittoolactions";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { ArrowRight, Copy, DownloadCloud, FileDiff, GitCommitHorizontal, ListTree, RefreshCw, TriangleAlert } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -37,7 +37,6 @@ export function GitFileHistory({ projectId, path, tab }: { projectId: string; pa
   const file = tab.now ?? tab.file;
   const [entries, setEntries] = useState<GitFileHistoryEntry[]>([]);
   const [more, setMore] = useState(false);
-  const [dirty, setDirty] = useState(false);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [sel, setSel] = useState<Sel>(NO_SEL);
@@ -60,7 +59,6 @@ export function GitFileHistory({ projectId, path, tab }: { projectId: string; pa
         if (!alive) return;
         setEntries(h.entries);
         setMore(h.has_more);
-        setDirty(h.dirty);
         setSel((s) => (s.picks.length && h.entries.some((e) => e.hash === s.cursor) ? s : h.entries[0] ? { anchor: h.entries[0].hash, cursor: h.entries[0].hash, picks: [h.entries[0].hash] } : NO_SEL));
       })
       .catch((e) => alive && setError(msg(e)))
@@ -123,25 +121,29 @@ export function GitFileHistory({ projectId, path, tab }: { projectId: string; pa
   // ---- actions ----
   const restore = async (e: GitFileHistoryEntry) => {
     if (e.status === "D") return notify(t("这个提交删除了文件，没有内容可以取回"), "error");
-    const ok = await ask({
+    // (the file can have been edited since the history was read, and while the question is open)
+    const isDirty = () => api.gitFileHistory(projectId, path, file, 0, 1).then((h) => h.dirty);
+    const question = (dirty: boolean) => ask({
       title: t("获取 {shortHash} 的版本？", { shortHash: shortHash(e.hash) }),
-      body: t("{file} 的内容会被换成提交 {shortHash}（{subject}）里的版本。{p3}", { file, shortHash: shortHash(e.hash), subject: e.subject, p3: dirty ? t("\n\n这个文件现在有没提交的更改，它们会被覆盖，不能撤销。") : t("\n\n更改会出现在更改列表里，不会自动提交。") }),
+      body: t("{file} 的内容会被换成提交 {shortHash}（{subject}）里的版本。{p3}", { file, shortHash: shortHash(e.hash), subject: e.subject, p3: dirty ? t("\n\n这个文件现在有没提交的更改，它们会被覆盖（完成后的通知里可以撤销）。") : t("\n\n更改会出现在更改列表里，不会自动提交。") }),
       confirmLabel: t("获取这个版本"),
       danger: dirty,
     });
-    if (!ok) return;
     try {
-      const r = await api.gitFileRestore(projectId, path, file, e.hash, e.path);
-      notify(t("已把 {p0} 恢复成 {shortHash} 的版本{p2}，更改在更改列表里，没有提交", { p0: file.split("/").pop(), shortHash: shortHash(e.hash), p2: r.was_dirty ? t("（原来没提交的更改已被覆盖）") : "" }), "info", undefined, { actions: [{ label: t("查看更改"), fn: () => useStore.getState().openGit("commit", undefined, path), primary: true }] });
-      useGitUi.getState().bump();
-      setTries((n) => n + 1);
+      let dirty = await isDirty();
+      for (;;) {
+        if (!(await question(dirty))) return;
+        const now = await isDirty();
+        if (now === dirty || !now) break;
+        dirty = now;
+      }
+      if (await takeVersions(path, e.hash, [{ file, rev_path: e.path }], shortHash(e.hash))) setTries((n) => n + 1);
     } catch (er) {
       notify(msg(er), "error");
     }
   };
   const toLog = (e: GitFileHistoryEntry) => {
-    useStore.getState().setGitTab("log");
-    useGitUi.getState().focusLogCommit(path, e.hash);
+    useStore.getState().setGitTab("log", () => useGitUi.getState().focusLogCommit(path, e.hash));
   };
   const items2 = (e: GitFileHistoryEntry): MenuItem[] => {
     const many = picked.length > 1 && picked.some((p) => p.hash === e.hash);

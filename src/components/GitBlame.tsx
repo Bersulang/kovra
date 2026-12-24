@@ -105,8 +105,7 @@ export function useAnnoUi(path: string, file: string, rev: string | null) {
   const toLog = useCallback(
     (c: GitBlameCommit) => {
       if (c.uncommitted) return;
-      useStore.getState().setGitTab("log");
-      useGitUi.getState().focusLogCommit(path, c.hash);
+      useStore.getState().setGitTab("log", () => useGitUi.getState().focusLogCommit(path, c.hash));
     },
     [path],
   );

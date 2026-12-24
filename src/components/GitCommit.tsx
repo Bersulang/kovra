@@ -2,13 +2,13 @@ import { Check, Clock, Copy, Ellipsis, Info, TriangleAlert, UserRound } from "lu
 import { useEffect, useMemo, useRef, useState } from "react";
 import { copyText } from "../lib/clipboard";
 import { api } from "../lib/api";
-import { includedFiles } from "../lib/gitchanges";
+import { includedFiles, mergeSelection } from "../lib/gitchanges";
 import { filterHistory, inspectMessage } from "../lib/gittools";
 import { keyFor } from "../lib/gitactions";
 import type { GitMessageEntry } from "../lib/types";
 import { useMenu } from "./Menu";
 import { openPush } from "../lib/gitactions";
-import { commitSelected, opsOf, useGitUi, useWt } from "../lib/gitstore";
+import { commitSelected, opsOf, rememberTyped, startAmend, stopAmend, typedMessages, useGitUi, useWt } from "../lib/gitstore";
 import { useStore } from "../lib/store";
 import type { GitLastCommit, GitStatus, GitStatusEntry } from "../lib/types";
 import { Button } from "./Button";
@@ -60,10 +60,10 @@ export function GitCommitPanel({ path, status, entries, last, focusTick }: Props
     }
   };
   const [hook, setHook] = useState<{ push: boolean; output: string } | null>(null);
-  const included = useMemo(() => includedFiles(entries, wt.sel), [entries, wt.sel]);
+  const merging = status.operation === "merge";
+  const included = useMemo(() => includedFiles(entries, merging ? mergeSelection(wt.sel, entries) : wt.sel), [entries, wt.sel, merging]);
   const busy = opsOf(ops, path).length > 0;
   const noUser = !status.user_name || !status.user_email;
-  const merging = status.operation === "merge";
   // a rebase that waits at an `edit` / `break` takes commits (that is what it waits for); a conflict does not
   const stopped = status.operation === "rebase" && !!status.op_detail?.stop;
   const blocked = (status.operation === "rebase" && !stopped) || status.operation === "cherry-pick" || status.operation === "revert" || status.operation === "am";
@@ -85,6 +85,7 @@ export function GitCommitPanel({ path, status, entries, last, focusTick }: Props
     if (busy) return t("正在进行另一项操作");
     if (blocked) return t("正在进行{p0}，请先用页顶的状态条继续或中止它", { p0: status.operation === "rebase" ? t("变基") : status.operation === "revert" ? t("还原") : status.operation === "am" ? t("应用补丁") : t("优选") });
     if (noUser) return t("还没有配置 user.name / user.email，不能提交");
+    if (merging && amend) return t("正在合并，不能修正上一次提交");
     if (!msg.trim()) return t("请填写提交消息");
     if (!included.length && !amend && !merging) return t("没有勾选要提交的更改");
     if (push && !status.branch) return t("现在不在任何分支上，不能推送");
@@ -104,10 +105,9 @@ export function GitCommitPanel({ path, status, entries, last, focusTick }: Props
     }
   };
 
-  const toggleAmend = (v: boolean) => {
-    if (v) patchWt(path, { amend: true, draft: msg, message: last?.message ?? msg });
-    else patchWt(path, { amend: false, message: wt.draft, draft: "" });
-  };
+  const toggleAmend = (v: boolean) => (v ? startAmend(path, last) : stopAmend(path));
+  // (git does not amend while a merge is in progress)
+  const amendWhy = merging ? t("正在合并，不能修正上一次提交") : undefined;
 
   const onKey = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
     if (e.nativeEvent.isComposing) return;
@@ -160,7 +160,7 @@ export function GitCommitPanel({ path, status, entries, last, focusTick }: Props
         <div className="mt-1.5 rounded-lg border border-[var(--warn-bd)] bg-[var(--warn-bg)] px-2.5 py-1.5 text-[12px] leading-[1.45] text-warn" data-testid="stop-note" role="status">{tr("变基停在 {short}：勾上「修正上一次提交」把更改并进它，或者直接提交（新提交会插在它后面）。完成后在页顶点「继续」。", { short: status.op_detail?.stop?.short })}</div>
       )}
       <div className="mt-1.5 flex min-w-0 items-center gap-1.5">
-        <label className="flex w-fit min-w-0 cursor-pointer items-center gap-2 text-[13px]">{tr("{input}修正上一次提交{p1}", { input: <input type="checkbox" data-testid="amend" checked={amend} disabled={!last || busy} onChange={(e) => toggleAmend(e.target.checked)} className="h-3.5 w-3.5 accent-[var(--accent)]" />, p1: last && <span className="max-w-[170px] truncate text-[12px] text-faint">{last.hash.slice(0, 7)} {last.subject}</span> })}</label>
+        <label data-tip={amendWhy} className="flex w-fit min-w-0 cursor-pointer items-center gap-2 text-[13px]">{tr("{input}修正上一次提交{p1}", { input: <input type="checkbox" data-testid="amend" checked={amend} disabled={!last || busy || (merging && !amend)} onChange={(e) => toggleAmend(e.target.checked)} className="h-3.5 w-3.5 accent-[var(--accent)]" />, p1: last && <span className="max-w-[170px] truncate text-[12px] text-faint">{last.hash.slice(0, 7)} {last.subject}</span> })}</label>
         <InfoTip text={t("把勾选的更改并进上一次提交，还可以改它的消息，不会新建提交。已推送的提交修正后需要强制推送。")} />
       </div>
       {amend && last?.pushed && (
@@ -171,7 +171,7 @@ export function GitCommitPanel({ path, status, entries, last, focusTick }: Props
       )}
       {merging && (
         <div className="mt-1.5 rounded-lg border border-line bg-panel2 px-2.5 py-1.5 text-[12px] leading-[1.45] text-muted" data-testid="merge-note">
-          {t("正在合并：解决冲突并标记为已解决后，提交会生成合并提交。")}
+          {t("正在合并：解决冲突并标记为已解决后，提交会生成合并提交。合并带来的（已暂存的）更改都会进这个提交，不能取消勾选。")}
         </div>
       )}
       {noUser ? (
@@ -240,6 +240,7 @@ export function GitCommitPanel({ path, status, entries, last, focusTick }: Props
             area.current?.focus();
           }}
           onPick={(m) => {
+            if (msg.trim() !== m.trim() && msg.trim() !== wt.amendOf?.message.trim()) rememberTyped(path, msg);
             patchWt(path, { message: m });
             setHistory(false);
             setTimeout(() => area.current?.focus(), 0);
@@ -275,7 +276,12 @@ function HistoryPopup({ anchor, path, ignore, onClose, onPick }: { anchor: Retur
     let alive = true;
     api
       .gitMessageHistory(pid, path)
-      .then((l) => alive && setAll(l))
+      .then((l) => {
+        if (!alive) return;
+        const typed = typedMessages(path);
+        const has = new Set(typed.map((m) => m.trim()));
+        setAll([...typed.map((message): GitMessageEntry => ({ message, source: "draft" })), ...l.filter((m) => !has.has(m.message.trim()))]);
+      })
       .catch((e) => alive && setError(String(e instanceof Error ? e.message : e)));
     return () => {
       alive = false;
