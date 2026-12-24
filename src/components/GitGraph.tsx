@@ -180,7 +180,13 @@ export function GitGraphView({ repo, path, head: statusHead }: { repo: string; p
   const scroller = useRef<HTMLDivElement>(null);
   const search = useRef<HTMLInputElement>(null);
   const seq = useRef(0);
-  const busyMore = useRef(false);
+  /** the page that is being read */
+  const busyMore = useRef<Promise<void> | null>(null);
+  const moreFailed = useRef(false);
+  /** the list itself is being read */
+  const busyFirst = useRef(false);
+  /** the row that was at the top of the table before the list was read again, and where it was */
+  const anchor = useRef<{ order: string[]; at: number; off: number } | null>(null);
   const dataRef = useRef<Data | null>(null);
   dataRef.current = data;
   const menu = useMenu(t("提交"));
@@ -192,24 +198,43 @@ export function GitGraphView({ repo, path, head: statusHead }: { repo: string; p
   }, []);
 
   // ---- reading ----
+  // `new`: nothing is shown until it is there; `filter`: what is shown stays until then; `again`: the same list as before, as far as it was loaded
   const first = useCallback(
-    async (keep: boolean) => {
+    async (mode: "new" | "filter" | "again") => {
       const my = ++seq.current;
+      const keep = mode !== "new";
+      busyFirst.current = true;
       setLoading(true);
       setError(null);
       setMoreError(null);
       if (!keep) setData(null);
       try {
         const r = reqRef.current;
-        const p = await api.gitLog(projectId, path, r.scope, 0, PAGE, r.filter);
+        const next = dataOf(await api.gitLog(projectId, path, r.scope, 0, PAGE, r.filter));
+        // (down to the last commit that was there: new ones push it further down)
+        const old = mode === "again" ? (dataRef.current?.commits ?? []) : [];
+        const have = new Set(next.commits.map((c) => c.hash));
+        while (my === seq.current && next.more && (next.commits.length < old.length || (next.commits.length < old.length + PAGE && old.length > 0 && !have.has(old[old.length - 1].hash)))) {
+          const p = await api.gitLog(projectId, path, r.scope, next.commits.length, PAGE, r.filter);
+          const add = p.commits.filter((c) => !have.has(c.hash));
+          for (const c of add) have.add(c.hash);
+          next.commits = [...next.commits, ...add];
+          next.more = p.more && add.length > 0;
+        }
         if (my !== seq.current) return;
-        setData(dataOf(p));
+        const el = scroller.current;
+        // (at the very top the new commits are what is to be seen)
+        anchor.current = mode === "again" && el && el.scrollTop > 0 && dataRef.current ? { order: dataRef.current.commits.map((c) => c.hash), at: Math.floor(el.scrollTop / ROW_H), off: el.scrollTop % ROW_H } : null;
+        setData(next);
       } catch (e) {
         if (my !== seq.current) return;
         setError(msg(e));
         if (!keep) setData(null);
       } finally {
-        if (my === seq.current) setLoading(false);
+        if (my === seq.current) {
+          busyFirst.current = false;
+          setLoading(false);
+        }
       }
     },
     [projectId, path, reqKey], // eslint-disable-line react-hooks/exhaustive-deps
@@ -217,7 +242,7 @@ export function GitGraphView({ repo, path, head: statusHead }: { repo: string; p
   // a filter changed: the list is read again (what was there stays until the new one is, so that nothing flickers)
   const filterRead = useRef(false);
   useEffect(() => {
-    void first(filterRead.current);
+    void first(filterRead.current ? "filter" : "new");
     filterRead.current = true;
   }, [first]);
   // something wrote to the repository (a commit, a reset, a fetch ...) or HEAD moved: read again, keep the selection
@@ -229,32 +254,37 @@ export function GitGraphView({ repo, path, head: statusHead }: { repo: string; p
     const ticked = lastTick.current !== logTick;
     lastHead.current = statusHead;
     lastTick.current = logTick;
-    if (moved || ticked) void first(true);
+    if (moved || ticked) void first("again");
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [logTick, statusHead]);
 
-  const more = useCallback(async () => {
+  const more = useCallback((): Promise<void> => {
     const d = dataRef.current;
-    if (!d || !d.more || busyMore.current) return;
-    busyMore.current = true;
+    if (busyMore.current) return busyMore.current;
+    if (!d || !d.more) return Promise.resolve();
     setLoadingMore(true);
     setMoreError(null);
+    moreFailed.current = false;
     const my = seq.current;
-    try {
-      const r = reqRef.current;
-      const p = await api.gitLog(projectId, path, r.scope, d.commits.length, PAGE, r.filter);
-      if (my !== seq.current) return;
-      setData((cur) => {
-        if (!cur) return cur;
-        const have = new Set(cur.commits.map((c) => c.hash));
-        return { ...cur, commits: [...cur.commits, ...p.commits.filter((c) => !have.has(c.hash))], more: p.more && p.commits.length > 0, refs: p.refs };
-      });
-    } catch (e) {
-      if (my === seq.current) setMoreError(msg(e));
-    } finally {
-      busyMore.current = false;
-      setLoadingMore(false);
-    }
+    const run = async () => {
+      try {
+        const r = reqRef.current;
+        const p = await api.gitLog(projectId, path, r.scope, d.commits.length, PAGE, r.filter);
+        if (my !== seq.current) return;
+        setData((cur) => {
+          if (!cur) return cur;
+          const have = new Set(cur.commits.map((c) => c.hash));
+          return { ...cur, commits: [...cur.commits, ...p.commits.filter((c) => !have.has(c.hash))], more: p.more && p.commits.length > 0, refs: p.refs };
+        });
+      } catch (e) {
+        moreFailed.current = true;
+        if (my === seq.current) setMoreError(msg(e));
+      } finally {
+        busyMore.current = null;
+        setLoadingMore(false);
+      }
+    };
+    return (busyMore.current = run());
   }, [projectId, path, reqKey]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // ---- authors, the highlight ----
@@ -308,7 +338,20 @@ export function GitGraphView({ repo, path, head: statusHead }: { repo: string; p
   const lastIndex = items.length ? items[items.length - 1].index : -1;
   useEffect(() => {
     if (data?.more && !moreError && lastIndex >= commits.length - 30) void more();
-  }, [lastIndex, commits.length, data?.more, moreError, more]);
+    // (`loadingMore`: a page that was dropped because the list was read again is asked for again)
+  }, [lastIndex, commits.length, data?.more, moreError, more, loadingMore]);
+  // the list was read again: the row that was at the top is there again (or the next one that still exists), whatever came in above it
+  useLayoutEffect(() => {
+    const a = anchor.current;
+    anchor.current = null;
+    if (!a || !scroller.current) return;
+    for (let i = a.at; i < a.order.length; i++) {
+      const at = indexOf.get(a.order[i]);
+      if (at == null) continue;
+      scroller.current.scrollTop = at * ROW_H + (i === a.at ? a.off : 0);
+      return;
+    }
+  }, [indexOf]);
 
   // after a read: what is still there stays selected
   useEffect(() => {
@@ -332,6 +375,8 @@ export function GitGraphView({ repo, path, head: statusHead }: { repo: string; p
     ro.observe(el);
     return () => ro.disconnect();
   }, [data?.commits.length, loading]);
+
+  const clearFilter = () => setFilter({ ...filter, branches: [], authors: [], preset: "none", from: "", to: "", paths: [] });
 
   // ---- selection ----
   /** Select just this row (search, jumps, the new hash of a reworded commit). */
@@ -362,27 +407,29 @@ export function GitGraphView({ repo, path, head: statusHead }: { repo: string; p
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [q, commits.length === 0]);
 
-  // a commit that was asked for (the reworded one under its new hash)
-  useEffect(() => {
-    if (!logFocus || norm(logFocus.path) !== norm(path)) return;
-    const i = indexOf.get(logFocus.hash);
-    if (i == null) return;
-    select(i, { detail: true });
-    useGitUi.setState({ logFocus: null });
-  }, [logFocus, indexOf, path, select]);
-
   const jump = async (hash: string) => {
-    // a parent that is on a page not loaded yet: load pages until it is there
-    for (let n = 0; n < 40; n++) {
+    // a commit that is on a page not loaded yet: load pages until it is there
+    for (;;) {
       const d = dataRef.current;
       if (!d) return;
       const i = d.commits.findIndex((c) => c.hash === hash);
       if (i >= 0) return select(i, { detail: true });
-      if (!d.more) return notify(t("这个提交不在当前范围里"), "error");
+      const actions = filtered ? [{ label: t("清除过滤"), primary: true, fn: () => (clearFilter(), useGitUi.getState().focusLogCommit(path, hash)) }] : undefined;
+      if (!d.more) return notify(t("这个提交不在当前范围里"), "error", undefined, { actions });
+      if (d.commits.length >= GOTO_LIMIT) return notify(t("读了 {commitsCount} 个提交还没有找到“{text}”", { commitsCount: d.commits.length, text: shortHash(hash) }), "error", undefined, { actions });
       await more();
       await new Promise((r) => setTimeout(r, 0));
+      // (the table says so)
+      if (moreFailed.current) return;
     }
   };
+  // a commit that was asked for (from an annotation or a file's history, the reworded one under its new hash)
+  useEffect(() => {
+    if (!logFocus || norm(logFocus.path) !== norm(path) || !data || loading || busyFirst.current) return;
+    useGitUi.setState({ logFocus: null });
+    void jump(logFocus.hash);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [logFocus, data, loading, path]);
 
   // ---- go to a hash, branch or tag (Ctrl+G, the button of the toolbar) ----
   const filterRef = useRef(filter);
@@ -432,6 +479,7 @@ export function GitGraphView({ repo, path, head: statusHead }: { repo: string; p
           }
           await more();
           await new Promise((r) => setTimeout(r, 0));
+          if (moreFailed.current) return t("读不到提交历史");
         }
       },
     });
@@ -645,7 +693,6 @@ export function GitGraphView({ repo, path, head: statusHead }: { repo: string; p
   const failure = error && !data ? describe(error) : null;
   const pos = q && selIndex >= 0 && hits[selIndex] ? hits.slice(0, selIndex + 1).filter(Boolean).length : 0;
   const cols = `${gw}px minmax(0,1fr) ${DATE_W}px ${AUTHOR_W}px ${HASH_W}px`;
-  const clearFilter = () => setFilter({ ...filter, branches: [], authors: [], preset: "none", from: "", to: "", paths: [] });
   const closeDetail = () => {
     setDetailOpen(false);
     scroller.current?.focus({ preventScroll: true });
@@ -769,7 +816,7 @@ export function GitGraphView({ repo, path, head: statusHead }: { repo: string; p
           <Button variant="icon" aria-label={t("跳到哈希、分支或标签")} data-tip={t("跳到哈希、分支或标签")} kbd="Ctrl+G" data-testid="gg-goto" onClick={openGoto}>
             <LocateFixed size={15} />
           </Button>
-          <Button variant="icon" aria-label={t("刷新")} title={t("刷新")} data-testid="gg-refresh" busy={loading && !!data} disabled={loading && !data} onClick={() => void first(true)}>
+          <Button variant="icon" aria-label={t("刷新")} title={t("刷新")} data-testid="gg-refresh" busy={loading && !!data} disabled={loading && !data} onClick={() => void first("again")}>
             <RefreshCw size={15} />
           </Button>
         </div>
@@ -822,7 +869,7 @@ export function GitGraphView({ repo, path, head: statusHead }: { repo: string; p
               <Placeholder icon={<TriangleAlert size={22} className="text-err" />} title={failure.title} testid="gg-error">
                 <p className="m-0 max-w-[560px] whitespace-pre-line font-mono text-[12px] text-muted [overflow-wrap:anywhere]">{failure.hint}</p>
                 <div className="mt-3 flex items-center gap-2">
-                  <Button onClick={() => void first(false)}>
+                  <Button onClick={() => void first("new")}>
                     <RefreshCw size={14} /> {t("重试")}
                   </Button>
                   {filtered && (
