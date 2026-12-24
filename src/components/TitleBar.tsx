@@ -25,7 +25,7 @@ export function dragProps() {
 
 const WC = "flex h-10 w-[46px] items-center justify-center text-fg outline-none hover:bg-[var(--wc-hover)] focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-[var(--focus)]";
 
-function WindowControls() {
+export function WindowControls() {
   const [max, setMax] = useState(false);
   useEffect(() => watchMaximized(setMax), []);
   return (

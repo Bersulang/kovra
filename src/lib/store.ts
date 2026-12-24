@@ -750,6 +750,8 @@ export const useStore = create<State>((set, get) => {
     localFilesVersion: 0,
 
     async init() {
+      // (「重试」 on the screen that says that the data cannot be read)
+      if (get().fatal) set({ fatal: null, ready: false });
       try {
         if (!subscribed) {
           subscribed = true;

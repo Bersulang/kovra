@@ -858,6 +858,15 @@ function SearchBar({ h, onClose }: { h: termhub.Handle; onClose: () => void }) {
   const [res, setRes] = useState<{ index: number; count: number }>({ index: -1, count: 0 });
   const input = useRef<HTMLInputElement>(null);
   const opts = { caseSensitive: cs, regex: re, decorations: matchColors() };
+  const broken = re && !termhub.validSearch(q, cs);
+  /** Next / previous match. The add-on throws on an expression that is not valid (yet): it is not asked then. */
+  const find = (dir: 1 | -1, incremental = false) => {
+    if (!q || broken) {
+      h.search.clearDecorations();
+      setRes({ index: -1, count: 0 });
+    } else if (dir > 0) h.search.findNext(q, { ...opts, incremental });
+    else h.search.findPrevious(q, opts);
+  };
   useEffect(() => {
     input.current?.focus();
     input.current?.select();
@@ -867,15 +876,11 @@ function SearchBar({ h, onClose }: { h: termhub.Handle; onClose: () => void }) {
       h.search.clearDecorations();
     };
   }, [h]);
+  // (another terminal is another search: what was counted in the last one is not in this one)
   useEffect(() => {
-    if (!q) {
-      h.search.clearDecorations();
-      setRes({ index: -1, count: 0 });
-      return;
-    }
-    h.search.findNext(q, { ...opts, incremental: true });
+    find(1, true);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [q, cs, re]);
+  }, [h, q, cs, re]);
   const bad = !!q && res.count === 0;
   const btn = "inline-flex h-6 w-6 items-center justify-center rounded text-muted hover:bg-sel hover:text-fg disabled:opacity-40";
   return (
@@ -889,13 +894,13 @@ function SearchBar({ h, onClose }: { h: termhub.Handle; onClose: () => void }) {
         onKeyDown={(e) => {
           if (isImeKey(e.nativeEvent)) return;
           e.stopPropagation();
-          if (e.key === "Enter") (e.shiftKey ? h.search.findPrevious(q, opts) : h.search.findNext(q, opts));
+          if (e.key === "Enter") find(e.shiftKey ? -1 : 1);
           if (e.key === "Escape") onClose();
         }}
         className={`h-6 w-44 rounded border bg-subtle px-1.5 text-[13px] text-fg outline-none placeholder:text-faint ${bad ? "border-[var(--bad)]" : "border-line2 focus:border-pine"}`}
       />
-      <span data-testid="search-count" className="min-w-[44px] text-center font-mono text-[11px] text-faint">
-        {q ? (res.count ? `${res.index + 1}/${res.count}` : t("无结果")) : ""}
+      <span data-testid="search-count" className={`min-w-[44px] text-center text-[11px] ${broken ? "text-err" : "font-mono text-faint"}`}>
+        {broken ? t("表达式无效") : q ? (res.count ? `${res.index + 1}/${res.count}` : t("无结果")) : ""}
       </span>
       <button type="button" aria-pressed={cs} aria-label={t("区分大小写")} title={t("区分大小写")} onClick={() => setCs((v) => !v)} className={`${btn} ${cs ? "!bg-accent-bg !text-pine" : ""}`}>
         <CaseSensitive size={15} />
@@ -903,10 +908,10 @@ function SearchBar({ h, onClose }: { h: termhub.Handle; onClose: () => void }) {
       <button type="button" aria-pressed={re} aria-label={t("正则表达式")} title={t("正则表达式")} onClick={() => setRe((v) => !v)} className={`${btn} ${re ? "!bg-accent-bg !text-pine" : ""}`}>
         <Regex size={15} />
       </button>
-      <button type="button" aria-label={t("上一个")} title={t("上一个 (Shift+Enter)")} disabled={!res.count} onClick={() => h.search.findPrevious(q, opts)} className={btn}>
+      <button type="button" aria-label={t("上一个")} title={t("上一个 (Shift+Enter)")} disabled={!res.count} onClick={() => find(-1)} className={btn}>
         <ChevronUp size={15} />
       </button>
-      <button type="button" aria-label={t("下一个")} title={t("下一个 (Enter)")} disabled={!res.count} onClick={() => h.search.findNext(q, opts)} className={btn}>
+      <button type="button" aria-label={t("下一个")} title={t("下一个 (Enter)")} disabled={!res.count} onClick={() => find(1)} className={btn}>
         <ChevronDown size={15} />
       </button>
       <button type="button" aria-label={t("关闭搜索")} title={t("关闭 (Esc)")} onClick={onClose} className={btn}>

@@ -7700,6 +7700,89 @@ try {
     ok(true, "a running service without connections: \u8fd8\u6ca1\u6709\u770b\u5230 \u2026");
   });
 
+  // ---- an error while drawing: a page that says so, never an empty window; the search with an unfinished expression --------
+  await section(async () => {
+    const pg = await open("env=pay-page&svc=web/web&renderer=dom");
+    const errors = [];
+    pg.on("pageerror", (e) => errors.push(e.message));
+    await waitText(pg, /VITE v5/);
+    await term(pg).click();
+    await pg.keyboard.press("Control+f");
+    const sb = pg.getByTestId("term-search");
+    await sb.waitFor();
+    await sb.getByRole("button", { name: "正则表达式" }).click();
+    const box = sb.getByLabel("搜索终端");
+    const count = async () => (await text(sb.getByTestId("search-count"))).trim();
+    for (const q of ["(", "[", "(vite|", "a{2,1}"]) {
+      await box.fill(q);
+      await sleep(pg, 150);
+      ok((await sb.count()) === 1 && (await count()) === "表达式无效", `「${q}」: the search stays open and says 表达式无效`);
+      await box.press("Enter");
+      await box.press("Shift+Enter");
+    }
+    // output that arrives while the expression is broken does not run it either
+    await pg.evaluate(() => window.__mockLog("demo::pay-page::web/web", "vite once more"));
+    await sleep(pg, 500);
+    // typed one key at a time it becomes valid, and finds
+    await box.fill("");
+    await box.pressSequentially("(vite|hmr)", { delay: 30 });
+    await sleep(pg, 300);
+    ok(/^\d+\/\d+$/.test(await count()), `finished, it finds (${await count()})`);
+    await box.press("Enter");
+    // an expression that only breaks in lower case (the search ignores the case by default)
+    await box.fill("[Z-a]");
+    await sleep(pg, 200);
+    ok((await count()) === "表达式无效", "an expression that the case-insensitive search cannot use says so as well");
+    await sb.getByRole("button", { name: "区分大小写" }).click();
+    await sleep(pg, 300);
+    ok(/^\d+\/\d+$/.test(await count()), "(and works when the case matters)");
+    ok(errors.length === 0, `no exception (${errors.join(" | ")})`);
+
+    // a page that cannot be drawn: the message in the main area, the sidebar still works
+    await pg.getByTestId("nav-processes").click();
+    const back = await pg.evaluateHandle(() => {
+      const real = Date.prototype.getMilliseconds;
+      Date.prototype.getMilliseconds = () => {
+        throw new Error("drawing failed");
+      };
+      return { undo: () => (Date.prototype.getMilliseconds = real) };
+    });
+    await pg.getByTestId("nav-logs").click();
+    const pe = pg.getByTestId("page-error");
+    await pe.waitFor();
+    ok(/这个页面出错了/.test(await text(pe)) && /还在运行/.test(await text(pe)) && /drawing failed/.test(await text(pe)), "a page that fails to draw says what happened and that the services keep running");
+    ok((await envBtn(pg, "main").count()) === 1 && (await pe.getByRole("button", { name: "重新加载" }).count()) === 1, "the sidebar is still there, and there is 重新加载");
+    await back.evaluate((b) => b.undo());
+    await pg.getByTestId("nav-processes").click();
+    ok((await svcRow(pg, "web").count()) === 1 && (await pe.count()) === 0, "going to another page works");
+    await pg.getByTestId("nav-logs").click();
+    ok((await pg.getByTestId("logs-page").count()) === 1, "and so does coming back when the reason is gone");
+
+    // outside the main area: the whole window
+    const ctx = await mkctx({ viewport: { width: 1200, height: 760 }, locale: "zh-CN", permissions: ["clipboard-read", "clipboard-write"] });
+    const all = await ctx.newPage();
+    await all.goto(`${base}/?env=main&platform=windows`);
+    await all.getByTestId("nav-processes").waitFor();
+    await all.evaluate(() => {
+      // (the line is stored first; the sidebar counts the errors a moment later)
+      window.__mockLog("demo::main::auth/api", "ERROR one");
+      const real = String.prototype.includes;
+      String.prototype.includes = function (x, ...r) {
+        if (x === "\x1b") throw new Error("sidebar failed");
+        return real.call(this, x, ...r);
+      };
+    });
+    const ae = all.getByTestId("app-error");
+    await ae.waitFor();
+    ok(/界面出错了/.test(await text(ae)) && /还在运行/.test(await text(ae)), "an error outside the main area: the window says so instead of going blank");
+    await ae.getByRole("button", { name: "复制详情" }).click();
+    await ae.getByRole("button", { name: "已复制" }).waitFor();
+    ok(/sidebar failed[\s\S]*Components:/.test(await all.evaluate(() => navigator.clipboard.readText())), "复制详情 copies the error and where it happened");
+    await ae.getByRole("button", { name: "重新加载" }).click();
+    await all.getByTestId("nav-processes").waitFor();
+    ok((await ae.count()) === 0, "重新加载 brings the interface back");
+  });
+
   // ---- the log of a service, and the merged one ----------------------------------------------------------------
   await section(async () => {
     const pg = await open("env=684-refund&renderer=dom");
@@ -7937,6 +8020,27 @@ try {
     await pg.goto(`${base}/?env=main&svc=web/web&platform=mac&renderer=dom`);
     await waitText(pg, /PS C:/);
     ok(JSON.stringify(await pg.evaluate(() => window.__kovraTerm.windowsPty())) === "{}", "macOS: nothing of it is set");
+  });
+
+  // the search belongs to the terminal that is shown
+  await section(async () => {
+    const se = await open("env=pay-page&svc=web/web&renderer=dom");
+    await waitText(se, /VITE v5/);
+    await se.getByTestId("new-term-btn").click();
+    await waitText(se, /PowerShell 7/);
+    await se.locator('[role="tab"][data-tab="terminal"]').click();
+    await waitText(se, /VITE v5/);
+    await se.getByRole("button", { name: "搜索输出" }).click();
+    await se.getByLabel("搜索终端").fill("VITE v5");
+    const hits = async () => (await text(se.getByTestId("search-count"))).trim();
+    await se.waitForFunction(() => /\d\/\d/.test(document.querySelector('[data-testid="search-count"]')?.textContent ?? ""));
+    await se.locator("[data-term-tab]:not([data-term-tab=''])").first().click();
+    await sleep(se, 500);
+    ok((await hits()) === "无结果", `the other terminal is searched as well: ${await hits()}`);
+    await se.locator('[role="tab"][data-tab="terminal"]').click();
+    await sleep(se, 500);
+    ok(/\d\/\d/.test(await hits()), `and back: ${await hits()}`);
+
   });
 
 } finally {

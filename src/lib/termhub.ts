@@ -813,6 +813,16 @@ export function getHandle(id: string) {
   return handles.get(id);
 }
 
+/** Whether the search can use a regular expression (it is asked while one is being typed). The add-on compiles it in lower case when the case does not matter, which breaks some valid ones (`[Z-a]`). */
+export function validSearch(expr: string, caseSensitive: boolean): boolean {
+  try {
+    new RegExp(caseSensitive ? expr : expr.toLowerCase(), "g");
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 /** Everything the terminal shows as text (for "复制全部输出"). */
 export function allText(h: Handle): string {
   const b = h.term.buffer.active;
