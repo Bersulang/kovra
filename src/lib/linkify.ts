@@ -46,6 +46,17 @@ export function linkify(text: string): Piece[] {
   return out.length ? out : [{ text }];
 }
 
+/**
+ * The data file (YAML, JSON) that an error of the backend is about, with the line and column the parser gives:
+ * `解析 C:\x\projects\demo.yaml 失败：… at line 5 column 3`.
+ */
+export function fileInError(text: string): { file: string; line: number; col?: number } | null {
+  const file = /(?:[A-Za-z]:\\|\/)[^\r\n"“”<>|*?]*?\.(?:ya?ml|json)(?![\w.])/.exec(text)?.[0];
+  if (!file) return null;
+  const at = /\bline (\d+)(?:,? column (\d+))?/.exec(text);
+  return { file, line: at ? Number(at[1]) : 1, col: at?.[2] ? Number(at[2]) : undefined };
+}
+
 const isAbsolute = (p: string) => /^[A-Za-z]:[\\/]/.test(p) || p.startsWith("\\\\") || p.startsWith("/");
 
 /** Absolute path of a file named in a log line (relative ones are relative to the service's directory). */

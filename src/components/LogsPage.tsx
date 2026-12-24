@@ -239,6 +239,7 @@ export function LogsPage() {
           colors={colors}
           markers={markers}
           focusEntryId={focusEntryId}
+          onEntryFocused={() => setFocusEntryId(null)}
           onOpenService={(k) => openService(k, "terminal")}
           onFocusService={(k) => setSelected(new Set([k]))}
           testid="merged-log"

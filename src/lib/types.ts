@@ -714,6 +714,8 @@ export interface ShellInfo {
 export interface ShellList {
   shells: ShellInfo[];
   default: string | null;
+  /** the build number of Windows (what the terminals have to know about ConPTY); null elsewhere */
+  windows_build?: number | null;
 }
 
 export interface TermInfo {

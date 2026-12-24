@@ -1,5 +1,6 @@
 import { Check, ChevronDown, Search } from "lucide-react";
 import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
+import { isImeKey } from "../lib/keys";
 import { anchorOf, Popup } from "./popup";
 import { t } from "../lib/i18n";
 
@@ -163,6 +164,7 @@ function SelectList({
   };
 
   const onKey = (e: React.KeyboardEvent) => {
+    if (isImeKey(e.nativeEvent)) return;
     if (e.key === "ArrowDown") (e.preventDefault(), move(active + 1));
     else if (e.key === "ArrowUp") (e.preventDefault(), move(active - 1));
     else if (e.key === "Home" && !withSearch) (e.preventDefault(), move(0));

@@ -1,6 +1,7 @@
 import { Pencil } from "lucide-react";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { api } from "../lib/api";
+import { isImeKey, useEscape } from "../lib/keys";
 import { envPreview, validateBranchName, validateEnvName } from "../lib/project";
 import { singleExplain } from "../lib/status";
 import { useStore } from "../lib/store";
@@ -178,10 +179,10 @@ export function NewEnvDialog() {
                     <span className="w-28 shrink-0 truncate text-muted" title={p.repo}>
                       {p.repo}
                     </span>
-                    <Editable label={t("{repo} 的目录名", { repo: p.repo })} value={dir} onChange={(v) => setCustom((c) => ({ ...c, [p.repo]: { ...c[p.repo], dir: v } }))} invalid={badDir} />
+                    <Editable label={t("{repo} 的目录名", { repo: p.repo })} value={dir} typed={custom[p.repo]?.dir} onChange={(v) => setCustom((c) => ({ ...c, [p.repo]: { ...c[p.repo], dir: v } }))} invalid={badDir} />
                     <span className="text-muted">·</span>
                     <span className="text-muted">{t("分支§种类")}</span>
-                    <Editable label={t("{repo} 的分支名", { repo: p.repo })} value={branch} onChange={(v) => setCustom((c) => ({ ...c, [p.repo]: { ...c[p.repo], branch: v } }))} invalid={!!bad && !badDir} />
+                    <Editable label={t("{repo} 的分支名", { repo: p.repo })} value={branch} typed={custom[p.repo]?.branch} onChange={(v) => setCustom((c) => ({ ...c, [p.repo]: { ...c[p.repo], branch: v } }))} invalid={!!bad && !badDir} />
                     {tried && bad && <span className="basis-full pl-[7.5rem] text-[12px] text-err">{bad}</span>}
                   </li>
                 );
@@ -203,9 +204,17 @@ export function NewEnvDialog() {
   );
 }
 
-/** A name shown as text; a click turns it into an input (Enter or leaving it keeps the change). */
-function Editable({ label, value, onChange, invalid }: { label: string; value: string; onChange: (v: string) => void; invalid?: boolean }) {
+/**
+ * A name shown as text; a click turns it into an input (Enter or leaving it keeps the change, Esc takes it back). `typed` is what
+ * the user wrote instead of the rule's name (undefined: nothing, the name follows the rule).
+ */
+function Editable({ label, value, typed, onChange, invalid }: { label: string; value: string; typed?: string; onChange: (v: string | undefined) => void; invalid?: boolean }) {
   const [editing, setEditing] = useState(false);
+  const before = useRef(typed);
+  useEscape(() => {
+    onChange(before.current);
+    setEditing(false);
+  }, editing);
   if (editing)
     return (
       <input
@@ -216,7 +225,7 @@ function Editable({ label, value, onChange, invalid }: { label: string; value: s
         onBlur={() => setEditing(false)}
         onKeyDown={(e) => {
           e.stopPropagation();
-          if (e.key === "Enter" || e.key === "Escape") {
+          if (e.key === "Enter" && !isImeKey(e.nativeEvent)) {
             e.preventDefault();
             setEditing(false);
           }
@@ -225,7 +234,7 @@ function Editable({ label, value, onChange, invalid }: { label: string; value: s
       />
     );
   return (
-    <button type="button" aria-label={label} title={t("点击修改")} onClick={() => setEditing(true)} className={`group inline-flex max-w-[220px] items-center gap-1 rounded px-1 font-mono hover:bg-hover ${invalid ? "text-err" : ""}`}>
+    <button type="button" aria-label={label} title={t("点击修改")} onClick={() => ((before.current = typed), setEditing(true))} className={`group inline-flex max-w-[220px] items-center gap-1 rounded px-1 font-mono hover:bg-hover ${invalid ? "text-err" : ""}`}>
       <span className="truncate">{value || t("（空）")}</span>
       <Pencil size={10} className="shrink-0 text-faint opacity-0 group-hover:opacity-100" />
     </button>

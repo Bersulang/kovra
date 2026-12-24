@@ -6,7 +6,7 @@ import { openPush, updateProject } from "../lib/gitactions";
 import { runSync, useGitUi } from "../lib/gitstore";
 import { openStash } from "../lib/gitstashactions";
 import { keys } from "../lib/format";
-import { useEscape } from "../lib/keys";
+import { isImeKey, useEscape } from "../lib/keys";
 import { loadRecent, pushRecent, rank, saveRecent } from "../lib/palette";
 import { sourceRows } from "../lib/project";
 import { displayName, envTone, isActive, serviceTone, type DotTone } from "../lib/status";
@@ -257,7 +257,7 @@ export function CommandPalette() {
           value={q}
           onChange={(e) => (setQ(e.target.value), setAt(0))}
           onKeyDown={(e) => {
-            if (e.nativeEvent.isComposing) return;
+            if (isImeKey(e.nativeEvent)) return;
             if (e.key === "ArrowDown") (e.preventDefault(), setAt((i) => Math.min(i + 1, flat.length - 1)));
             else if (e.key === "ArrowUp") (e.preventDefault(), setAt((i) => Math.max(i - 1, 0)));
             else if (e.key === "Enter") (e.preventDefault(), run(flat[active]));
