@@ -830,17 +830,30 @@ pub fn file_diff(dir: &str, path: &str, from: Option<&str>) -> Result<FileDiff, 
     Ok(d)
 }
 
-/// Save a file of the worktree (the editable side of the diff).
-pub fn write_file(dir: &str, path: &str, content: &str) -> Result<(), String> {
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct WriteOutcome {
+    /// `ok`, or `changed`: the file on the disk is not the one the edit started from, nothing was written.
+    pub status: &'static str,
+}
+
+/// Save a file of the worktree (the editable side of the diff). `base`: the text the edit started from; a file that has another content
+/// by now is left alone.
+pub fn write_file(dir: &str, path: &str, content: &str, base: Option<&str>) -> Result<WriteOutcome, String> {
     let abs = safe_rel(dir, path)?;
     match std::fs::symlink_metadata(&abs) {
         Ok(m) if m.file_type().is_symlink() || m.is_dir() => return Err(trf!("{path} 不是普通文件，不能保存", "{path} isn't a regular file and can't be saved")),
         _ => {}
     }
+    if let Some(b) = base
+        && std::fs::read(&abs).ok().as_deref() != Some(b.as_bytes())
+    {
+        return Ok(WriteOutcome { status: "changed" });
+    }
     if let Some(parent) = abs.parent() {
         std::fs::create_dir_all(parent).map_err(|e| trf!("无法保存 {path}：{e}", "Couldn't save {path}: {e}"))?;
     }
-    std::fs::write(&abs, content.as_bytes()).map_err(|e| trf!("无法保存 {path}：{e}", "Couldn't save {path}: {e}"))
+    std::fs::write(&abs, content.as_bytes()).map_err(|e| trf!("无法保存 {path}：{e}", "Couldn't save {path}: {e}"))?;
+    Ok(WriteOutcome { status: "ok" })
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -1664,10 +1677,28 @@ u UU N... 100644 100644 100644 100644 a b c both.txt\0\
     fn write_file_saves_and_refuses_outside_paths() {
         let Some(t) = repo() else { return };
         let p = t.path();
-        write_file(&d(p), "sub/new.txt", "hi\r\nthere").unwrap();
+        write_file(&d(p), "sub/new.txt", "hi\r\nthere", None).unwrap();
         assert_eq!(std::fs::read(p.join("sub/new.txt")).unwrap(), b"hi\r\nthere");
-        assert!(write_file(&d(p), "../escape.txt", "x").is_err());
-        assert!(write_file(&d(p), ".git/hooks/x", "x").is_err());
+        assert!(write_file(&d(p), "../escape.txt", "x", None).is_err());
+        assert!(write_file(&d(p), ".git/hooks/x", "x", None).is_err());
+    }
+
+    #[test]
+    fn write_file_leaves_a_file_alone_that_changed_since_the_edit_started() {
+        let Some(t) = repo() else { return };
+        let p = t.path();
+        let dir = d(p);
+        std::fs::write(p.join("a.txt"), "one\r\n").unwrap();
+        assert_eq!(write_file(&dir, "a.txt", "two\r\n", Some("one\r\n")).unwrap().status, "ok");
+        // another program saved in the meantime (also: only the line ending, or the file is gone)
+        for other in [Some("theirs\r\n"), Some("two\n"), None] {
+            match other {
+                Some(o) => std::fs::write(p.join("a.txt"), o).unwrap(),
+                None => std::fs::remove_file(p.join("a.txt")).unwrap(),
+            }
+            assert_eq!(write_file(&dir, "a.txt", "mine\r\n", Some("two\r\n")).unwrap().status, "changed");
+            assert_eq!(std::fs::read_to_string(p.join("a.txt")).ok().as_deref(), other);
+        }
     }
 
     fn git_out(dir: &Path, args: &[&str]) -> String {

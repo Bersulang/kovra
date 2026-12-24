@@ -16,6 +16,7 @@ import type {
   GitPatchApplyOutcome,
   GitChangesOutcome,
   GitVersionsOutcome,
+  GitWriteOutcome,
   GitMessageEntry,
   BranchList,
   CloseChoice,
@@ -217,8 +218,8 @@ export const api = {
   gitStatus: (projectId: string, path: string, showIgnored = false) => call<GitStatus>("git_status", { projectId, path, showIgnored }),
   /** HEAD version and the worktree version of a file (of the old path for a rename). */
   gitFileDiff: (projectId: string, path: string, file: string, from?: string | null) => call<GitFileDiff>("git_file_diff", { projectId, path, file, from: from ?? null }),
-  /** Save the worktree side of a diff. */
-  gitWriteFile: (projectId: string, path: string, file: string, content: string) => call<null>("git_write_file", { projectId, path, file, content }),
+  /** Save the worktree side of a diff. `base`: the text the edit started from; a file with another content by now is left alone (`changed`). */
+  gitWriteFile: (projectId: string, path: string, file: string, content: string, base?: string | null) => call<GitWriteOutcome>("git_write_file", { projectId, path, file, content, base: base ?? null }),
   /** `repo/service` running in the directory: asked before an operation that changes its files. */
   gitRunning: (projectId: string, path: string) => call<string[]>("git_running", { projectId, path }),
   /** Roll files back to HEAD (the services of the directory restart around it). */

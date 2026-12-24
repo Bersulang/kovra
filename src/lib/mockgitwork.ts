@@ -9,7 +9,7 @@ import { applyPatch } from "diff";
 import { mockGitBranch, type BranchHooks } from "./mockgitbranch";
 import { isToolCmd, mockGitTools, rememberMessage } from "./mockgittools";
 import { isStashCmd, mockGitStash, seedConflicts, stashCount, stashRefDiff } from "./mockgitstash";
-import type { EventMap, GitChangeKind, GitCommitOutcome, GitCommitRequest, GitConsoleEntry, GitFileDiff, GitLastCommit, GitOpDetail, GitStatus, GitStatusEntry, GitSyncResult } from "./types";
+import type { EventMap, GitChangeKind, GitCommitOutcome, GitCommitRequest, GitConsoleEntry, GitFileDiff, GitLastCommit, GitOpDetail, GitStatus, GitStatusEntry, GitSyncResult, GitWriteOutcome } from "./types";
 import { ZE } from "./mockl";
 
 const q = new URLSearchParams(typeof window !== "undefined" ? window.location.search : "");
@@ -466,9 +466,10 @@ export async function mockGitWork(cmd: string, ctx: GitWorkCtx, a: Record<string
     case "git_write_file": {
       const x = w.files[a.file as string];
       if (!x) throw ZE(`找不到文件：${a.file}`, `File not found: ${a.file}`);
+      if (a.base != null && x.wt !== a.base) return { status: "changed" } satisfies GitWriteOutcome;
       x.wt = a.content as string;
       logCmd(ctx.path, ZE(`（保存 ${a.file}）`, `(save ${a.file})`), "", { read: true });
-      return null;
+      return { status: "ok" } satisfies GitWriteOutcome;
     }
     case "git_running":
       return ctx.running();

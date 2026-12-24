@@ -827,7 +827,7 @@ fn resolve_one(dir: &str, u: &Unmerged, item: &ResolveItem) -> Result<(), String
         }
         "content" => {
             let Some(text) = &item.content else { return Err(tr!("没有合并结果的内容", "The merge result has no content").into()) };
-            write_file(dir, path, text)?;
+            write_file(dir, path, text, None)?;
             write_ok(dir, &["add", "--", &spec], None)?;
         }
         other => return Err(trf!("未知的操作：{other}", "Unknown operation: {other}")),

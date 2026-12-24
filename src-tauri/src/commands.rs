@@ -665,9 +665,9 @@ pub async fn git_file_diff(state: State<'_, AppState>, project_id: String, path:
 }
 
 #[tauri::command]
-pub async fn git_write_file(state: State<'_, AppState>, project_id: String, path: String, file: String, content: String) -> CmdResult<()> {
+pub async fn git_write_file(state: State<'_, AppState>, project_id: String, path: String, file: String, content: String, base: Option<String>) -> CmdResult<crate::gitops::WriteOutcome> {
     let dir = git_target(&state, &project_id, &path).await?;
-    blocking(move || crate::gitops::write_file(&dir, &file, &content)).await
+    blocking(move || crate::gitops::write_file(&dir, &file, &content, base.as_deref())).await
 }
 
 /// `repo/service` of the services running in the directory (asked before an operation that changes its files).

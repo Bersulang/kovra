@@ -4151,10 +4151,21 @@ try {
     await dd.getByRole("button", { name: "继续编辑" }).click();
     await pg.waitForTimeout(200);
     ok((await pg.getByTestId("diff-editor").count()) === 1 && (await pg.evaluate(() => document.activeElement?.tagName === "TEXTAREA")), "Esc with unsaved text asks; 继续编辑 stays in the editor, in the text");
+    // another program saves the file meanwhile: nothing is written over it, and the text stays in the editor
+    await pg.evaluate(() => window.__mockGitWrite("src/views/Order.vue", "written elsewhere\n"));
+    await pg.keyboard.press("Control+s");
+    await pg.waitForTimeout(500);
+    ok(/Order\.vue 在编辑期间被别的程序改过，没有保存/.test(await toastText(pg)) && (await pg.getByTestId("diff-editor").locator("textarea").inputValue()) === "changed", "saving a file that changed on the disk since the edit started: refused, the text is still there");
     await pg.keyboard.press("Escape");
     await dlg(pg, "放弃未保存的修改？").getByRole("button", { name: "放弃修改" }).click();
     await pg.getByTestId("diff-side").waitFor();
     ok(true, "放弃修改 leaves it");
+    // the same while 「还原这一块？」 is open: nothing is reverted and the diff shows the new content
+    await pg.evaluate(() => window.__mockGitWrite("src/views/Order.vue", "written elsewhere again\n"));
+    await pg.getByTestId("hunk-revert").first().click({ force: true });
+    await dlg(pg, "还原这一块？").getByRole("button", { name: "还原" }).click();
+    await pg.waitForTimeout(500);
+    ok(/这一块没有还原/.test(await toastText(pg)) && /written elsewhere again/.test(await text(pg.getByTestId("diff-right"))), "还原这一块 on a file that changed meanwhile: refused, the diff is read again");
   });
 
   // new, deleted, binary, large, mode, line endings, rename, conflict

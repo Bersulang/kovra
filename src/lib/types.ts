@@ -1676,6 +1676,11 @@ export interface GitChangesOutcome {
   method: string;
 }
 
+export interface GitWriteOutcome {
+  /** `changed`: the file on the disk is not the one the edit started from, nothing was written */
+  status: "ok" | "changed";
+}
+
 export interface GitVersionsOutcome {
   restored: number;
   were_dirty: string[];
