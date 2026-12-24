@@ -6,7 +6,7 @@ use super::views::{select_lines, EnvView, LogLineView, ProjectView, ServiceView}
 use crate::external::ExternalBlock;
 use crate::model::{Project, ServiceStatus};
 use crate::process::logbuf::LOG_CAP;
-use crate::store::Store;
+use crate::store::{ProjectList, Store, UnreadableProject};
 use crate::supervisor::{Conflict, EnvironmentInfo, EnvironmentsView, ServiceInfo, Supervisor};
 use serde_json::{json, Map, Value};
 use std::collections::HashMap;
@@ -218,20 +218,31 @@ fn miss(m: Miss) -> ApiError {
     }
 }
 
-async fn list_projects(ctx: &Ctx) -> Result<Vec<Project>, ApiError> {
+async fn list_projects(ctx: &Ctx) -> Result<ProjectList, ApiError> {
     let store = ctx.store.clone();
-    tokio::task::spawn_blocking(move || store.list_projects())
+    tokio::task::spawn_blocking(move || store.read_projects())
         .await
         .map_err(|e| ApiError::new("internal", trf!("内部错误：{e}", "Internal error: {e}")))?
         .map_err(failed)
 }
 
-async fn views(ctx: &Ctx, projects: &[Project]) -> Result<Vec<EnvironmentsView>, ApiError> {
-    let mut out = Vec::with_capacity(projects.len());
-    for p in projects {
-        out.push(ctx.supervisor.get_environments(&p.id).await.map_err(failed)?);
+/// The projects that can be used, each with its environments. One that cannot be planned joins the unreadable ones: it must not take
+/// the others with it.
+async fn views(ctx: &Ctx, list: ProjectList) -> (Vec<Project>, Vec<EnvironmentsView>, Vec<UnreadableProject>) {
+    let (mut projects, mut out, mut unreadable) = (vec![], vec![], list.unreadable);
+    for p in list.projects {
+        match ctx.supervisor.get_environments(&p.id).await {
+            Ok(v) => {
+                projects.push(p);
+                out.push(v);
+            }
+            Err(error) => {
+                let path = ctx.store.project_path(&p.id).map(|f| f.to_string_lossy().into_owned()).unwrap_or_default();
+                unreadable.push(UnreadableProject { id: p.id, name: p.name, path, error });
+            }
+        }
     }
-    Ok(out)
+    (projects, out, unreadable)
 }
 
 fn project_view(p: &Project) -> ProjectView {
@@ -245,10 +256,18 @@ fn named_envs(view: &EnvironmentsView, label: impl Fn(&EnvironmentInfo) -> Strin
 /// The environment the scope params name (`cli/PROTOCOL.md`, *Scope*).
 async fn resolve(ctx: &Ctx, p: &Params<'_>) -> Result<Scope, ApiError> {
     let (project, env, cwd) = (p.str("project")?, p.str("env")?, p.str("cwd")?);
-    let projects = list_projects(ctx).await?;
+    let list = list_projects(ctx).await?;
     if let Some(q) = project {
+        let projects = &list.projects;
         let named: Vec<Named> = projects.iter().map(|p| Named { id: p.id.clone(), name: p.name.clone(), label: p.id.clone() }).collect();
-        let pr = &projects[scope::pick_named(&named, q, Kind::Project).map_err(miss)?];
+        let i = scope::pick_named(&named, q, Kind::Project).map_err(|m| {
+            let bad = list.unreadable.iter().find(|u| u.id.to_lowercase() == q.to_lowercase() || u.name.to_lowercase() == q.to_lowercase());
+            match (&m, bad) {
+                (Miss::NotFound { .. }, Some(u)) => failed(trf!("项目“{q}”的文件读不出来：{}", "The file of the project “{q}” can't be read: {}", u.error)),
+                _ => miss(m),
+            }
+        })?;
+        let pr = &projects[i];
         let view = ctx.supervisor.get_environments(&pr.id).await.map_err(failed)?;
         let i = match env {
             Some(e) => scope::pick_named(&named_envs(&view, |e| e.id.clone()), e, Kind::Environment).map_err(miss)?,
@@ -259,7 +278,7 @@ async fn resolve(ctx: &Ctx, p: &Params<'_>) -> Result<Scope, ApiError> {
         let env = view.environments.into_iter().nth(i).ok_or_else(|| ApiError::new("internal", tr!("内部错误：环境下标越界。", "Internal error: environment index out of range.")))?;
         return Ok(Scope { project: project_view(pr), env });
     }
-    let all = views(ctx, &projects).await?;
+    let (projects, all, unreadable) = views(ctx, list).await;
     let (pi, ei) = if let Some(q) = env {
         // every project's environments, listed as `project/env`
         let mut named = vec![];
@@ -283,16 +302,27 @@ async fn resolve(ctx: &Ctx, p: &Params<'_>) -> Result<Scope, ApiError> {
                 let candidates: Vec<String> = hits.iter().map(|&(pi, ei)| format!("{}/{}", projects[pi].id, all[pi].environments[ei].id)).collect();
                 return Err(miss(Miss::Ambiguous { kind: Kind::Environment, name: cwd.unwrap_or_default().to_string(), candidates }));
             }
-            CwdMatch::None => {
-                let message = match cwd {
+            nowhere @ (CwdMatch::None | CwdMatch::Hidden(..)) => {
+                let hidden = if let CwdMatch::Hidden(pi, h) = nowhere { Some((&projects[pi], &all[pi].hidden[h])) } else { None };
+                let mut message = match cwd {
+                    Some(c) if let Some((p, h)) = hidden => trf!(
+                        "“{c}”属于项目“{}”里已隐藏的环境“{}”，隐藏的环境不能这样操作。请先在 Kovra 的项目设置里重新显示它，或指定另一个环境。",
+                        "“{c}” belongs to the environment “{1}” of the project “{0}”, which is hidden, and a hidden environment can't be used. Show it again in the project settings of Kovra, or name another environment.",
+                        p.name, h.name
+                    ),
                     Some(c) => trf!(
                         "“{c}”不在任何环境的工作目录里。请在某个环境的目录里运行，或指定项目和环境。",
                         "“{c}” is in no environment's worktree. Run it inside an environment's folder, or name the project and the environment."
                     ),
                     None => tr!("没有指定项目或环境，也没有给出当前目录。", "No project or environment was named, and no current folder was given.").to_string(),
                 };
+                if !unreadable.is_empty() && hidden.is_none() {
+                    let names: Vec<&str> = unreadable.iter().map(|u| u.name.as_str()).collect();
+                    message.push_str(&trf!("（这些项目的文件读不出来，没有查找：{}）", " (These projects weren't searched, because their files can't be read: {}.)", names.join(", ")));
+                }
                 let list: Vec<Value> = projects.iter().map(|p| json!({ "id": p.id, "name": p.name })).collect();
-                return Err(ApiError::new("no_environment", message).with(json!({ "cwd": cwd, "projects": list })));
+                let hidden = hidden.map(|(p, h)| json!({ "project": p.id, "id": h.id, "name": h.name }));
+                return Err(ApiError::new("no_environment", message).with(json!({ "cwd": cwd, "projects": list, "hidden": hidden, "unreadable": unreadable })));
             }
         }
     };
@@ -341,8 +371,7 @@ fn ping(ctx: &Ctx) -> Value {
 }
 
 async fn projects(ctx: &Ctx) -> Result<Value, ApiError> {
-    let projects = list_projects(ctx).await?;
-    let all = views(ctx, &projects).await?;
+    let (projects, all, unreadable) = views(ctx, list_projects(ctx).await?).await;
     let list: Vec<Value> = projects
         .iter()
         .zip(&all)
@@ -362,7 +391,7 @@ async fn projects(ctx: &Ctx) -> Result<Value, ApiError> {
             json!({ "id": p.id, "name": p.name, "environments": envs })
         })
         .collect();
-    Ok(json!({ "projects": list }))
+    Ok(json!({ "projects": list, "unreadable": unreadable }))
 }
 
 async fn status(ctx: &Ctx, p: &Params<'_>) -> Result<Value, ApiError> {
@@ -580,14 +609,67 @@ mod tests {
     async fn without_projects_nothing_resolves() {
         let d = tempfile::tempdir().unwrap();
         let c = ctx(d.path());
-        assert_eq!(handle(&c, req("projects", json!({}))).await["result"], json!({ "projects": [] }));
+        assert_eq!(handle(&c, req("projects", json!({}))).await["result"], json!({ "projects": [], "unreadable": [] }));
         let r = handle(&c, req("status", json!({ "cwd": "C:\\nowhere", "unknown": 1 }))).await;
         assert_eq!(code(&r), "no_environment");
-        assert_eq!(r["error"]["details"], json!({ "cwd": "C:\\nowhere", "projects": [] }));
+        assert_eq!(r["error"]["details"], json!({ "cwd": "C:\\nowhere", "projects": [], "hidden": null, "unreadable": [] }));
         let r = handle(&c, req("status", json!({}))).await;
         assert_eq!(r["error"]["details"]["cwd"], Value::Null);
         let r = handle(&c, req("status", json!({ "project": "shop" }))).await;
         assert_eq!(code(&r), "not_found");
         assert_eq!(r["error"]["details"], json!({ "kind": "project", "name": "shop", "candidates": [] }));
+    }
+
+    #[tokio::test]
+    async fn an_unreadable_project_file_does_not_hide_the_others() {
+        let d = tempfile::tempdir().unwrap();
+        let c = ctx(&d.path().join("home"));
+        let repo = d.path().join("shop");
+        std::fs::create_dir_all(&repo).unwrap();
+        let ok = crate::git::git_command().args(["init", "-q"]).current_dir(&repo).output().is_ok_and(|o| o.status.success());
+        assert!(ok);
+        let path = std::fs::canonicalize(&repo).unwrap().to_string_lossy().trim_start_matches(r"\\?\").to_string();
+        let def = crate::model::ServiceDef::custom("node x.js");
+        let repos = vec![crate::model::Repo { name: "shop".into(), path: path.clone(), services: [("s".to_string(), def)].into() }];
+        c.store.save_project(Project { id: "shop".into(), name: "Shop".into(), repos, ..Default::default() }).unwrap();
+        std::fs::write(d.path().join("home/projects/blog.yaml"), "name: My Blog\nrepos: [\n").unwrap();
+        let r = handle(&c, req("projects", json!({}))).await;
+        assert_eq!(r["result"]["projects"][0]["id"], "shop");
+        let bad = &r["result"]["unreadable"][0];
+        assert_eq!((bad["id"].as_str(), bad["name"].as_str()), (Some("blog"), Some("My Blog")));
+        assert!(bad["path"].as_str().unwrap().ends_with("blog.yaml") && !bad["error"].as_str().unwrap().is_empty());
+        assert_eq!(handle(&c, req("status", json!({ "cwd": path }))).await["ok"], true, "the readable one works");
+        let r = handle(&c, req("status", json!({ "project": "my blog" }))).await;
+        assert_eq!(code(&r), "failed");
+        assert!(r["error"]["message"].as_str().unwrap().contains("blog.yaml"));
+        let r = handle(&c, req("status", json!({ "cwd": d.path().to_string_lossy() }))).await;
+        assert_eq!(code(&r), "no_environment");
+        assert!(r["error"]["message"].as_str().unwrap().contains("My Blog"), "it may be there: {r}");
+    }
+
+    #[tokio::test]
+    async fn every_scoped_method_refuses_the_folder_of_a_hidden_environment() {
+        let d = tempfile::tempdir().unwrap();
+        let c = ctx(&d.path().join("home"));
+        let root = std::path::PathBuf::from(std::fs::canonicalize(d.path()).unwrap().to_string_lossy().trim_start_matches(r"\\?\"));
+        let repo = root.join("shop");
+        std::fs::create_dir_all(&repo).unwrap();
+        let git = |args: &[&str]| assert!(crate::git::git_command().args(["-c", "user.name=t", "-c", "user.email=t@t"]).args(args).current_dir(&repo).output().unwrap().status.success(), "{args:?}");
+        git(&["init", "-q"]);
+        git(&["commit", "-q", "--allow-empty", "-m", "i"]);
+        git(&["worktree", "add", "-q", "-b", "old", ".wt/old"]);
+        let def = crate::model::ServiceDef::custom("node x.js");
+        let repos = vec![crate::model::Repo { name: "shop".into(), path: repo.to_string_lossy().into(), services: [("s".to_string(), def)].into() }];
+        c.store.save_project(Project { id: "shop".into(), name: "Shop".into(), repos, ..Default::default() }).unwrap();
+        let cwd = repo.join(".wt/old").to_string_lossy().into_owned();
+        assert_eq!(handle(&c, req("status", json!({ "cwd": cwd }))).await["result"]["environment"]["id"], "old");
+        c.supervisor.hide_env("shop", "old").await.unwrap();
+        for m in ["status", "start", "restart", "stop", "wait", "logs", "env"] {
+            let r = handle(&c, req(m, json!({ "cwd": cwd }))).await;
+            assert_eq!(code(&r), "no_environment", "{m}: {r}");
+            assert_eq!(r["error"]["details"]["hidden"], json!({ "project": "shop", "id": "old", "name": "old" }));
+            assert!(r["error"]["message"].as_str().unwrap().contains("old"));
+        }
+        assert_eq!(handle(&c, req("status", json!({ "cwd": repo.to_string_lossy() }))).await["result"]["environment"]["id"], "main");
     }
 }

@@ -1,4 +1,4 @@
-import { Check, ChevronDown, FolderPlus, PanelLeft, Plus, Search, SquarePen } from "lucide-react";
+import { ChevronDown, PanelLeft, Plus, Search } from "lucide-react";
 import { useEffect, useState } from "react";
 import { useTermFocus } from "../lib/hooks";
 import { keys } from "../lib/format";
@@ -9,7 +9,15 @@ import { Button } from "./Button";
 import { LogoTile } from "./Logo";
 import { MenuButton } from "./Menu";
 import { peekEnter, peekLeave } from "./SidebarDock";
+import { useProjectItems } from "./Unreadable";
 import { t } from "../lib/i18n";
+
+/** The open project (also one whose file cannot be read), its name, and whether there are any projects. */
+function useOpenProject() {
+  const { projects, unreadable, projectId } = useStore();
+  const project = projects.find((p) => p.id === projectId);
+  return { project, name: (project ?? unreadable.find((u) => u.id === projectId))?.name ?? t("项目"), has: projects.length + unreadable.length > 0 };
+}
 
 /** Mouse down on empty bar space drags the window, a double click maximises / restores it (buttons and fields are left alone). */
 export function dragProps() {
@@ -68,23 +76,13 @@ export function TitleBar() {
  * "sidebar"`, like ChatGPT / Codex) and moves to the toolbar only while the sidebar is folded away.
  */
 export function ProjectMenu({ mac, place = "toolbar" }: { mac?: boolean; place?: "toolbar" | "sidebar" }) {
-  const { projects, projectId, selectProject, setAddProject, setProjectSettings } = useStore();
-  const project = projects.find((p) => p.id === projectId);
+  const { project, name } = useOpenProject();
+  const items = useProjectItems();
   return (
     <MenuButton
       label={t("切换项目")}
       align="start"
-      items={[
-        ...projects.map((p) => ({
-          id: `p-${p.id}`,
-          label: p.name,
-          icon: p.id === projectId ? <Check size={14} /> : undefined,
-          onSelect: () => (p.id === projectId ? undefined : void selectProject(p.id)),
-        })),
-        { separator: true },
-        { id: "project-settings", label: t("项目设置"), icon: <SquarePen size={14} />, onSelect: () => setProjectSettings(true) },
-        { id: "add-project", label: t("添加项目"), icon: <FolderPlus size={14} />, onSelect: () => setAddProject(true) },
-      ]}
+      items={items}
       className={
         !mac
           ? "flex h-7 max-w-[220px] shrink-0 items-center gap-2 rounded-md px-1.5 text-left hover:bg-hover"
@@ -95,7 +93,7 @@ export function ProjectMenu({ mac, place = "toolbar" }: { mac?: boolean; place?:
     >
       <LogoTile size={mac ? (place === "sidebar" ? 22 : 20) : 18} />
       <span className={`min-w-0 truncate font-semibold ${mac ? "text-[15px] tracking-[-0.01em]" : "text-[13px]"}`} data-testid="project-name">
-        {project?.name ?? t("项目")}
+        {name}
       </span>
       <span className="sr-only">{project ? t("{reposCount} 个仓库", { reposCount: project.repos.length }) : ""}</span>
       <ChevronDown size={13} className="shrink-0 text-faint" />
@@ -130,8 +128,8 @@ export function SidebarToggle({ className }: { className: string }) {
  * are glass capsules on the right (where a Mac toolbar puts search).
  */
 function MacTitleBar() {
-  const { projects, setPaletteOpen, setNewEnv, sidebarHidden } = useStore();
-  const has = projects.length > 0;
+  const { setPaletteOpen, setNewEnv, sidebarHidden } = useStore();
+  const { has } = useOpenProject();
   // with the sidebar folded away the row starts under the traffic lights and the toggle (MacChrome): it leaves room for both
   const left = !has ? "var(--mac-lights-end)" : sidebarHidden ? "var(--mac-chrome-end)" : "14px";
   return (
@@ -176,7 +174,7 @@ function MacTitleBar() {
  * to hit. The strip drags the window like a title bar.
  */
 export function MacChrome() {
-  const has = useStore((s) => s.projects.length > 0);
+  const { has } = useOpenProject();
   return (
     <div data-testid="mac-chrome" className="fixed left-0 top-0 z-[35] flex select-none items-center" style={{ height: "var(--mac-toolbar)", paddingLeft: "var(--mac-lights-end)" }} {...dragProps()}>
       {has && <SidebarToggle className="mac-icon-btn" />}
@@ -185,8 +183,9 @@ export function MacChrome() {
 }
 
 function WinTitleBar() {
-  const { projects, projectId, selectProject, setAddProject, setProjectSettings, setPaletteOpen, setNewEnv, sidebarHidden, setSidebarHidden } = useStore();
-  const project = projects.find((p) => p.id === projectId);
+  const { setPaletteOpen, setNewEnv, sidebarHidden, setSidebarHidden } = useStore();
+  const { project, name, has } = useOpenProject();
+  const items = useProjectItems();
   const inTerm = useTermFocus();
   // Alt+Space opens the system menu of the window (a window without a native frame has none of its own)
   useEffect(() => {
@@ -200,7 +199,6 @@ function WinTitleBar() {
     window.addEventListener("keydown", f);
     return () => window.removeEventListener("keydown", f);
   }, []);
-  const has = projects.length > 0;
   return (
     <div role="banner" data-testid="titlebar" className="flex h-10 shrink-0 select-none items-center gap-1 pl-1.5" {...dragProps()}>
       {has && (
@@ -223,22 +221,12 @@ function WinTitleBar() {
         <MenuButton
           label={t("切换项目")}
           align="start"
-          items={[
-            ...projects.map((p) => ({
-              id: `p-${p.id}`,
-              label: p.name,
-              icon: p.id === projectId ? <Check size={14} /> : undefined,
-              onSelect: () => (p.id === projectId ? undefined : void selectProject(p.id)),
-            })),
-            { separator: true },
-            { id: "project-settings", label: t("项目设置"), icon: <SquarePen size={14} />, onSelect: () => setProjectSettings(true) },
-            { id: "add-project", label: t("添加项目"), icon: <FolderPlus size={14} />, onSelect: () => setAddProject(true) },
-          ]}
+          items={items}
           className="flex h-7 max-w-[220px] shrink-0 items-center gap-2 rounded-md px-1.5 text-left hover:bg-hover"
         >
           <LogoTile size={18} />
           <span className="min-w-0 truncate text-[13px] font-semibold" data-testid="project-name">
-            {project?.name ?? t("项目")}
+            {name}
           </span>
           <span className="sr-only">{project ? t("{reposCount} 个仓库", { reposCount: project.repos.length }) : ""}</span>
           <ChevronDown size={13} className="shrink-0 text-faint" />

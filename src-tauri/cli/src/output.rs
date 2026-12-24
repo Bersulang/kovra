@@ -274,8 +274,8 @@ pub fn changed(result: &Value, selector: Option<&str>, lang: Lang) -> String {
 
 /// `projects`: every project, its environments with their status, and their worktrees.
 pub fn projects(result: &Value, lang: Lang) -> String {
-    let projects = arr(result, "projects");
-    if projects.is_empty() {
+    let (projects, unreadable) = (arr(result, "projects"), arr(result, "unreadable"));
+    if projects.is_empty() && unreadable.is_empty() {
         return lang.t("还没有项目。在 Kovra 里添加一个。", "No projects yet. Add one in Kovra.").to_string();
     }
     let mut out = Vec::new();
@@ -311,6 +311,12 @@ pub fn projects(result: &Value, lang: Lang) -> String {
                 .collect();
             out.extend(align(&wt, "    "));
         }
+    }
+    for u in unreadable {
+        let (name, id) = (s(u, "name").unwrap_or("?"), s(u, "id").unwrap_or("?"));
+        let label = if name == id { name.to_string() } else { format!("{name}  [{id}]") };
+        out.push(format!("{label}  {}", lang.t("（项目文件读不出来）", "(the project file can't be read)")));
+        out.extend(s(u, "error").filter(|e| !e.is_empty()).map(|e| format!("  {e}")));
     }
     out.join("\n")
 }

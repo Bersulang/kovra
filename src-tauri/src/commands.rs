@@ -11,7 +11,7 @@ use crate::launchers::{self, Ctx, LauncherInfo};
 use crate::model::{Project, ProjectSettings, Repo, ServiceDef, Settings};
 use crate::process::logbuf::{self, DiskLogContent, DiskLogFile, LogLine};
 use crate::supervisor::ServiceTerm;
-use crate::store::Store;
+use crate::store::{ProjectList, Store};
 use crate::supervisor::{EnvironmentsView, RunningSummary, StartEnvResult, Supervisor};
 use tauri::{AppHandle, Emitter, Manager, State};
 
@@ -91,9 +91,9 @@ async fn blocking<T: Send + 'static>(f: impl FnOnce() -> CmdResult<T> + Send + '
 // ---- projects ----
 
 #[tauri::command]
-pub async fn list_projects(state: State<'_, AppState>) -> CmdResult<Vec<Project>> {
+pub async fn list_projects(state: State<'_, AppState>) -> CmdResult<ProjectList> {
     let store = state.store.clone();
-    blocking(move || store.list_projects()).await
+    blocking(move || store.read_projects()).await
 }
 
 #[tauri::command]
@@ -260,7 +260,7 @@ pub async fn new_env_form(state: State<'_, AppState>, project_id: String) -> Cmd
 }
 
 #[tauri::command]
-pub async fn create_env(state: State<'_, AppState>, project_id: String, name: String, repos: Vec<NewEnvRepo>) -> CmdResult<String> {
+pub async fn create_env(state: State<'_, AppState>, project_id: String, name: String, repos: Vec<NewEnvRepo>) -> CmdResult<envops::CreatedEnv> {
     state.supervisor.create_env(&project_id, &name, repos).await
 }
 
@@ -523,6 +523,12 @@ pub fn get_settings(state: State<'_, AppState>) -> CmdResult<Settings> {
     state.store.load_settings()
 }
 
+/// What was wrong with the settings file, once (the settings that could not be read have their defaults).
+#[tauri::command]
+pub fn settings_notice(state: State<'_, AppState>) -> Option<String> {
+    state.store.take_settings_notice()
+}
+
 #[tauri::command]
 pub fn save_settings(app: tauri::AppHandle, state: State<'_, AppState>, settings: Settings) -> CmdResult<()> {
     state.store.save_settings(&settings)?;
@@ -588,6 +594,7 @@ pub async fn create_terminal(
     rows: u16,
 ) -> CmdResult<crate::terminals::TermInfo> {
     let eff = state.supervisor.get_effective_config(&project_id, &env).await?;
+    state.supervisor.refuse_while_deleting(&crate::envs::service_key(&project_id, &env, &service))?;
     let (cwd, vars) = crate::terminals::terminal_context(&eff, &service).ok_or_else(|| trf!("环境里没有服务 {service}", "No service {service} in the environment"))?;
     let shells = crate::shells::detect();
     let chosen = shell.or_else(|| state.store.load_settings().ok().and_then(|s| s.default_shell));
@@ -811,7 +818,7 @@ pub async fn git_checkout(state: State<'_, AppState>, project_id: String, path: 
 #[tauri::command]
 pub async fn git_branch_rename(state: State<'_, AppState>, project_id: String, path: String, old: String, new: String) -> CmdResult<bool> {
     let dir = git_target(&state, &project_id, &path).await?;
-    let r = state.supervisor.locked(move || crate::gitbranch::rename(&dir, &old, &new)).await?;
+    let r = state.supervisor.locked(&project_id, move || crate::gitbranch::rename(&dir, &old, &new)).await?;
     state.supervisor.emit_envs_changed(&project_id);
     r
 }
@@ -819,7 +826,7 @@ pub async fn git_branch_rename(state: State<'_, AppState>, project_id: String, p
 #[tauri::command]
 pub async fn git_branch_delete(state: State<'_, AppState>, project_id: String, path: String, name: String, force: bool) -> CmdResult<crate::gitbranch::DeleteOutcome> {
     let dir = git_target(&state, &project_id, &path).await?;
-    let r = state.supervisor.locked(move || crate::gitbranch::delete_local(&dir, &name, force)).await?;
+    let r = state.supervisor.locked(&project_id, move || crate::gitbranch::delete_local(&dir, &name, force)).await?;
     state.supervisor.emit_envs_changed(&project_id);
     r
 }
@@ -827,7 +834,7 @@ pub async fn git_branch_delete(state: State<'_, AppState>, project_id: String, p
 #[tauri::command]
 pub async fn git_branch_restore(state: State<'_, AppState>, project_id: String, path: String, name: String, sha: String) -> CmdResult<()> {
     let dir = git_target(&state, &project_id, &path).await?;
-    let r = state.supervisor.locked(move || crate::gitbranch::restore(&dir, &name, &sha)).await?;
+    let r = state.supervisor.locked(&project_id, move || crate::gitbranch::restore(&dir, &name, &sha)).await?;
     state.supervisor.emit_envs_changed(&project_id);
     r
 }

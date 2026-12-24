@@ -64,6 +64,25 @@ export interface ProjectSettings {
   base_branches: Record<string, string>;
 }
 
+/** A project file that cannot be read (a typo, another encoding): the other projects work. */
+export interface UnreadableProject {
+  id: string;
+  name: string;
+  path: string;
+  error: string;
+}
+
+export interface ProjectList {
+  projects: Project[];
+  unreadable: UnreadableProject[];
+}
+
+/** A new environment; `warnings`: worktrees that are there although something went wrong (their `post-checkout` hook). */
+export interface CreatedEnv {
+  id: string;
+  warnings: string[];
+}
+
 export interface Project {
   id: string;
   name: string;
@@ -223,6 +242,8 @@ export interface MemberInfo {
   /** worktree assigned to the environment; null = the repository is not in this environment */
   worktree: string | null;
   branch: string | null;
+  /** its worktree was deleted, but files in this folder could not be removed; deleting the environment again tries once more */
+  leftover?: string | null;
   /** single-instance services of this worktree: they only run in the main environment and are not listed here */
   single_omitted: SingleOmitted[];
   /** Kovra is switching the branch of this directory right now */

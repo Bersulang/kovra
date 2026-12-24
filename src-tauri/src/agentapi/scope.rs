@@ -1,7 +1,7 @@
 //! Which project, environment and service a request means: pure functions over what the store and the supervisor list,
 //! so that every rule of the contract (`cli/PROTOCOL.md`, *Scope*) is tested without a running app.
 
-use crate::paths::norm_path_with;
+use crate::paths::{dir_key, norm_path_with};
 use crate::supervisor::EnvironmentsView;
 use serde::Serialize;
 
@@ -97,25 +97,32 @@ pub fn containment(root: &str, cwd: &str, case_insensitive: bool) -> Option<usiz
     (c == r || c.starts_with(&format!("{base}/"))).then_some(base.len())
 }
 
-/// A member worktree of an environment: `project` and `env` index the views it was taken from.
+/// An environment of the views: `project` is the index of its view.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum EnvRef {
+    /// Index into the view's `environments`.
+    Shown { project: usize, env: usize },
+    /// Index into the view's `hidden`.
+    Hidden { project: usize, env: usize },
+}
+
+/// A member worktree of an environment.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Worktree {
-    pub project: usize,
-    pub env: usize,
+    pub env: EnvRef,
     pub path: String,
 }
 
-/// Every member worktree of the listed environments, one view per project. Hidden environments are left out.
+/// Every member worktree of the listed environments, one view per project, hidden ones included: a folder inside a hidden environment
+/// must not be taken for part of the environment around it.
 pub fn worktrees(views: &[&EnvironmentsView]) -> Vec<Worktree> {
     let mut out = vec![];
-    for (p, v) in views.iter().enumerate() {
-        for (e, env) in v.environments.iter().enumerate() {
-            if v.hidden.iter().any(|h| h.id == env.id) {
-                continue;
-            }
-            for path in env.members.iter().filter_map(|m| m.worktree.clone()) {
-                out.push(Worktree { project: p, env: e, path });
-            }
+    for (project, v) in views.iter().enumerate() {
+        for (env, e) in v.environments.iter().enumerate() {
+            out.extend(e.members.iter().filter_map(|m| m.worktree.clone()).map(|path| Worktree { env: EnvRef::Shown { project, env }, path }));
+        }
+        for (env, h) in v.hidden.iter().enumerate() {
+            out.extend(h.worktrees.iter().cloned().map(|path| Worktree { env: EnvRef::Hidden { project, env }, path }));
         }
     }
     out
@@ -128,14 +135,26 @@ pub enum CwdMatch {
     One(usize, usize),
     /// Several environments have the deepest worktree that contains `cwd` (a directory assigned to two of them).
     Several(Vec<(usize, usize)>),
+    /// The deepest worktree belongs to a hidden environment: `(project, index into its view's hidden)`.
+    Hidden(usize, usize),
 }
 
-/// The environment whose member worktree contains `cwd`; with nested worktrees the deepest one.
+/// The environment whose member worktree contains `cwd`; with nested worktrees the deepest one. A path can be written in more than
+/// one way (a junction, a symbolic link): only when the text says nothing, the real folders are compared.
 pub fn env_by_cwd(worktrees: &[Worktree], cwd: &str, case_insensitive: bool) -> CwdMatch {
+    let found = deepest(worktrees, &|root| containment(root, cwd, case_insensitive));
+    if found != CwdMatch::None {
+        return found;
+    }
+    let real = dir_key(cwd);
+    deepest(worktrees, &|root| containment(&dir_key(root), &real, case_insensitive))
+}
+
+fn deepest(worktrees: &[Worktree], depth_of: &dyn Fn(&str) -> Option<usize>) -> CwdMatch {
     let mut best: Option<usize> = None;
-    let mut hits: Vec<(usize, usize)> = vec![];
+    let mut hits: Vec<EnvRef> = vec![];
     for w in worktrees {
-        let Some(depth) = containment(&w.path, cwd, case_insensitive) else { continue };
+        let Some(depth) = depth_of(&w.path) else { continue };
         match best {
             Some(b) if depth < b => continue,
             Some(b) if depth == b => {}
@@ -144,14 +163,16 @@ pub fn env_by_cwd(worktrees: &[Worktree], cwd: &str, case_insensitive: bool) -> 
                 hits.clear();
             }
         }
-        if !hits.contains(&(w.project, w.env)) {
-            hits.push((w.project, w.env));
+        if !hits.contains(&w.env) {
+            hits.push(w.env);
         }
     }
-    match hits.as_slice() {
-        [] => CwdMatch::None,
-        [(p, e)] => CwdMatch::One(*p, *e),
-        _ => CwdMatch::Several(hits),
+    let shown: Vec<(usize, usize)> = hits.iter().filter_map(|h| if let EnvRef::Shown { project, env } = h { Some((*project, *env)) } else { None }).collect();
+    match (shown.as_slice(), hits.first()) {
+        ([(p, e)], _) => CwdMatch::One(*p, *e),
+        ([], Some(EnvRef::Hidden { project, env })) => CwdMatch::Hidden(*project, *env),
+        ([], _) => CwdMatch::None,
+        _ => CwdMatch::Several(shown),
     }
 }
 
@@ -258,15 +279,15 @@ mod tests {
             members: worktrees
                 .iter()
                 .enumerate()
-                .map(|(i, w)| MemberInfo { repo: format!("r{i}"), worktree: (!w.is_empty()).then(|| w.to_string()), branch: None, single_omitted: vec![], switching: false })
+                .map(|(i, w)| MemberInfo { repo: format!("r{i}"), worktree: (!w.is_empty()).then(|| w.to_string()), branch: None, leftover: None, single_omitted: vec![], switching: false })
                 .collect(),
             services: vec![],
             last_active_ms: 0,
         }
     }
 
-    fn view(envs: Vec<EnvironmentInfo>, hidden: &[&str]) -> EnvironmentsView {
-        EnvironmentsView { environments: envs, hidden: hidden.iter().map(|h| HiddenEnv { id: h.to_string(), name: h.to_string() }).collect() }
+    fn view(envs: Vec<EnvironmentInfo>, hidden: &[(&str, &str)]) -> EnvironmentsView {
+        EnvironmentsView { environments: envs, hidden: hidden.iter().map(|(h, w)| HiddenEnv { id: h.to_string(), name: h.to_string(), worktrees: vec![w.to_string()] }).collect() }
     }
 
     #[test]
@@ -285,10 +306,32 @@ mod tests {
     }
 
     #[test]
-    fn hidden_environments_never_match_and_a_shared_directory_is_ambiguous() {
-        let v = view(vec![env("main", &["C:/w/shop"]), env("old", &["C:/w/shop_old"]), env("twin", &["C:/w/shop"])], &["old"]);
+    fn a_folder_of_a_hidden_environment_is_not_the_one_around_it() {
+        let v = view(vec![env("main", &["C:/w/shop"]), env("twin", &["C:/w/shop"]), env("inner", &["C:/w/shop/.wt/old/deep"])], &[("old", "C:/w/shop/.wt/old"), ("side", "C:/w/shop_old"), ("same", "C:/w/shop")]);
         let wts = worktrees(&[&v]);
-        assert_eq!(env_by_cwd(&wts, "C:/w/shop_old/src", true), CwdMatch::None);
-        assert_eq!(env_by_cwd(&wts, "C:/w/shop/src", true), CwdMatch::Several(vec![(0, 0), (0, 2)]));
+        assert_eq!(env_by_cwd(&wts, "C:/w/shop/.wt/old/src", true), CwdMatch::Hidden(0, 0), "nested in the main folder");
+        assert_eq!(env_by_cwd(&wts, "C:/w/shop_old/src", true), CwdMatch::Hidden(0, 1));
+        assert_eq!(env_by_cwd(&wts, "C:/w/shop/.wt/old/deep", true), CwdMatch::One(0, 2), "one that is shown, inside the hidden one");
+        assert_eq!(env_by_cwd(&wts, "C:/w/shop/src", true), CwdMatch::Several(vec![(0, 0), (0, 1)]), "a directory shared by two environments");
+    }
+
+    #[test]
+    fn another_spelling_of_a_folder_is_found_by_where_it_really_is() {
+        let d = tempfile::tempdir().unwrap();
+        let (real, link) = (d.path().join("real"), d.path().join("link"));
+        std::fs::create_dir_all(real.join("src")).unwrap();
+        #[cfg(windows)]
+        assert!(std::process::Command::new("cmd").args(["/c", "mklink", "/J"]).arg(&link).arg(&real).output().unwrap().status.success());
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(&real, &link).unwrap();
+        let s = |p: &std::path::Path| p.to_string_lossy().into_owned();
+        for (added, cwd) in [(&real, &link), (&link, &real)] {
+            let v = view(vec![env("main", &[&s(added)])], &[]);
+            assert_eq!(env_by_cwd(&worktrees(&[&v]), &s(&cwd.join("src")), cfg!(windows)), CwdMatch::One(0, 0));
+        }
+        // the text decides when it says something
+        let v = view(vec![env("a", &[&s(&link)]), env("b", &[&s(&real)])], &[]);
+        assert_eq!(env_by_cwd(&worktrees(&[&v]), &s(&link), cfg!(windows)), CwdMatch::One(0, 0));
+        assert_eq!(env_by_cwd(&worktrees(&[&v]), &s(&d.path().join("elsewhere")), cfg!(windows)), CwdMatch::None);
     }
 }

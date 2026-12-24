@@ -4,6 +4,8 @@ use crate::envs::slugify;
 use crate::hints;
 use crate::model::*;
 use crate::paths::{sanitize_component, kovra_home};
+use serde::Serialize;
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
@@ -14,6 +16,31 @@ static TMP_COUNTER: AtomicU64 = AtomicU64::new(0);
 pub struct Store {
     home: PathBuf,
     lock: Arc<Mutex<()>>,
+    /// What was wrong with the settings file when it was read last, and whether the user was told.
+    settings_notice: Arc<Mutex<(String, bool)>>,
+}
+
+/// A project file that cannot be read. The file is never written to in this state.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct UnreadableProject {
+    pub id: String,
+    /// The name as far as the file still gives it away, else the id.
+    pub name: String,
+    pub path: String,
+    pub error: String,
+}
+
+#[derive(Debug, Clone, Default, Serialize)]
+pub struct ProjectList {
+    pub projects: Vec<Project>,
+    pub unreadable: Vec<UnreadableProject>,
+}
+
+/// The text of a data file. One that is not UTF-8 (an editor saved it in the system's old encoding) is told apart from one that is
+/// gone or locked.
+fn read_text(path: &Path) -> Result<String, String> {
+    let bytes = std::fs::read(path).map_err(|e| trf!("读取 {} 失败：{e}", "Couldn't read {}: {e}", path.display()))?;
+    String::from_utf8(bytes).map_err(|_| trf!("读取 {} 失败：文件不是 UTF-8 编码，请用 UTF-8 重新保存", "Couldn't read {}: the file isn't UTF-8; save it as UTF-8 again", path.display()))
 }
 
 fn write_atomic(path: &Path, contents: &str) -> Result<(), String> {
@@ -78,9 +105,18 @@ fn validate_project(p: &Project) -> Result<(), String> {
     Ok(())
 }
 
+/// The `name:` of a project file that cannot be parsed.
+fn name_in(path: &Path) -> Option<String> {
+    let bytes = std::fs::read(path).ok()?;
+    let text = std::str::from_utf8(&bytes).ok()?;
+    let line = text.lines().find_map(|l| l.strip_prefix("name:"))?;
+    let name = line.trim().trim_matches(['"', '\'']).trim();
+    (!name.is_empty()).then(|| name.to_string())
+}
+
 impl Store {
     pub fn new(home: impl Into<PathBuf>) -> Self {
-        Self { home: home.into(), lock: Arc::new(Mutex::new(())) }
+        Self { home: home.into(), lock: Default::default(), settings_notice: Default::default() }
     }
 
     /// Uses `KOVRA_HOME`, falling back to `~/.kovra`.
@@ -125,34 +161,55 @@ impl Store {
 
     // ---- projects ----
 
-    pub fn list_projects(&self) -> Result<Vec<Project>, String> {
+    /// The projects that can be read, and the files that cannot: one bad file must not take the others with it.
+    pub fn read_projects(&self) -> Result<ProjectList, String> {
         let _g = self.lock.lock().unwrap();
         let dir = self.projects_dir();
+        let mut out = ProjectList::default();
         if !dir.is_dir() {
-            return Ok(Vec::new());
+            return Ok(out);
         }
-        let mut out = Vec::new();
         let rd = std::fs::read_dir(&dir).map_err(|e| trf!("读取 {} 失败：{e}", "Couldn't read {}: {e}", dir.display()))?;
         for ent in rd.flatten() {
             let p = ent.path();
             if p.extension().and_then(|e| e.to_str()) != Some("yaml") {
                 continue;
             }
-            let text = std::fs::read_to_string(&p).map_err(|e| trf!("读取 {} 失败：{e}", "Couldn't read {}: {e}", p.display()))?;
-            let mut pr: Project =
-                serde_yaml::from_str(&text).map_err(|e| trf!("解析 {} 失败：{e}", "Couldn't parse {}: {e}", p.display()))?;
-            pr.id = p.file_stem().and_then(|s| s.to_str()).unwrap_or_default().to_string();
-            self.upgrade_links_locked(&mut pr);
-            out.push(pr);
+            let id = p.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
+            match self.read_project_locked(&id) {
+                Ok(pr) => out.projects.push(pr),
+                Err(error) => out.unreadable.push(UnreadableProject { name: name_in(&p).unwrap_or_else(|| id.clone()), path: p.to_string_lossy().into_owned(), id, error }),
+            }
         }
-        out.sort_by(|a, b| a.id.cmp(&b.id));
+        out.projects.sort_by(|a, b| a.id.cmp(&b.id));
+        out.unreadable.sort_by(|a, b| a.id.cmp(&b.id));
         Ok(out)
+    }
+
+    /// [`Self::read_projects`] without the unreadable ones.
+    pub fn list_projects(&self) -> Result<Vec<Project>, String> {
+        self.read_projects().map(|l| l.projects)
+    }
+
+    /// Every port that the other projects have: given out, chosen by the user, or the default of a service.
+    pub fn ports_of_others(&self, project_id: &str) -> HashSet<u16> {
+        let others = self.list_projects().unwrap_or_default();
+        let others = others.iter().filter(|p| p.id != project_id);
+        others
+            .flat_map(|p| {
+                let given = p.ports.values().chain(p.user_ports.values()).flat_map(|m| m.values().copied());
+                given.chain(p.repos.iter().flat_map(|r| r.services.values().filter_map(|d| d.port)))
+            })
+            .collect()
     }
 
     fn read_project_locked(&self, id: &str) -> Result<Project, String> {
         validate_id(id)?;
         let p = self.project_file(id);
-        let text = std::fs::read_to_string(&p).map_err(|_| trf!("项目 {id} 不存在", "Project {id} does not exist"))?;
+        if !p.exists() {
+            return Err(trf!("项目 {id} 不存在", "Project {id} does not exist"));
+        }
+        let text = read_text(&p)?;
         let mut pr: Project = serde_yaml::from_str(&text).map_err(|e| trf!("解析 {} 失败：{e}", "Couldn't parse {}: {e}", p.display()))?;
         pr.id = id.to_string();
         self.upgrade_links_locked(&mut pr);
@@ -202,6 +259,10 @@ impl Store {
             p.id = id;
         }
         validate_id(&p.id)?;
+        if self.project_file(&p.id).exists() {
+            // (what is in a file that cannot be read is the user's to repair, not to lose)
+            self.read_project_locked(&p.id)?;
+        }
         self.write_project_locked(&p)?;
         Ok(p)
     }
@@ -231,17 +292,65 @@ impl Store {
 
     // ---- settings ----
 
+    /// The settings. A damaged file does not stop anything: a copy of it is kept and the defaults are used, and a single value that is
+    /// not valid only loses that value ([`Self::take_settings_notice`] says so). An error means that the file is there but cannot be
+    /// opened right now.
     pub fn load_settings(&self) -> Result<Settings, String> {
         let p = self.home.join("settings.json");
         if !p.exists() {
             return Ok(Settings::default());
         }
-        let text = std::fs::read_to_string(&p).map_err(|e| trf!("读取 {} 失败：{e}", "Couldn't read {}: {e}", p.display()))?;
-        serde_json::from_str(&text).map_err(|e| trf!("解析 {} 失败：{e}", "Couldn't parse {}: {e}", p.display()))
+        let bytes = std::fs::read(&p).map_err(|e| trf!("读取 {} 失败：{e}", "Couldn't read {}: {e}", p.display()))?;
+        let text = String::from_utf8_lossy(&bytes);
+        let text = text.trim_start_matches('\u{feff}');
+        if let Ok(s) = serde_json::from_str::<Settings>(text)
+            && s.is_valid()
+        {
+            *self.settings_notice.lock().unwrap() = Default::default();
+            return Ok(s);
+        }
+        let (settings, notice) = match serde_json::from_str::<serde_json::Map<String, serde_json::Value>>(text) {
+            Ok(fields) => {
+                let (s, bad) = Settings::from_fields(fields);
+                let bad = bad.join(if crate::i18n::is_en() { ", " } else { "、" });
+                (s, trf!("设置文件 {} 里 {bad} 的值无效，已改用默认值；其它设置不受影响。", "The value of {bad} in the settings file {} isn't valid, so the default is used; the other settings are unaffected.", p.display()))
+            }
+            Err(e) => {
+                let kept = self.keep_damaged_settings(&bytes);
+                let kept = kept.map(|k| trf!("原来的内容保存在 {}。", "Its contents are kept in {}.", k.display())).unwrap_or_default();
+                (Settings::default(), trf!("设置文件 {} 读不出来（{e}），现在用的是默认设置。{kept}", "The settings file {} can't be read ({e}), so the default settings are used. {kept}", p.display()))
+            }
+        };
+        let mut g = self.settings_notice.lock().unwrap();
+        if g.0 != notice {
+            *g = (notice, false);
+        }
+        Ok(settings)
+    }
+
+    /// What is wrong with the settings file, for the user: only once for the same problem.
+    pub fn take_settings_notice(&self) -> Option<String> {
+        let _ = self.load_settings();
+        let mut g = self.settings_notice.lock().unwrap();
+        (!g.0.is_empty() && !std::mem::replace(&mut g.1, true)).then(|| g.0.trim_end().to_string())
+    }
+
+    /// Copy a damaged settings file to `settings.damaged.json` (`-2`, `-3` … beside copies with other contents): the next save replaces it.
+    fn keep_damaged_settings(&self, bytes: &[u8]) -> Option<PathBuf> {
+        for n in 1..100 {
+            let name = if n == 1 { "settings.damaged.json".to_string() } else { format!("settings.damaged-{n}.json") };
+            let copy = self.home.join(name);
+            match std::fs::read(&copy) {
+                Ok(b) if b == bytes => return Some(copy),
+                Ok(_) => continue,
+                Err(_) => return std::fs::write(&copy, bytes).ok().map(|_| copy),
+            }
+        }
+        None
     }
 
     pub fn save_settings(&self, s: &Settings) -> Result<(), String> {
-        if !(12..=18).contains(&s.terminal_font_size) {
+        if !s.is_valid() {
             return Err(tr!("终端字体大小需在 12–18 之间", "The terminal font size must be between 12 and 18").into());
         }
         let _g = self.lock.lock().unwrap();
@@ -313,6 +422,7 @@ mod tests {
                 hidden: false,
                 auto: false,
                 members: [("a".to_string(), Some("C:/a_login".to_string()))].into(),
+                ..Default::default()
             });
             p.ports.entry("c:/a_login".into()).or_default().insert("a/web".into(), 5183);
             Ok(())
@@ -370,6 +480,82 @@ mod tests {
         // a file from before the log line limit was dropped keeps loading
         std::fs::write(d.path().join("settings.json"), r#"{"theme":"dark","log_lines":3000}"#).unwrap();
         assert_eq!(st.load_settings().unwrap().theme, crate::model::Theme::Dark);
+    }
+
+    #[test]
+    fn a_damaged_settings_file_is_kept_and_reported_once() {
+        let d = tempfile::tempdir().unwrap();
+        let st = Store::new(d.path());
+        let file = d.path().join("settings.json");
+        std::fs::write(&file, "{ \"theme\": \"dark\", ").unwrap();
+        assert_eq!(st.load_settings().unwrap(), Settings::default());
+        st.load_settings().unwrap();
+        let copy = d.path().join("settings.damaged.json");
+        assert_eq!(std::fs::read(&copy).unwrap(), std::fs::read(&file).unwrap());
+        let told = st.take_settings_notice().unwrap();
+        assert!(told.contains("settings.damaged.json"), "{told}");
+        assert_eq!(st.take_settings_notice(), None, "once");
+        // the next save makes the file whole again; the copy stays
+        st.save_settings(&Settings { terminal_font_size: 15, ..Default::default() }).unwrap();
+        assert_eq!(st.load_settings().unwrap().terminal_font_size, 15);
+        assert!(copy.exists() && st.take_settings_notice().is_none());
+        // damaged in another way: a second copy
+        std::fs::write(&file, "nonsense").unwrap();
+        st.load_settings().unwrap();
+        assert!(d.path().join("settings.damaged-2.json").exists());
+        assert!(st.take_settings_notice().is_some());
+    }
+
+    #[test]
+    fn a_value_that_is_not_valid_only_loses_itself() {
+        let d = tempfile::tempdir().unwrap();
+        let st = Store::new(d.path());
+        std::fs::write(d.path().join("settings.json"), "\u{feff}{\"theme\":\"dark\",\"close_behavior\":\"explode\",\"terminal_font_size\":99,\"default_shell\":\"cmd\",\"future\":1}").unwrap();
+        let s = st.load_settings().unwrap();
+        assert_eq!((s.theme, s.close_behavior, s.terminal_font_size, s.default_shell.as_deref()), (crate::model::Theme::Dark, Default::default(), Settings::default().terminal_font_size, Some("cmd")));
+        let told = st.take_settings_notice().unwrap();
+        assert!(told.contains("close_behavior") && told.contains("terminal_font_size") && !told.contains("future"), "{told}");
+        st.save_settings(&s).unwrap();
+        assert_eq!(st.load_settings().unwrap(), s);
+    }
+
+    #[test]
+    fn an_unreadable_project_file_is_reported_and_left_alone() {
+        let d = tempfile::tempdir().unwrap();
+        let st = Store::new(d.path());
+        let good = st.save_project(project("Good")).unwrap();
+        let dir = d.path().join("projects");
+        let typo = "name: Shop\nrepos:\n  - name: a\n    path: [unclosed\n";
+        std::fs::write(dir.join("shop.yaml"), typo).unwrap();
+        // 登录 in GBK
+        std::fs::write(dir.join("gbk.yaml"), b"name: \xb5\xc7\xc2\xbc\nrepos: []\n").unwrap();
+        std::fs::write(dir.join("My Project.yaml"), "name: Mine\n").unwrap();
+        let l = st.read_projects().unwrap();
+        assert_eq!(l.projects, [good]);
+        let bad: Vec<(&str, &str)> = l.unreadable.iter().map(|u| (u.id.as_str(), u.name.as_str())).collect();
+        assert_eq!(bad, [("My Project", "Mine"), ("gbk", "gbk"), ("shop", "Shop")]);
+        assert!(l.unreadable[1].error.contains("UTF-8"), "{}", l.unreadable[1].error);
+        assert!(l.unreadable[2].error.contains("shop.yaml") && l.unreadable[2].path.ends_with("shop.yaml"));
+        assert!(!st.get_project("gbk").unwrap_err().contains("不存在"));
+        // nothing writes to it
+        assert!(st.update_project("shop", |_| Ok(())).is_err());
+        assert!(st.save_project(Project { id: "shop".into(), ..project("Shop") }).is_err());
+        assert_eq!(st.save_project(project("Shop")).unwrap().id, "shop-2", "its id is taken");
+        assert_eq!(std::fs::read_to_string(dir.join("shop.yaml")).unwrap(), typo);
+    }
+
+    #[test]
+    fn the_ports_of_the_other_projects() {
+        let d = tempfile::tempdir().unwrap();
+        let st = Store::new(d.path());
+        let mut a = project("A");
+        a.repos[0].services.insert("web".into(), ServiceDef { port: Some(5173), ..ServiceDef::custom("x") });
+        a.ports.entry("c:/a_x".into()).or_default().insert("a/web".into(), 5183);
+        a.user_ports.entry("c:/a_y".into()).or_default().insert("a/web".into(), 7000);
+        st.save_project(a).unwrap();
+        st.save_project(project("B")).unwrap();
+        assert_eq!(st.ports_of_others("b"), [5173, 5183, 7000].into());
+        assert!(st.ports_of_others("a").is_empty());
     }
 
     #[test]

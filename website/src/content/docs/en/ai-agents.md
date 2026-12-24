@@ -23,7 +23,7 @@ In Kovra, Settings → AI tools shows where the command line is installed, wheth
 | Command | What it does |
 |---|---|
 | `kovra status` | The services of the current environment: status, ports, URLs |
-| `kovra projects` (or `kovra ls`) | All projects with their environments and worktrees |
+| `kovra projects` (or `kovra ls`) | All projects with their environments and worktrees, and the reason for each project file that can't be read |
 | `kovra start [service] [--wait]` | Start the environment or one service. With `--wait`, wait until ready |
 | `kovra stop [service]` | Stop the environment or one service, and return once they are down |
 | `kovra restart [service] [--wait]` | Restart the environment or one service. With `--wait`, wait until ready |
@@ -55,7 +55,9 @@ Every command also takes:
 
 ## How the environment is found
 
-Without `-p` and `-e`, `kovra` finds the environment from the current directory: the environment whose worktree contains it. With nested worktrees, the deepest one wins. Hidden environments are not matched.
+Without `-p` and `-e`, `kovra` finds the environment from the current directory: the environment whose worktree contains it. With nested worktrees, the deepest one wins. A folder reached through a symbolic link or junction is found too.
+
+A hidden environment can't be used this way: inside its worktree, `kovra` fails and names the environment. Show it again in the project settings, or name another environment with `-p` and `-e`.
 
 So `kovra status` in a worktree's folder shows that worktree's environment. When the current directory is in no environment, `kovra` says so and lists the projects.
 
@@ -92,6 +94,8 @@ codex mcp add kovra -- kovra mcp
 ```
 
 The tool then sees `kovra_status`, `kovra_projects`, `kovra_start`, `kovra_stop`, `kovra_restart`, `kovra_wait`, `kovra_logs` and `kovra_env`.
+
+While one call waits for services to become ready, the tool can make other calls or cancel it.
 
 ## Instructions for agents
 

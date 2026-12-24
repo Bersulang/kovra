@@ -17,6 +17,7 @@ Kovra 的数据保存在一个数据目录里。位置由环境变量 `KOVRA_HOM
 ## 各部分
 
 - **`settings.json`**：应用设置，包括主题、语言、关闭窗口时的行为、终端字体大小、默认 shell。
+- **`settings.damaged.json`**：只在 `settings.json` 损坏过时才有，是它原来的内容。
 - **`projects/`**：每个项目一个 YAML 文件，格式见 [项目文件 YAML 参考](/docs/project-file/)。
 - **`logs/`**：每个服务的日志。每次启动写一个新文件，并保留最近 3 次的归档，详见 [日志与终端](/docs/logs-and-terminal/)。
 

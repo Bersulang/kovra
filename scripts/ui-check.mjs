@@ -8359,6 +8359,70 @@ try {
     ok(saved.launcher !== "custom", `and it is saved as that preset, not as a plain command (${JSON.stringify(saved)})`);
   });
 
+  // a project whose file cannot be read is marked in the list; the others work
+  await section(async () => {
+    const ctx = await mkctx({ viewport: { width: 1200, height: 760 }, locale: "zh-CN" });
+    await ctx.addInitScript(() => {
+      window.__mockUnreadable = { notes: "解析 C:\\Users\\demo\\.kovra\\projects\\notes.yaml 失败：repos: invalid type at line 5 column 3" };
+      window.__mockSettingsNotice = "设置文件读不出来，现在用的是默认设置。";
+    });
+    const pg = await ctx.newPage();
+    pg.setDefaultTimeout(Number(process.env.UI_TIMEOUT ?? 15000));
+    await pg.goto(`${base}/?env=main&platform=windows`);
+    await svcRow(pg, "web").waitFor();
+    ok(true, "one project file cannot be read: the other project opens");
+    const errs = pg.locator('[data-testid="toasts"] [data-kind="error"]');
+    ok((await errs.count()) === 1 && /默认设置/.test(await text(errs)), "a damaged settings file is reported once");
+    await errs.getByRole("button", { name: "关闭提示" }).click();
+    await pg.getByTestId("project-name").click();
+    await pg.getByRole("menuitem", { name: /文件读不出来/ }).click();
+    const page = pg.getByTestId("unreadable-page");
+    await page.waitFor();
+    ok(/notes\.yaml/.test(await text(page)), "opened, it says which file and why");
+    await page.getByRole("button", { name: "打开这个文件" }).click();
+    await pg.getByText("已在 VS Code 中打开 notes.yaml:5").waitFor();
+    await page.getByRole("button", { name: "重试" }).click();
+    await sleep(pg, 300);
+    ok((await page.count()) === 1 && (await errs.count()) === 0, "still broken: it stays, without an error message on top");
+    await pg.evaluate(() => (window.__mockUnreadable = {}));
+    await page.getByRole("button", { name: "重试" }).click();
+    await pg.getByTestId("svc-list").waitFor();
+    ok((await page.count()) === 0, "once it is fixed the project is there");
+    // the file breaks while the project is open
+    await pg.evaluate(() => (window.__mockUnreadable = { notes: "解析 notes.yaml 失败", demo: "解析 demo.yaml 失败" }));
+    await pg.evaluate(() => window.dispatchEvent(new Event("focus")));
+    const bar = pg.getByTestId("unreadable-bar");
+    await bar.waitFor();
+    ok((await pg.getByTestId("svc-list").count()) === 1 && (await errs.count()) === 0, "a file that breaks while its project is open: the page stays, with a note");
+    await pg.evaluate(() => (window.__mockUnreadable = {}));
+    await pg.evaluate(() => window.dispatchEvent(new Event("focus")));
+    await bar.waitFor({ state: "detached" });
+    ok(true, "and the note goes by itself when the file is fine again");
+  });
+
+  // an environment that could not be deleted to the end stays with what is left; its folder can be deleted once more
+  await section(async () => {
+    const pg = await open("env=682-login");
+    await pg.evaluate(() => (window.__mockHeld = "web"));
+    const del = async () => {
+      await envBtn(pg, "682-login").click({ button: "right" });
+      await pg.getByRole("menuitem", { name: "删除环境…" }).click();
+      await dlg(pg, "删除环境").getByRole("button", { name: "删除环境" }).click();
+    };
+    await del();
+    const alert = dlg(pg, "删除环境").getByRole("alert");
+    await alert.waitFor();
+    ok(/web：/.test(await text(alert)), "what is left is said per repository");
+    ok(/web_682/.test(await text(dlg(pg, "删除环境").locator("ul"))), "and the folder is still listed in the dialog");
+    await dlg(pg, "删除环境").getByRole("button", { name: "取消" }).click();
+    ok(/没有删干净/.test(await text(pg.getByTestId("env-leftover"))), "the environment says that it is not fully deleted");
+    await pg.evaluate(() => (window.__mockHeld = null));
+    await pg.getByTestId("env-leftover").getByRole("button", { name: "删除环境" }).click();
+    await dlg(pg, "删除环境").getByRole("button", { name: "删除环境" }).click();
+    await pg.waitForFunction(() => !document.querySelector('button[data-env="682-login"]'));
+    ok(true, "deleted the second time");
+  });
+
 } finally {
 
   await browser.close();

@@ -23,6 +23,7 @@ import { PortConflictDialog } from "./components/PortConflictDialog";
 import { EffectiveVarsModal } from "./components/VarsTab";
 import { Toasts } from "./components/Toasts";
 import { TooltipHost } from "./components/Tooltip";
+import { UnreadablePage } from "./components/Unreadable";
 import { Skeleton } from "./components/ui";
 import * as termhub from "./lib/termhub";
 import { fileInError } from "./lib/linkify";
@@ -178,7 +179,7 @@ function useDemoOpen(ready: boolean, hasView: boolean) {
 }
 
 export default function App() {
-  const { ready, fatal, projects, projectId, view, selectedEnv, init, addProject, newEnv, addService, adjustRepos, paletteOpen, projectSettings, deleteEnv, settingsOpen, closeConfirm, conflict, extConflict, extBatch, externalPage, confirm, prompt, switchAsk, switchFail, newBranch, missingAsk, gitPage, logsPage, portFix, varsModalKey, sel, tabs } = useStore();
+  const { ready, fatal, projects, unreadable, projectId, view, selectedEnv, init, addProject, newEnv, addService, adjustRepos, paletteOpen, projectSettings, deleteEnv, settingsOpen, closeConfirm, conflict, extConflict, extBatch, externalPage, confirm, prompt, switchAsk, switchFail, newBranch, missingAsk, gitPage, logsPage, portFix, varsModalKey, sel, tabs } = useStore();
   const setAddProject = useStore((s) => s.setAddProject);
   const sidebarHidden = useStore((s) => s.sidebarHidden);
   useTheme();
@@ -187,6 +188,8 @@ export default function App() {
     void init();
   }, [init]);
   useDemoOpen(ready, !!view || projects.length === 0);
+  const none = projects.length + unreadable.length === 0;
+  const broken = unreadable.find((u) => u.id === projectId);
   useEffect(() => {
     if (ready) scheduleBackgroundCheck();
   }, [ready]);
@@ -268,6 +271,8 @@ export default function App() {
           <Main key={env.id} env={env} />
         ) : view ? (
           <main className="flex flex-1 items-center justify-center text-muted">{t("这个项目里还没有可用的环境（仓库路径可能失效了）。")}</main>
+        ) : broken ? (
+          <UnreadablePage p={broken} />
         ) : (
           <EnvSkeleton />
         )}
@@ -285,10 +290,10 @@ export default function App() {
         // macOS (like Codex): the sidebar runs the full height on the window's glass, flush with its edges; the page column
         // (toolbar on top) fills the rest. The traffic lights and the one sidebar toggle stay put in the corner (MacChrome).
         <>
-          {projects.length > 0 && <SidebarDock />}
-          <div className="mac-content flex min-w-0 flex-1 flex-col" data-canvas={gitPage ? "" : undefined} data-flush={projects.length === 0 || sidebarHidden ? "" : undefined}>
+          {!none && <SidebarDock />}
+          <div className="mac-content flex min-w-0 flex-1 flex-col" data-canvas={gitPage ? "" : undefined} data-flush={none || sidebarHidden ? "" : undefined}>
             <TitleBar />
-            <div className="mac-page flex min-h-0 flex-1">{projects.length === 0 ? empty : page}</div>
+            <div className="mac-page flex min-h-0 flex-1">{none ? empty : page}</div>
           </div>
           <MacChrome />
         </>
@@ -296,7 +301,7 @@ export default function App() {
         <>
           <TitleBar />
           <div className="flex min-h-0 flex-1 gap-1 px-1 pb-1">
-            {projects.length === 0 ? (
+            {none ? (
               empty
             ) : (
               <>

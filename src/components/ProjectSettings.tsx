@@ -24,6 +24,7 @@ export function ProjectSettingsDialog() {
   const [custom, setCustom] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [scanning, setScanning] = useState(false);
   const [preview, setPreview] = useState<RepoFiles[] | null>(null);
   const [previewError, setPreviewError] = useState<string | null>(null);
 
@@ -53,6 +54,18 @@ export function ProjectSettingsDialog() {
   if (!project || !s) return null;
 
   const hidden = view?.hidden ?? [];
+  const rescan = async () => {
+    setScanning(true);
+    try {
+      const n = await api.rescanLinks(project.id);
+      await reloadProjects();
+      notify(n ? t("找到 {n} 个指向其它服务的变量，相关服务重启后生效", { n }) : t("没有找到指向其它服务的变量"));
+    } catch (e) {
+      notify(String(e instanceof Error ? e.message : e), "error");
+    } finally {
+      setScanning(false);
+    }
+  };
 
   const save = async () => {
     setError(null);
@@ -196,6 +209,18 @@ export function ProjectSettingsDialog() {
               <p className="m-0 text-[12px] text-muted">{t("缺 node_modules 或 Python 虚拟环境时先自动安装")}</p>
             </div>
             <Toggle checked={s.auto_prepare} onChange={(v) => setS({ ...s, auto_prepare: v })} label={t("启动前自动安装缺少的依赖")} />
+          </div>
+        </section>
+
+        <section className="border-t border-line pt-4" aria-label={t("服务之间的连接")}>
+          <div className="flex items-center gap-4">
+            <div className="min-w-0 flex-1">
+              <div className="flex items-center gap-1.5 text-[13px] ">{t("服务之间的连接")}</div>
+              <p className="m-0 text-[12px] text-muted">{t("从配置文件里重新找出哪些环境变量指向其它服务，例如接口地址和 WebSocket 地址")}</p>
+            </div>
+            <Button variant="soft" data-testid="rescan-links" busy={scanning} onClick={() => void rescan()}>
+              {t("重新识别")}
+            </Button>
           </div>
         </section>
 
