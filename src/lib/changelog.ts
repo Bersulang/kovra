@@ -29,6 +29,22 @@ export const SHOWN_RELEASES = 3;
 
 export const RELEASES: Release[] = [
   {
+    version: "1.3.0",
+    date: "2026-12-25",
+    title: "自动重启和请求去向",
+    changes: [
+      { kind: "new", text: "配置文件变动时自动重启服务：在服务设置里打开，.env 等文件的内容真的变了才会重启" },
+      { kind: "new", text: "显示每个服务的请求实际发到了哪里，发到别的环境的同名服务时给出警告，并指出是哪个文件的哪一行" },
+      { kind: "new", text: "设置 → AI 工具：kovra 不在 PATH 里时，可以一键加入" },
+      { kind: "fixed", text: "搁置、储藏、更新和撤销不再丢失未提交的改动；GBK 等编码的文件能原样搁置和恢复" },
+      { kind: "fixed", text: "合并编辑器不再删掉冲突旁边的行；没保存的编辑和设置，离开或退出前都会先问" },
+      { kind: "fixed", text: "从 Kovra 打开的 VS Code、终端窗口和浏览器，不再随 Kovra 退出或更新一起关闭" },
+      { kind: "fixed", text: "首次安装依赖不再被 60 秒超时打断；启动失败的服务可以再次启动；点了停止就一定会停" },
+      { kind: "fixed", text: "新建和删除环境更可靠：中途失败会说明还剩什么，可以重试；中文名的环境可以建多个；一个项目文件写坏不影响其他项目" },
+      { kind: "fixed", text: "单个服务的日志恢复实时更新，和终端一样宽的行不再丢失或连在一起；终端里 Ctrl+V 可以粘贴，终端搜索不再让窗口变空白" },
+    ],
+  },
+  {
     version: "1.2.0",
     date: "2026-12-01",
     title: "AI 编程工具",

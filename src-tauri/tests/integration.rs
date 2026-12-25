@@ -2223,13 +2223,21 @@ setInterval(() => {}, 1000);
     fx.wait_status(MAIN_ENV, "svc/web", ServiceStatus::Running, 30).await;
     fx.wait_log(MAIN_ENV, "svc/web", "SELF ", 10).await;
     let me = pid_from_logs(&fx.logs(MAIN_ENV, "svc/web"), "SELF");
+    // (with its start time: another program may get the id as soon as it is free)
+    let me = kovra_lib::process::procs::Seen { pid: me, started: kovra_lib::process::procs::start_time(me).unwrap() };
     let term = fx.term_of(MAIN_ENV, "svc/web");
     let began = Instant::now();
     fx.sup.stop_service(&service_key("t", MAIN_ENV, "svc/web")).await.unwrap();
     let took = began.elapsed();
     assert!(took >= Duration::from_secs(4) && took < Duration::from_secs(16), "Ctrl+C gets five seconds first: {took:?}");
     assert!(fx.logs(MAIN_ENV, "svc/web").iter().any(|l| l.contains("ignoring ctrl+c")), "the program did get the Ctrl+C");
-    assert!(wait_all_dead(&[me], 5).await.is_empty(), "the tree is ended");
+    for _ in 0..50 {
+        if !kovra_lib::process::procs::is_same(&me) {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    assert!(!kovra_lib::process::procs::is_same(&me), "the tree is ended");
     assert_eq!(fx.rt(MAIN_ENV, "svc/web").status, ServiceStatus::Stopped);
     assert!(fx.sup.terminals().info(&term).is_some_and(|i| !i.exited), "the shell stays");
     assert!(!ready::port_open(port).await);
