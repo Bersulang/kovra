@@ -566,11 +566,14 @@ fn callee_at(text: &str, at: usize) -> &str {
     ""
 }
 
+/// Names of what connects to a database, cache, queue or mail server: a port given to one of these is not the program's own.
+const CLIENT_NAMES: &str = r"(?i)redis|connect|client|engine|pool|smtp|mongo|kafka|rabbit|sentinel|database";
+
 /// A port number written into a Python script (`port=8000`, `PORT = 5000`), other than the port of a database, cache or queue the
 /// program connects to.
 pub fn py_hard_port(text: &str) -> Option<u16> {
     let hard = Regex::new(r"(?m)(?:\bport\s*=\s*|^\s*([A-Z_]*PORT)\s*=\s*)(\d{2,5})\b").unwrap();
-    let client = Regex::new(r"(?i)redis|connect|client|engine|pool|smtp|mongo|kafka|rabbit|sentinel|database|^dict$").unwrap();
+    let client = Regex::new(&format!("{CLIENT_NAMES}|^dict$")).unwrap();
     for c in hard.captures_iter(text) {
         let Ok(p) = c[2].parse::<u16>() else { continue };
         let other = match c.get(1) {
@@ -761,18 +764,63 @@ fn scan_js_config(text: &str) -> Option<PortFound> {
     static_re.captures_iter(code).find(|c| !others.iter().any(|(a, b)| (*a..*b).contains(&c.get(0).unwrap().start()))).map(|c| PortFound { env: None, port: c[1].parse().ok() })
 }
 
+/// Where a Node program starts its server: `app.listen(PORT)`, `fastify.listen({ port: PORT })`, `serve({ port: 8787 })`,
+/// `export default { port: 3000, fetch }`. `None` when it does not, or says it in a way that cannot be read here.
+fn js_server_port(code: &str) -> Option<PortFound> {
+    let call = Regex::new(r"\.listen\s*\(|\bserve\s*\(|\bexport\s+default\s*\{").unwrap();
+    call.find_iter(code).find_map(|m| {
+        let at = m.end() - 1;
+        let expr = if m.as_str().ends_with('{') {
+            object_value(code, at, "port")?
+        } else {
+            let first = *split_args(call_args(code, at)).first()?;
+            if first.starts_with('{') { object_value(code, first.as_ptr() as usize - code.as_ptr() as usize, "port")? } else { first }
+        };
+        js_port_value(code, expr, 3)
+    })
+}
+
+/// Is what stands at `at` part of the settings of a client: inside `createClient({ ... })`, `redis: { ... }` or `const db = { ... }`?
+fn for_a_client(code: &str, at: usize) -> bool {
+    let client = Regex::new(&format!(r"{CLIENT_NAMES}|\bdb\b|mysql|postgres|\bpg\b|\bsql|cache|queue|broker|mail")).unwrap();
+    let mut depth = 0;
+    for (i, c) in code[..at].char_indices().rev() {
+        match c {
+            ')' | ']' | '}' => depth += 1,
+            '(' | '[' | '{' if depth > 0 => depth -= 1,
+            '(' | '[' | '{' => {
+                // the name in front: `name(`, `name: {`, `name = {`
+                let before = code[..i].trim_end().trim_end_matches([':', '=']).trim_end();
+                let from = before.rfind(|c: char| !(c.is_alphanumeric() || matches!(c, '_' | '.' | '$'))).map(|k| k + before[k..].chars().next().map_or(1, char::len_utf8)).unwrap_or(0);
+                if client.is_match(&before[from..]) {
+                    return true;
+                }
+            }
+            _ => {}
+        }
+    }
+    false
+}
+
+/// Any port in a Node program that is not the one of something it connects to.
 fn scan_js_text(text: &str) -> Option<PortFound> {
     let env_re = Regex::new(r"(?:process\.env|import\.meta\.env|\benv)\.((?:[A-Z][A-Z0-9_]*_)?PORT(?:_[A-Z0-9_]+)?)\b").unwrap();
     let static_re = Regex::new(r"\bport\s*:\s*(\d{4,5})\b").unwrap();
+    let fixed = || {
+        static_re.captures_iter(text).find_map(|c| {
+            let p = c[1].parse::<u16>().ok()?;
+            (!INFRA_PORTS.contains(&p) && !for_a_client(text, c.get(0).unwrap().start())).then_some(p)
+        })
+    };
     for c in env_re.captures_iter(text) {
-        if is_infra_port_env(&c[1]) {
+        if is_infra_port_env(&c[1]) || for_a_client(text, c.get(0).unwrap().start()) {
             continue;
         }
         let end = c.get(0).unwrap().end();
-        let port = first_port_after(text, end, 4).or_else(|| static_re.captures(text).and_then(|s| s[1].parse().ok()));
+        let port = first_port_after(text, end, 4).or_else(fixed);
         return Some(PortFound { env: Some(c[1].to_string()), port });
     }
-    static_re.captures(text).map(|c| PortFound { env: None, port: c[1].parse().ok() })
+    fixed().map(|p| PortFound { env: None, port: Some(p) })
 }
 
 /// `Number(env.PORT) || 3000`, `server: { port: 3001 }` ... in the dev-server config.
@@ -811,14 +859,11 @@ const JS_ENTRIES: &[&str] = &[
     "src/main.ts", "src/index.ts", "src/server.ts",
 ];
 
-/// `process.env.APP_PORT || 8001` in the entry file of a Node service.
+/// `process.env.APP_PORT || 8001` in the entry file of a Node service. What the call that starts the server is given counts first, in
+/// whichever of the files it is: the program may connect to other services, and their ports are not its own.
 pub fn js_entry_port(cx: &Ctx) -> PortFound {
-    for f in JS_ENTRIES {
-        if let Some(found) = cx.read(f).and_then(|t| scan_js_text(&t)) {
-            return found;
-        }
-    }
-    PortFound::default()
+    let files: Vec<String> = JS_ENTRIES.iter().filter_map(|f| cx.read(f)).map(|t| crate::hints::blank_comments(&t)).collect();
+    files.iter().find_map(|t| js_server_port(t)).or_else(|| files.iter().find_map(|t| scan_js_text(t))).unwrap_or_default()
 }
 
 /// Spring Boot profiles that have their own `application-<profile>` file.
@@ -1058,6 +1103,39 @@ mod tests {
         let jf = scan_js_text(js).unwrap();
         assert_eq!(jf.env.as_deref(), Some("APP_PORT"));
         assert_eq!(jf.port, Some(4000));
+    }
+
+    #[test]
+    fn the_port_of_a_node_server_is_not_that_of_what_it_connects_to() {
+        let found = |files: &[(&str, &str)]| {
+            let d = tempfile::tempdir().unwrap();
+            for (name, text) in files {
+                let p = d.path().join(name);
+                std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+                std::fs::write(p, text).unwrap();
+            }
+            let f = js_entry_port(&Ctx { dir: Some(d.path()), root: Some(d.path()), windows: true });
+            (f.env, f.port)
+        };
+        let env = |n: &str| Some(n.to_string());
+        let redis = "const redis = new Redis({ host: 'localhost', port: 6380 });\n";
+        for (text, want) in [
+            (format!("{redis}app.listen(3100, () => {{}});"), (None, Some(3100))),
+            (format!("{redis}app.listen(process.env.PORT || 3100);"), (env("PORT"), Some(3100))),
+            (format!("{redis}const port = normalizePort(process.env.APP_PORT || '3100');\nserver.listen(port);"), (env("APP_PORT"), Some(3100))),
+            (format!("{redis}const {{ PORT = 3100 }} = process.env;\nawait fastify.listen({{ port: PORT, host: '0.0.0.0' }});"), (env("PORT"), Some(3100))),
+            ("const c = createClient({ socket: { host: 'x', port: 6380 } });\nserve({ fetch: app.fetch, port: 8787 });".into(), (None, Some(8787))),
+            ("export default { port: 3200, fetch: app.fetch }".into(), (None, Some(3200))),
+            ("const url = process.env.CACHE_PORT || 6380;\n// app.listen(1234)\napp.listen(Number(process.env.API_PORT) || 3100)".into(), (env("API_PORT"), Some(3100))),
+            // the call says nothing readable: whatever else is there, but not the client's
+            (format!("{redis}app.listen(config.port);"), (None, None)),
+            ("const db = { host: 'x', port: 5433 };\nconst config = { port: 3300 };\napp.listen(config.http);".into(), (None, Some(3300))),
+            ("const r = new Redis({ port: process.env.CACHE_PORT || 6380 });\nconst p = process.env.PORT || 3100;\nstart(p);".into(), (env("PORT"), Some(3100))),
+        ] {
+            assert_eq!(found(&[("server.js", &text)]), want, "{text}");
+        }
+        // the file that starts the server decides, also when another one is looked at first
+        assert_eq!(found(&[("index.js", redis), ("src/main.ts", "await app.listen(process.env.PORT ?? 3400);")]), (env("PORT"), Some(3400)));
     }
 
     #[test]
