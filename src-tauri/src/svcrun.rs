@@ -694,6 +694,7 @@ impl Entry {
 
     async fn monitor(self: Arc<Self>, terms: Arc<TerminalManager>, tid: String, mut rx: mpsc::UnboundedReceiver<TermNote>) {
         let mut collector = TextCollector::default();
+        collector.set_windows_build(crate::appinfo::windows_build());
         let mut tick = tokio::time::interval(Duration::from_millis(200));
         tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
         let mut ended = |n: TermNote| {
