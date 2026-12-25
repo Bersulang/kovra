@@ -705,7 +705,7 @@ impl Entry {
             if matches!(n, TermNote::Output(_))
                 && let Some(i) = terms.info(&tid)
             {
-                collector.set_width(i.cols as usize);
+                collector.set_size(i.cols as usize, u32::from(i.rows));
             }
             self.on_note(&tid, n, &mut collector);
             false
