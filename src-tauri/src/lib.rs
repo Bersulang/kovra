@@ -230,6 +230,7 @@ pub fn run() {
             #[cfg(target_os = "macos")]
             {
                 macos::install_menu(app.handle());
+                macos::install_quit(app.handle());
                 if let Some(w) = app.get_webview_window("main") {
                     macos::install(&w);
                 }
@@ -446,8 +447,8 @@ pub fn run() {
         if let RunEvent::Reopen { .. } = event {
             commands_ext::show_main_window(handle);
         }
-        // macOS: ⌘Q in another place than the menu (the Dock's 「退出」, logging out) asks to exit without a code: stop the
-        // services first, like the menu's 「退出 Kovra」 (which ends with exit(0), a code, and passes)
+        // macOS: an exit without a code (the last window is gone) stops the services first, like the menu's 「退出 Kovra」 (which ends
+        // with exit(0), a code, and passes). The Dock's 「退出」 does not come here: see `macos::install_quit`
         #[cfg(target_os = "macos")]
         if let RunEvent::ExitRequested { code: None, api, .. } = &event
             && handle.try_state::<commands::AppState>().is_some_and(|s| s.supervisor.running_summary().count > 0)

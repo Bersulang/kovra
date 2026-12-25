@@ -7,14 +7,17 @@
 //! - **The menu bar.** A Mac app owns the menu bar: the Kovra / File / Edit / View / Environment / Window / Help menus in the
 //!   interface language. Items with a shortcut are sent to the page as that key press (event `menu`), so a menu item and
 //!   its key go through the very same code; the Edit menu is the system's, which is what makes ⌘C / ⌘V / ⌘A work in fields.
-//! - **Quitting** (⌘Q, the Dock's 「退出」) stops the services first, like the tray's 「退出」.
+//! - **Quitting** (⌘Q, the Dock's 「退出」) asks about unsaved work and stops the services first, like the tray's 「退出」. The Dock (and
+//!   logging out) asks the app's delegate; tao's has no answer to that, so it is added here ([`install_quit`]).
 
 use serde::Serialize;
 use tauri::menu::{IsMenuItem, Menu, MenuItem, PredefinedMenuItem, Submenu};
 use tauri::{AppHandle, Emitter, WebviewWindow};
 
-use objc2::MainThreadMarker;
-use objc2_app_kit::{NSAutoresizingMaskOptions, NSView, NSVisualEffectBlendingMode, NSVisualEffectMaterial, NSVisualEffectState, NSVisualEffectView, NSWindowOrderingMode};
+use objc2::rc::Retained;
+use objc2::runtime::{AnyClass, AnyObject, Imp, Sel};
+use objc2::{MainThreadMarker, msg_send, sel};
+use objc2_app_kit::{NSApplication, NSApplicationTerminateReply, NSAutoresizingMaskOptions, NSView, NSVisualEffectBlendingMode, NSVisualEffectMaterial, NSVisualEffectState, NSVisualEffectView, NSWindowOrderingMode};
 
 /// What the page needs to know to draw the right chrome.
 #[derive(Debug, Clone, Copy, Serialize)]
@@ -238,6 +241,61 @@ pub fn build_menu(app: &AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
     Menu::with_items(app, &[&app_menu, &file, &edit, &view, &env, &window, &help])
 }
 
+// ---------------------------------------------------------------------------------------------------------------------
+// Quitting from the Dock
+// ---------------------------------------------------------------------------------------------------------------------
+
+/// For `should_terminate`, which the system calls without any context.
+static QUIT_APP: std::sync::OnceLock<AppHandle> = std::sync::OnceLock::new();
+
+/// Does Kovra end at once when the system asks it to (`false`: not yet, it ends by itself after the question or once the services have
+/// stopped)? Logging out is not held up for services, which end with Kovra in any case, but for unsaved work it is.
+fn may_end_now(unsaved: bool, running: bool, logging_out: bool) -> bool {
+    !unsaved && (!running || logging_out)
+}
+
+/// Is the quit that is being handled part of logging out, restarting or shutting down? Those events say why they were sent (`why?`).
+fn logging_out() -> bool {
+    let Some(event) = objc2_foundation::NSAppleEventManager::sharedAppleEventManager().currentAppleEvent() else { return false };
+    // SAFETY: the selector takes a four-character code and returns a descriptor or nil.
+    let why: Option<Retained<AnyObject>> = unsafe { msg_send![&*event, attributeDescriptorForKeyword: u32::from_be_bytes(*b"why?")] };
+    why.is_some()
+}
+
+/// `applicationShouldTerminate:`
+extern "C-unwind" fn should_terminate(_this: &AnyObject, _sel: Sel, _sender: *mut AnyObject) -> usize {
+    use tauri::Manager;
+    let Some(app) = QUIT_APP.get() else { return NSApplicationTerminateReply::TerminateNow.0 };
+    let running = app.try_state::<crate::commands::AppState>().is_some_and(|s| s.supervisor.running_summary().count > 0);
+    if may_end_now(crate::commands::has_unsaved(), running, logging_out()) {
+        return NSApplicationTerminateReply::TerminateNow.0;
+    }
+    crate::commands_ext::quit_requested(app);
+    NSApplicationTerminateReply::TerminateCancel.0
+}
+
+/// Give the class of an application delegate the method above. `false`: it has one of its own.
+fn add_should_terminate(class: &AnyClass) -> bool {
+    // SAFETY: the function has the signature that the types describe (NSUInteger, self, _cmd, sender), and that AppKit calls it with.
+    unsafe {
+        let imp = std::mem::transmute::<extern "C-unwind" fn(&AnyObject, Sel, *mut AnyObject) -> usize, Imp>(should_terminate);
+        objc2::ffi::class_addMethod(class as *const AnyClass as *mut AnyClass, sel!(applicationShouldTerminate:), imp, c"Q@:@".as_ptr()).as_bool()
+    }
+}
+
+/// Answer the Dock's 「退出」. Called once, on the main thread, when the application is there.
+pub fn install_quit(app: &AppHandle) {
+    let Some(mtm) = MainThreadMarker::new() else { return };
+    let ns = NSApplication::sharedApplication(mtm);
+    let Some(delegate) = ns.delegate() else { return };
+    let _ = QUIT_APP.set(app.clone());
+    let object: &AnyObject = (*delegate).as_ref();
+    if add_should_terminate(object.class()) {
+        // (AppKit looks at what a delegate can do when it is set)
+        ns.setDelegate(Some(&delegate));
+    }
+}
+
 pub fn install_menu(app: &AppHandle) {
     if let Ok(menu) = build_menu(app) {
         let _ = app.set_menu(menu);
@@ -266,5 +324,35 @@ pub fn on_menu(app: &AppHandle, id: &str) {
             crate::commands_ext::show_main_window(app);
             let _ = app.emit("menu", MenuAction { id: i.0.into(), key: i.4.map(Into::into), code: i.5.map(Into::into), shift: i.6 });
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_dock_quits_at_once_only_when_nothing_is_lost() {
+        assert!(may_end_now(false, false, false) && may_end_now(false, false, true));
+        assert!(!may_end_now(false, true, false), "services are stopped first");
+        assert!(may_end_now(false, true, true), "logging out is not held up for them");
+        assert!(!may_end_now(true, false, false) && !may_end_now(true, true, true), "unsaved work is asked about");
+    }
+
+    #[test]
+    fn a_delegate_can_be_taught_to_answer() {
+        let mut b = objc2::runtime::ClassBuilder::new(c"KovraTestDelegate", objc2::class!(NSObject)).unwrap();
+        b.add_ivar::<u8>(c"unused");
+        let class = b.register();
+        assert!(add_should_terminate(class));
+        assert!(!add_should_terminate(class), "once");
+        let none: *mut AnyObject = std::ptr::null_mut();
+        // SAFETY: a plain NSObject subclass, and the method that was just added.
+        let reply: usize = unsafe {
+            let d: Retained<AnyObject> = msg_send![class, new];
+            msg_send![&*d, applicationShouldTerminate: none]
+        };
+        assert_eq!(reply, NSApplicationTerminateReply::TerminateNow.0, "no Kovra runs here: nothing to ask");
+        assert!(!logging_out());
     }
 }
