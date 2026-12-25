@@ -140,14 +140,23 @@ pub enum CwdMatch {
 }
 
 /// The environment whose member worktree contains `cwd`; with nested worktrees the deepest one. A path can be written in more than
-/// one way (a junction, a symbolic link): only when the text says nothing, the real folders are compared.
+/// one way (a junction, a symbolic link). The text comes first; where the folders really are counts when the text says nothing, and for
+/// a worktree nested in the one that the text names: git lists it by its real path, which the text cannot match below a link.
 pub fn env_by_cwd(worktrees: &[Worktree], cwd: &str, case_insensitive: bool) -> CwdMatch {
-    let found = deepest(worktrees, &|root| containment(root, cwd, case_insensitive));
-    if found != CwdMatch::None {
-        return found;
-    }
+    let written = |root: &str| containment(root, cwd, case_insensitive);
     let real = dir_key(cwd);
-    deepest(worktrees, &|root| containment(&dir_key(root), &real, case_insensitive))
+    let place = |root: &str| containment(&dir_key(root), &real, case_insensitive);
+    let found = deepest(worktrees, &written);
+    if found == CwdMatch::None {
+        return deepest(worktrees, &place);
+    }
+    // (a folder that is reached through a link inside the worktree stays with the worktree: it lies nowhere below it)
+    let outer = worktrees.iter().filter(|w| written(&w.path).is_some()).max_by_key(|w| written(&w.path)).map(|w| dir_key(&w.path)).unwrap_or_default();
+    let nested = deepest(worktrees, &|root| {
+        let key = dir_key(root);
+        place(root).filter(|_| key != outer && containment(&outer, &key, case_insensitive).is_some())
+    });
+    if nested == CwdMatch::None { found } else { nested }
 }
 
 fn deepest(worktrees: &[Worktree], depth_of: &dyn Fn(&str) -> Option<usize>) -> CwdMatch {
@@ -333,5 +342,24 @@ mod tests {
         let v = view(vec![env("a", &[&s(&link)]), env("b", &[&s(&real)])], &[]);
         assert_eq!(env_by_cwd(&worktrees(&[&v]), &s(&link), cfg!(windows)), CwdMatch::One(0, 0));
         assert_eq!(env_by_cwd(&worktrees(&[&v]), &s(&d.path().join("elsewhere")), cfg!(windows)), CwdMatch::None);
+        // the project was added through the link; git names the worktree inside it by its real path
+        let nested = real.join(".wt").join("login");
+        std::fs::create_dir_all(nested.join("src")).unwrap();
+        let v = view(vec![env("main", &[&s(&link)]), env("login", &[&s(&nested)])], &[]);
+        for cwd in [link.join(".wt").join("login").join("src"), nested.clone()] {
+            assert_eq!(env_by_cwd(&worktrees(&[&v]), &s(&cwd), cfg!(windows)), CwdMatch::One(0, 1), "{}", cwd.display());
+        }
+        assert_eq!(env_by_cwd(&worktrees(&[&v]), &s(&link.join("src")), cfg!(windows)), CwdMatch::One(0, 0));
+        let v = view(vec![env("main", &[&s(&link)])], &[("old", &s(&nested))]);
+        assert_eq!(env_by_cwd(&worktrees(&[&v]), &s(&link.join(".wt").join("login")), cfg!(windows)), CwdMatch::Hidden(0, 0));
+        // a link inside a worktree to a folder that is a worktree of its own: the caller is in the one that has the link
+        let other = d.path().join("other");
+        std::fs::create_dir_all(&other).unwrap();
+        #[cfg(windows)]
+        assert!(std::process::Command::new("cmd").args(["/c", "mklink", "/J"]).arg(real.join("shared")).arg(&other).output().unwrap().status.success());
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(&other, real.join("shared")).unwrap();
+        let v = view(vec![env("main", &[&s(&real)]), env("other", &[&s(&other)])], &[]);
+        assert_eq!(env_by_cwd(&worktrees(&[&v]), &s(&real.join("shared")), cfg!(windows)), CwdMatch::One(0, 0));
     }
 }

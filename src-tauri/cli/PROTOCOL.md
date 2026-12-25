@@ -87,9 +87,9 @@ Most methods act on one **environment**. Its params:
   searched. Two matches give `ambiguous`.
 - `cwd`: an absolute path. It is used only when neither `project` nor `env` is given. The environment is the one with a
   member worktree that contains `cwd`; with nested worktrees, the deepest one wins. Paths are compared after
-  normalisation (`paths::norm_path`: separators, and case on Windows). Only when that finds nothing are they compared by
-  where the folders really are (`paths::dir_key`: junctions, symbolic links and short names resolved). No match gives
-  `no_environment`.
+  normalisation (`paths::norm_path`: separators, and case on Windows). Where the folders really are
+  (`paths::dir_key`: junctions, symbolic links and short names resolved) counts when that finds nothing, and for a
+  worktree nested in the one it finds: that one wins if `cwd` is really inside it. No match gives `no_environment`.
 - The worktrees of hidden environments take part in that comparison. When the deepest one belongs to a hidden
   environment, the result is `no_environment` too, and `details.hidden` names it. It is never the environment around it.
 - `project` without `env` means the project's main environment.
