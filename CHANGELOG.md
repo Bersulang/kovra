@@ -2,6 +2,34 @@
 
 格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)。完整更新日志见 / Also at <https://kovra.link/changelog/>。
 
+## [1.3.0] - 2026-12-25
+
+自动重启和请求去向 / Automatic restarts and where requests go.
+
+### 新增 / Added
+
+- 配置文件变动时自动重启服务：在服务设置里打开，.env 等文件的内容真的变了才会重启
+  Restart a service when its configuration files change: turn it on in the service's settings; it restarts only when the content of .env and the like really changed
+- 显示每个服务的请求实际发到了哪里，发到别的环境的同名服务时给出警告，并指出是哪个文件的哪一行
+  See where each service's requests really go, with a warning when they reach another environment's copy of a service, naming the file and line
+- 设置 → AI 工具：kovra 不在 PATH 里时，可以一键加入
+  Settings → AI tools: add kovra to the PATH with one click when it isn't there
+
+### 修复 / Fixed
+
+- 搁置、储藏、更新和撤销不再丢失未提交的改动；GBK 等编码的文件能原样搁置和恢复
+  Shelving, stashing, updating and undoing never lose uncommitted work; files in GBK and other encodings are shelved and restored exactly
+- 合并编辑器不再删掉冲突旁边的行；没保存的编辑和设置，离开或退出前都会先问
+  The merge editor keeps the lines next to a conflict; leaving or quitting with unsaved edits or settings asks first
+- 从 Kovra 打开的 VS Code、终端窗口和浏览器，不再随 Kovra 退出或更新一起关闭
+  VS Code, terminal windows and browsers opened from Kovra no longer close when Kovra quits or updates
+- 首次安装依赖不再被 60 秒超时打断；启动失败的服务可以再次启动；点了停止就一定会停
+  Installing dependencies is no longer cut off after 60 seconds; a service that failed to start can be started again; Stop always wins
+- 新建和删除环境更可靠：中途失败会说明还剩什么，可以重试；中文名的环境可以建多个；一个项目文件写坏不影响其他项目
+  Creating and deleting environments is more reliable: a failure half way says what is left and can be retried, several environments can have Chinese names, and one damaged project file doesn't affect the others
+- 单个服务的日志恢复实时更新，和终端一样宽的行不再丢失或连在一起；终端里 Ctrl+V 可以粘贴，终端搜索不再让窗口变空白
+  The log of a single service updates live again, and lines as wide as the terminal are no longer lost or joined; Ctrl+V pastes in every terminal, and the terminal search no longer blanks the window
+
 ## [1.2.0] - 2026-12-01
 
 AI 编程工具 / AI coding tools.
