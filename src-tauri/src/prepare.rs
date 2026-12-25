@@ -162,7 +162,7 @@ fn candidates(cwd: &Path, worktree: &Path) -> Vec<(PrepareStep, bool)> {
         if dir.join("poetry.lock").exists() {
             let step = PrepareStep {
                 label: tr!("缺少虚拟环境，执行 poetry install", "Virtual environment missing: running poetry install").into(),
-                cmd: "poetry install".into(),
+                cmd: poetry_install(dir).into(),
                 dir: dir.to_path_buf(),
             };
             steps.push((step, !venv));
@@ -173,6 +173,47 @@ fn candidates(cwd: &Path, worktree: &Path) -> Vec<(PrepareStep, bool)> {
         }
     }
     steps
+}
+
+/// `poetry install` also installs the project itself, and ends with an error when that is no package (an application: a `run.py` beside a
+/// `pyproject.toml`), although every dependency is there by then. For such a project only the dependencies are asked for.
+fn poetry_install(dir: &Path) -> &'static str {
+    let text = std::fs::read_to_string(dir.join("pyproject.toml")).unwrap_or_default();
+    if poetry_can_package(dir, &text) { "poetry install" } else { "poetry install --no-root" }
+}
+
+/// Would Poetry find what it needs to install the project in `dir`: its readme, and a module or folder of its name (in `dir` or `src`)?
+/// A project that says itself what to package, or that it is none, is left to Poetry.
+fn poetry_can_package(dir: &Path, pyproject: &str) -> bool {
+    let mut section = "";
+    let (mut name, mut readme) = (None::<String>, None::<String>);
+    for line in pyproject.lines().map(str::trim) {
+        if line.starts_with('[') {
+            section = line;
+            if matches!(line, "[[tool.poetry.packages]]" | "[[tool.poetry.include]]") {
+                return true;
+            }
+            continue;
+        }
+        if !matches!(section, "[project]" | "[tool.poetry]") {
+            continue;
+        }
+        let Some((key, value)) = line.split_once('=') else { continue };
+        let value = value.trim();
+        let text = || value.strip_prefix(['"', '\'']).and_then(|v| v.split(['"', '\'']).next()).map(str::to_string);
+        match key.trim() {
+            "packages" | "package-mode" if section == "[tool.poetry]" => return true,
+            "name" => name = name.or(text()),
+            "readme" => readme = readme.or(text()),
+            _ => {}
+        }
+    }
+    let Some(name) = name else { return true };
+    if readme.is_some_and(|r| !dir.join(r).exists()) {
+        return false;
+    }
+    let module = name.to_lowercase().replace(['-', '.', ' '], "_");
+    ["", "src"].iter().map(|d| dir.join(d)).any(|d| d.join(&module).is_dir() || d.join(format!("{module}.py")).is_file())
 }
 
 /// The command that installs what changed files ask for (`pnpm install`, `poetry install` ...), when it follows from the lock files that
@@ -199,7 +240,8 @@ pub fn install_hint(cwd: &Path, worktree: &Path, files: &[String]) -> Option<Str
             return Some("uv sync".into());
         }
         if has("poetry.lock") {
-            return Some("poetry install".into());
+            let dir = if cwd.join("poetry.lock").exists() { cwd } else { worktree };
+            return Some(poetry_install(dir).into());
         }
     }
     None
@@ -271,6 +313,31 @@ mod tests {
         // no lock file: not our business
         let d = dir_with(&[("requirements.txt", "flask")]);
         assert!(prepare_steps(d.path(), d.path(), &Installs::default()).is_empty());
+    }
+
+    #[test]
+    fn poetry_installs_only_the_dependencies_of_a_project_that_is_no_package() {
+        let cmd = |files: &[(&str, &str)]| {
+            let d = dir_with(&[files, &[("poetry.lock", "")]].concat());
+            let s = prepare_steps(d.path(), d.path(), &Installs::default());
+            assert_eq!(install_hint(d.path(), d.path(), &["poetry.lock".into()]).as_deref(), Some(s[0].cmd.as_str()));
+            s[0].cmd.clone()
+        };
+        const APP: &str = "[tool.poetry]\nname = \"my-app\"\nversion = \"0.1.0\"\n\n[tool.poetry.dependencies]\npython = \"^3.12\"\n";
+        assert_eq!(cmd(&[("pyproject.toml", APP), ("run.py", "")]), "poetry install --no-root");
+        assert_eq!(cmd(&[("pyproject.toml", "[project]\nname = 'my.app'\n"), ("run.py", "")]), "poetry install --no-root");
+        for package in ["my_app/__init__.py", "src/my_app/__init__.py", "my_app.py"] {
+            assert_eq!(cmd(&[("pyproject.toml", APP), (package, "")]), "poetry install", "{package}");
+        }
+        // a readme that is named but missing stops Poetry as well
+        let readme = APP.replace("version", "readme = \"README.md\"\nversion");
+        assert_eq!(cmd(&[("pyproject.toml", &readme), ("my_app/__init__.py", "")]), "poetry install --no-root");
+        assert_eq!(cmd(&[("pyproject.toml", &readme), ("my_app/__init__.py", ""), ("README.md", "")]), "poetry install");
+        // the project says what it is
+        assert_eq!(cmd(&[("pyproject.toml", &APP.replace("version", "package-mode = false\nversion"))]), "poetry install");
+        assert_eq!(cmd(&[("pyproject.toml", &APP.replace("version", "packages = [{ include = \"app\" }]\nversion"))]), "poetry install");
+        // nothing to go by
+        assert_eq!(cmd(&[]), "poetry install");
     }
 
     #[test]
