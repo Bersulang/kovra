@@ -11,8 +11,14 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [windows-latest, macos-latest]
-    runs-on: ${{ matrix.os }}
+        include:
+          - { os: windows-latest, runner: windows-latest }
+          # an Intel machine: the ones with Apple silicon are often all taken, and a job that waits for one for 15 minutes is
+          # given up. The release workflow builds for both.
+          - { os: macos-latest, runner: macos-15-intel }
+    # (the names are the ones the branch rules require)
+    name: check (${{ matrix.os }})
+    runs-on: ${{ matrix.runner }}
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4

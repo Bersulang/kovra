@@ -694,6 +694,7 @@ impl Entry {
 
     async fn monitor(self: Arc<Self>, terms: Arc<TerminalManager>, tid: String, mut rx: mpsc::UnboundedReceiver<TermNote>) {
         let mut collector = TextCollector::default();
+        collector.set_windows_build(crate::appinfo::windows_build());
         let mut tick = tokio::time::interval(Duration::from_millis(200));
         tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
         let mut ended = |n: TermNote| {
@@ -704,7 +705,7 @@ impl Entry {
             if matches!(n, TermNote::Output(_))
                 && let Some(i) = terms.info(&tid)
             {
-                collector.set_width(i.cols as usize);
+                collector.set_size(i.cols as usize, u32::from(i.rows));
             }
             self.on_note(&tid, n, &mut collector);
             false

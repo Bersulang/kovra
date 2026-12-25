@@ -11,12 +11,23 @@ pub struct TextCollector {
     cr: bool,
     /// An escape sequence that the last chunk did not finish.
     pending: String,
-    /// Row the cursor was last put on with an absolute position (conpty paints by position).
+    /// Row the cursor is on (conpty paints by position). 0: not known.
     row: u32,
-    /// Width of the terminal in cells (0: not known). A line that fills it and is then broken is one line that wrapped:
-    /// ConPTY ends every wrapped row with a line break of its own. (A printed line whose length is a multiple of the width counts as
-    /// wrapped: the bytes are the same.)
+    /// Height of the terminal (0: not known): a line break on the last row leaves the cursor there.
+    rows: u32,
+    /// Width of the terminal in cells (0: not known). Older versions of ConPTY end every wrapped row with a line break of their own, so a
+    /// break after a full row can be the end of a line or the middle of one: see [`TextCollector::wrapped_here`].
     cols: usize,
+    /// A newer ConPTY: a line break always ends a line, unless the cursor is put back onto the end of that row right after it
+    /// ([`TextCollector::csi`], `H`): the last character comes again then, and what follows it is the rest of a line that wrapped.
+    new_conpty: bool,
+    /// The line that the break just before ended, as it was.
+    ended: Option<String>,
+    /// The cursor is on the last row of the screen, so every line break scrolls. ConPTY then hands on the `\n` of a break by itself,
+    /// apart from the `\r`, which it does nowhere else. Not known any more once the cursor was put somewhere.
+    scrolling: bool,
+    /// The last chunk ended with a `\r`.
+    cr_cut: bool,
     /// The command line that was typed last. It is complete where it ends, also when that is the end of a row.
     typed: String,
     /// A backspace came right after a full row. The cursor only stepped back onto the last character, which is still there: the
@@ -46,8 +57,18 @@ fn cell_width(c: char) -> usize {
 const MAX_PENDING: usize = 16 * 1024;
 
 impl TextCollector {
-    pub fn set_width(&mut self, cols: usize) {
+    pub fn set_size(&mut self, cols: usize, rows: u32) {
+        if self.rows == 0 && self.row == 0 && rows > 0 {
+            // (a new terminal: the cursor is in its first row)
+            self.row = 1;
+        }
         self.cols = cols;
+        self.rows = rows;
+    }
+
+    /// The build number of Windows (`None`: another system): from 21376 on ConPTY wraps rows in another way.
+    pub fn set_windows_build(&mut self, build: Option<u32>) {
+        self.new_conpty = build.is_some_and(|b| b >= 21376);
     }
 
     pub fn set_typed(&mut self, line: &str) {
@@ -61,6 +82,13 @@ impl TextCollector {
         self.cols > 0 && !self.line.is_empty() && self.line.chars().map(cell_width).sum::<usize>().is_multiple_of(self.cols)
     }
 
+    /// The row is full and a line break comes: is it only the wrap of a line that goes on in the next row? What an older ConPTY sends tells
+    /// most of the time. On the last row of the screen a wrap has a backspace in front of the break, and the end of a line has none. Above the
+    /// last row both look the same, except that nothing follows the end of a line at once (`feed` looks at that).
+    fn wrapped_here(&self) -> bool {
+        cfg!(windows) && !self.new_conpty && self.row_full() && !self.typed_ends_here() && (self.on_last || !self.scrolling)
+    }
+
     fn save_pending(&mut self, tail: &str) {
         if tail.len() <= MAX_PENDING {
             self.pending = tail.to_string();
@@ -70,10 +98,18 @@ impl TextCollector {
     /// Lines that were completed by `chunk`.
     pub fn feed(&mut self, chunk: &str) -> Vec<String> {
         let mut out = vec![];
+        if std::mem::take(&mut self.cr_cut) && chunk.starts_with('\n') {
+            self.scrolling = true;
+        }
         let mut input = std::mem::take(&mut self.pending);
         input.push_str(chunk);
+        self.cr_cut = input.ends_with('\r');
+        // the last thing was a break after a full row that was taken for a wrap, without the backspace that makes it one for certain
+        let mut open_break = false;
         let mut it = input.char_indices().peekable();
         while let Some((i, c)) = it.next() {
+            open_break = false;
+            let ended = self.ended.take();
             match c {
                 '\x1b' => {
                     let rest = &input[i + 1..];
@@ -92,7 +128,7 @@ impl TextCollector {
                                 }
                                 Some(k) => {
                                     let fin = body[k..].chars().next().unwrap_or('m');
-                                    self.csi(&body[..k], fin, &mut out);
+                                    self.csi(&body[..k], fin, ended, &mut out);
                                     let skip = 2 + k + 1;
                                     while it.peek().is_some_and(|(j, _)| *j < i + skip) {
                                         it.next();
@@ -124,13 +160,15 @@ impl TextCollector {
                 }
                 '\r' => self.cr = true,
                 '\n' => {
-                    // the row is full: the break after it is ConPTY's wrap on Windows, the line goes on
-                    if !(cfg!(windows) && self.row_full() && !self.typed_ends_here()) {
+                    if self.wrapped_here() {
+                        open_break = !self.on_last;
+                    } else {
+                        self.ended = Some(self.line.clone());
                         self.finish(&mut out);
                     }
                     self.on_last = false;
                     self.cr = false;
-                    self.row += 1;
+                    self.row = if self.rows > 0 { (self.row + 1).min(self.rows) } else { self.row + 1 };
                 }
                 '\x08' if !self.on_last && self.row_full() => self.on_last = true,
                 '\x08' => {
@@ -152,6 +190,11 @@ impl TextCollector {
                 }
             }
         }
+        // (a wrap comes in one piece with the text it was made for)
+        if open_break {
+            self.finish(&mut out);
+        }
+        self.ended = None;
         out
     }
 
@@ -164,9 +207,13 @@ impl TextCollector {
         self.line.clear();
     }
 
-    fn csi(&mut self, params: &str, fin: char, out: &mut Vec<String>) {
+    /// `ended`: the line that the character just before this sequence, a line break, has ended (it is the last one of `out`).
+    fn csi(&mut self, params: &str, fin: char, ended: Option<String>, out: &mut Vec<String>) {
         if fin != 'm' {
             self.on_last = false;
+        }
+        if matches!(fin, 'H' | 'f' | 'A' | 'J') {
+            self.scrolling = false;
         }
         let num = |s: &str, d: u32| s.split(';').next().and_then(|p| p.parse().ok()).unwrap_or(d);
         match fin {
@@ -175,6 +222,13 @@ impl TextCollector {
                 let mut p = params.split(';');
                 let row = p.next().and_then(|r| r.parse::<u32>().ok()).unwrap_or(1);
                 let col = p.next().and_then(|c| c.parse::<u32>().ok()).unwrap_or(1);
+                // (a wide character begins one cell before the end)
+                if let Some(line) = ended.filter(|l| self.new_conpty && !l.is_empty() && self.cols > 2 && col as usize + 1 >= self.cols) {
+                    out.pop();
+                    self.line = line;
+                    self.on_last = true;
+                    return;
+                }
                 if row > self.row && self.row != 0 {
                     // (the line is over also when its row is full: a wrapped row goes on after a line break, never by position)
                     if !self.line.trim().is_empty() {
@@ -239,21 +293,112 @@ mod tests {
     #[test]
     fn a_line_that_the_terminal_wrapped_is_joined() {
         let mut c = TextCollector::default();
-        c.set_width(10);
+        c.set_size(10, 0);
         let mut out = vec![];
         for chunk in ["abcdefghij\r\nklmno\r\n", "0123456789\r\n0123456789\r\nend\r\n", "中文中文中\r\nx\r\n"] {
             out.extend(c.feed(chunk));
         }
         assert_eq!(out, ["abcdefghijklmno", "01234567890123456789end", "中文中文中x"]);
+        // on the last row of the screen: a backspace, then the break
+        for chunk in ["ab\r", "\n", "0123456789\x08", "\r\nxyz\r", "\n", "0123456789\x08\r\n0123456789\x08\r\nend\r", "\n"] {
+            out.extend(c.feed(chunk));
+        }
+        assert_eq!(out[3..], ["ab", "0123456789xyz", "01234567890123456789end"]);
         // without a width every row is a line
         assert_eq!(all(&["abcdefghij\r\nklmno\r\n"]), ["abcdefghij", "klmno"]);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_printed_line_that_fills_the_row_is_a_line_of_its_own() {
+        let fed = |build: Option<u32>, chunks: &[&str]| {
+            let mut c = TextCollector::default();
+            c.set_size(10, 0);
+            c.set_windows_build(build);
+            chunks.iter().flat_map(|x| c.feed(x)).collect::<Vec<_>>()
+        };
+        // above the last row: nothing follows at once
+        assert_eq!(fed(Some(19045), &["0123456789\r\n", "next\r\n"]), ["0123456789", "next"]);
+        // on the last row: no backspace, whatever follows (also when the two characters of a later break are not apart)
+        assert_eq!(fed(Some(19045), &["ab\r", "\n", "0123456789\r", "\nnext\r", "\n0123456789\r\nend\r", "\n"]), ["ab", "0123456789", "next", "0123456789", "end"]);
+        // the screen was cleared: above the last row again
+        assert_eq!(fed(Some(19045), &["ab\r", "\n", "\x1b[2J\x1b[H", "0123456789\r\nxyz\r\n"]), ["ab", "0123456789xyz"]);
+        // rows that wrap without a break
+        assert_eq!(fed(Some(22631), &["0123456789\r\nnext\r\n0123456789wrapped\r\n"]), ["0123456789", "next", "0123456789wrapped"]);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_newer_conpty_puts_the_cursor_where_the_line_goes_on() {
+        let mut c = TextCollector::default();
+        c.set_size(10, 4);
+        c.set_windows_build(Some(26100));
+        let mut out = vec![];
+        // as Windows 11 (26100) sends it; the last row is the fourth
+        for chunk in ["fill\r\nfill\r\nfill\r\nfill\r", "\n", "012345678 \x1b[4;1H", "\n", "0123456789\x1b[4;1H\n0123456789\r\n\x1b[3;10H9ab\r\n", "0123456789\r\n\x1b[3;10H9abcdefghij\r\n\x1b[3;10Hjkl\x1b[4;1H", "\n中文中文中\r\n\x1b[3;9H中x\r", "\nend\r\n"] {
+            out.extend(c.feed(chunk));
+        }
+        assert_eq!(out[4..], ["012345678", "0123456789", "0123456789ab", "0123456789abcdefghijkl", "中文中文中x", "end"]);
+    }
+
+    /// What this system's ConPTY really sends for lines of every length around the width, in bursts and one by one.
+    #[cfg(windows)]
+    #[test]
+    fn lines_that_a_real_terminal_shows_come_back_as_they_were_printed() {
+        use portable_pty::{CommandBuilder, PtySize, native_pty_system};
+        use std::io::{Read, Write};
+        const COLS: u16 = 40;
+        let lens = [5, 39, 40, 41, 47, 80, 83, 40, 40, 120, 12, 80, 40, 3];
+        let lines: Vec<String> = (0..84).map(|i| format!("{i:03}_{}", "abcdefghijklmnopqrstuvwxyz".repeat(5)).chars().take(lens[i % lens.len()]).collect()).collect();
+        let d = tempfile::tempdir().unwrap();
+        std::fs::write(d.path().join("lines.txt"), lines.join("\n")).unwrap();
+        // (the first lines only bring the cursor to the last row: above it a burst cannot be told apart by an older ConPTY)
+        let script = "const l=require('fs').readFileSync('lines.txt','utf8').split('\\n');const w=(m)=>Atomics.wait(new Int32Array(new SharedArrayBuffer(4)),0,0,m);\
+            for(let i=0;i<20;i++)console.log('fill');w(300);\
+            for(let i=0;i<l.length;){const n=[1,1,4,9][i%4];process.stdout.write(l.slice(i,i+n).join('\\n')+'\\n');i+=n;w(i%3?15:0)}console.log('END');w(500)";
+        std::fs::write(d.path().join("print.js"), script).unwrap();
+        let pair = native_pty_system().openpty(PtySize { rows: 12, cols: COLS, pixel_width: 0, pixel_height: 0 }).unwrap();
+        let mut cmd = CommandBuilder::new("node");
+        cmd.arg("print.js");
+        cmd.cwd(d.path());
+        // (no Node here: nothing to look at)
+        let Ok(mut child) = pair.slave.spawn_command(cmd) else { return };
+        drop(pair.slave);
+        let mut reader = pair.master.try_clone_reader().unwrap();
+        let mut writer = pair.master.take_writer().unwrap();
+        let (tx, rx) = std::sync::mpsc::channel::<String>();
+        std::thread::spawn(move || {
+            let mut buf = [0u8; 8192];
+            while let Ok(n @ 1..) = reader.read(&mut buf) {
+                let text = String::from_utf8_lossy(&buf[..n]).into_owned();
+                if text.contains("\x1b[6n") {
+                    let _ = writer.write_all(b"\x1b[1;1R").and_then(|_| writer.flush());
+                }
+                if tx.send(text).is_err() {
+                    break;
+                }
+            }
+        });
+        let mut c = TextCollector::default();
+        c.set_size(COLS as usize, 12);
+        c.set_windows_build(crate::appinfo::windows_build());
+        let mut got: Vec<String> = vec![];
+        let mut raw = vec![];
+        while !got.iter().any(|l| l == "END") {
+            let Ok(chunk) = rx.recv_timeout(std::time::Duration::from_secs(30)) else { break };
+            got.extend(c.feed(&chunk));
+            raw.push(chunk);
+        }
+        let _ = child.kill();
+        let from = got.iter().position(|l| l.starts_with("000_")).unwrap_or_else(|| panic!("{raw:?}"));
+        assert_eq!(got[from..got.len() - 1], lines, "{raw:?}");
     }
 
     #[test]
     fn a_typed_line_that_fills_the_row_is_a_line_of_its_own() {
         // as the shells draw it: the line, then the cursor goes to the row below, where the program prints
         let mut c = TextCollector::default();
-        c.set_width(10);
+        c.set_size(10, 0);
         let mut out = c.feed("\x1b[HPS> \x1b[93mab\x1b[m\r\nPS> node\x1b[97m x\x1b[m");
         out.extend(c.feed("\x1b[3;1H\x1b[?25h"));
         out.extend(c.feed("SELF 42\r\n"));
@@ -265,7 +410,7 @@ mod tests {
     fn a_typed_line_that_fills_the_last_row_of_the_screen_is_a_line_of_its_own() {
         // the screen scrolls: a line break comes after it, as after a row that wrapped
         let mut c = TextCollector::default();
-        c.set_width(10);
+        c.set_size(10, 0);
         c.set_typed("node abcdefghijk");
         assert_eq!(c.feed("PS> node a\r\nbcdefghijk\r\nSELF 42\r\n"), ["PS> node abcdefghijk", "SELF 42"]);
         // what the program prints is joined as before
@@ -276,7 +421,7 @@ mod tests {
     fn a_backspace_after_a_full_row_takes_nothing_away() {
         let fed = |chunks: &[&str]| {
             let mut c = TextCollector::default();
-            c.set_width(4);
+            c.set_size(4, 0);
             chunks.iter().flat_map(|x| c.feed(x)).collect::<Vec<_>>()
         };
         if cfg!(windows) {
