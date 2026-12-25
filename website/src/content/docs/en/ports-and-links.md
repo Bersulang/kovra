@@ -66,6 +66,16 @@ Kovra only injects environment variables—it **never modifies your files**, nor
 
 </div>
 
+## Where requests really go
+
+When a proxy target is hard-coded in a file such as `vite.config`, Kovra can't change it, and a frontend may keep calling another environment's backend. On Windows, Kovra looks at which local ports a running service is really connected to and shows them on the service's row in the overview, for example `→ backend/api · Main`.
+
+- If the environment runs its own copy of that service but the requests go to another environment, you get a warning. When Kovra finds the hard-coded address, it names the file and line.
+- If the environment has no such service and uses the one in the main environment, that is normal and there is no warning.
+- The environment variables button on the service page opens the full list of **Actual Requests**.
+
+Only requests that were really made show up: open the page and use it for a moment. This isn't available on macOS yet.
+
 ## Merge modes: `append` and `replace`
 
 Service links support two merge modes:

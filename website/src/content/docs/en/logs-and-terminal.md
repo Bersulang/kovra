@@ -54,3 +54,14 @@ When a background service crashes, a toast notification appears in the bottom-ri
 
 - **Stop** sends `Ctrl+C` to the terminal.
 - **Restart** sends `Ctrl+C`, then re-runs the current start command.
+
+## Restart when configuration files change
+
+Many programs read `.env` or `application.yml` only once, at startup, so a change takes effect only after a restart. Turn on **Restart when configuration files change** in a service's settings and Kovra restarts it for you. The setting is off by default.
+
+- Turning it on fills in the usual files for the start method, such as `.env` and `.env.*`. Edit the list as you like; paths are relative to the service's working directory. `*` matches any characters in a file name, and subfolders aren't included.
+- A service restarts only when the content really changed. Saving a file without changing it does nothing.
+- When Kovra itself switches a branch or runs a Git operation, that doesn't cause another restart.
+- After two quick crashes in a row following automatic restarts, automatic restart is paused. Starting the service by hand resumes it.
+
+Vite and Next re-read `.env` by themselves, so they usually don't need it.
