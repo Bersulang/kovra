@@ -116,9 +116,9 @@ pub fn env_status_word(status: &str, lang: Lang) -> String {
     .to_string()
 }
 
-/// The main environment's mark, unless its name already says so (Kovra names it 主环境 / Main by default).
+/// The main environment's mark, unless its name already says so (Kovra names it 主目录 / Main by default).
 fn main_suffix(name: &str, lang: Lang) -> &'static str {
-    if ["主环境", "main"].iter().any(|m| name.trim().eq_ignore_ascii_case(m)) { "" } else { lang.t("（主环境）", " (main)") }
+    if ["主目录", "main"].iter().any(|m| name.trim().eq_ignore_ascii_case(m)) { "" } else { lang.t("（主目录）", " (main)") }
 }
 
 fn pid_text(name: &str, pid: Option<i64>, lang: Lang) -> String {
@@ -204,7 +204,7 @@ pub fn service_rows(services: &[Value], lang: Lang, indent: &str) -> Vec<String>
 }
 
 /// One link of `outbound`: where the service's requests go. `→ backend/api（dev :8101）`, `→ :5432 postgres.exe（PID 88）`,
-/// with `⚠ 不是本环境的 backend/api` when it reaches another environment's instance of a service its own environment runs.
+/// with `⚠ 不是这个工作树的 backend/api` when it reaches another environment's instance of a service its own environment runs.
 pub fn outbound_line(link: &Value, lang: Lang) -> String {
     let port = n(link, "port").unwrap_or(0);
     let mut line = match (s(link, "target"), link.get("external").filter(|x| x.is_object())) {
@@ -218,7 +218,7 @@ pub fn outbound_line(link: &Value, lang: Lang) -> String {
     if link.get("wrong_env").and_then(Value::as_bool) == Some(true) {
         let target = s(link, "target").unwrap_or("?");
         line.push_str("  ");
-        line.push_str(&if lang.is_en() { format!("⚠ not this environment's {target}") } else { format!("⚠ 不是本环境的 {target}") });
+        line.push_str(&if lang.is_en() { format!("⚠ not this environment's {target}") } else { format!("⚠ 不是这个工作树的 {target}") });
         if let Some(h) = link.get("hardcoded").filter(|h| h.is_object()) {
             line.push_str(&format!(" · {}:{}", s(h, "file").unwrap_or("?"), n(h, "line").unwrap_or(0)));
         }
@@ -397,13 +397,13 @@ pub fn error_text(e: &CallError, lang: Lang) -> String {
                 out.push(lang.t("项目：", "Projects:").to_string());
                 out.extend(projects.iter().map(|p| format!("  {}", candidate_text(p))));
             }
-            out.push(lang.t("用 -p/--project 和 -e/--env 指定环境，或在某个环境的工作树里运行。", "Pass -p/--project and -e/--env, or run inside an environment's worktree.").to_string());
+            out.push(lang.t("用 -p/--project 和 -e/--env 指定工作树，或在某个工作树里运行。", "Pass -p/--project and -e/--env, or run inside an environment's worktree.").to_string());
         }
         "blocked" => {
             for c in arr(&details, "conflicts") {
                 let services: Vec<&str> = arr(c, "services").iter().filter_map(Value::as_str).collect();
                 let (wt, env, list) = (s(c, "worktree").unwrap_or("?"), s(c, "env").unwrap_or("?"), services.join(", "));
-                out.push(if lang.is_en() { format!("  {wt} is in use by environment {env}: {list}") } else { format!("  目录 {wt} 正被环境 {env} 使用：{list}") });
+                out.push(if lang.is_en() { format!("  {wt} is in use by environment {env}: {list}") } else { format!("  目录 {wt} 正被工作树 {env} 使用：{list}") });
             }
             for x in arr(&details, "external") {
                 let port = n(x, "port").map(|p| format!(" :{p}")).unwrap_or_default();
@@ -493,8 +493,8 @@ mod tests {
 
     #[test]
     fn a_main_environment_named_main_is_not_marked_twice() {
-        let r = json!({ "project": { "id": "e2e", "name": "E2E" }, "environment": { "id": "main", "name": "主环境", "is_main": true } });
-        assert_eq!(env_header(&r, Lang::Zh), "E2E · 主环境");
+        let r = json!({ "project": { "id": "e2e", "name": "E2E" }, "environment": { "id": "main", "name": "主目录", "is_main": true } });
+        assert_eq!(env_header(&r, Lang::Zh), "E2E · 主目录");
         let e = api("ambiguous", "有多个服务：a/x, b/y。", json!({ "kind": "service", "name": "", "candidates": ["a/x", "b/y"] }));
         assert_eq!(error_text(&e, Lang::Zh), "有多个服务：a/x, b/y。");
     }
@@ -533,7 +533,7 @@ mod tests {
         let want = "Shop · feature-login (main)\n  web/dev     running   :3010  http://localhost:3010  PID 1234\n  api/server  crashed   :8010  exit code 1 · exited before ready\n  db/pg       external  :5432  postgres.exe (PID 88)";
         assert_eq!(out, want);
         r["environment"]["is_main"] = json!(true);
-        assert!(status_table(&r, Lang::Zh).starts_with("Shop · feature-login（主环境）\n"));
+        assert!(status_table(&r, Lang::Zh).starts_with("Shop · feature-login（主目录）\n"));
     }
 
     fn link(port: u16, target: Option<(&str, &str)>, wrong: bool) -> Value {
@@ -548,16 +548,16 @@ mod tests {
     #[test]
     fn the_status_table_says_where_requests_go() {
         let mut r = example();
-        r["services"][0]["outbound"] = json!([link(8101, Some(("backend/api", "dev")), true), link(8000, Some(("auth/api", "主环境")), false)]);
+        r["services"][0]["outbound"] = json!([link(8101, Some(("backend/api", "dev")), true), link(8000, Some(("auth/api", "主目录")), false)]);
         r["services"][0]["outbound"][0]["hardcoded"] = json!({ "file": "vite.config.ts", "line": 14, "url": "http://localhost:8101", "port": 8101 });
         let mut pg = link(5432, None, false);
         pg["external"] = json!({ "pid": 88, "name": "postgres.exe" });
         r["services"][1]["outbound"] = json!([pg]);
         let zh = status_table(&r, Lang::Zh);
-        let want_zh = "Shop · feature-login\n  web/dev     运行中    :3010  http://localhost:3010  PID 1234\n    → backend/api（dev :8101）  ⚠ 不是本环境的 backend/api · vite.config.ts:14\n    → auth/api（主环境 :8000）\n  api/server  崩溃      :8010  退出码 1 · exited before ready\n    → :5432 postgres.exe（PID 88）\n  db/pg       外部进程  :5432  postgres.exe（PID 88）";
+        let want_zh = "Shop · feature-login\n  web/dev     运行中    :3010  http://localhost:3010  PID 1234\n    → backend/api（dev :8101）  ⚠ 不是这个工作树的 backend/api · vite.config.ts:14\n    → auth/api（主目录 :8000）\n  api/server  崩溃      :8010  退出码 1 · exited before ready\n    → :5432 postgres.exe（PID 88）\n  db/pg       外部进程  :5432  postgres.exe（PID 88）";
         assert_eq!(zh, want_zh);
         let en = status_table(&r, Lang::En);
-        let want_en = "Shop · feature-login\n  web/dev     running   :3010  http://localhost:3010  PID 1234\n    → backend/api (dev :8101)  ⚠ not this environment's backend/api · vite.config.ts:14\n    → auth/api (主环境 :8000)\n  api/server  crashed   :8010  exit code 1 · exited before ready\n    → :5432 postgres.exe (PID 88)\n  db/pg       external  :5432  postgres.exe (PID 88)";
+        let want_en = "Shop · feature-login\n  web/dev     running   :3010  http://localhost:3010  PID 1234\n    → backend/api (dev :8101)  ⚠ not this environment's backend/api · vite.config.ts:14\n    → auth/api (主目录 :8000)\n  api/server  crashed   :8010  exit code 1 · exited before ready\n    → :5432 postgres.exe (PID 88)\n  db/pg       external  :5432  postgres.exe (PID 88)";
         assert_eq!(en, want_en);
         // without the field (an app from before it): no extra lines
         let mut old = example();
@@ -667,8 +667,8 @@ mod tests {
         let e = api("not_found", "No service x", json!({ "kind": "service", "name": "x", "candidates": [] }));
         assert_eq!(error_text(&e, Lang::Zh), "No service x");
 
-        let e = api("no_environment", "这个目录不在任何环境里", json!({ "cwd": "C:\\tmp", "projects": [{"id": "shop", "name": "Shop"}, {"id": "b", "name": "b"}] }));
-        assert_eq!(error_text(&e, Lang::Zh), "这个目录不在任何环境里\n项目：\n  Shop [shop]\n  b\n用 -p/--project 和 -e/--env 指定环境，或在某个环境的工作树里运行。");
+        let e = api("no_environment", "这个目录不在任何工作树里", json!({ "cwd": "C:\\tmp", "projects": [{"id": "shop", "name": "Shop"}, {"id": "b", "name": "b"}] }));
+        assert_eq!(error_text(&e, Lang::Zh), "这个目录不在任何工作树里\n项目：\n  Shop [shop]\n  b\n用 -p/--project 和 -e/--env 指定工作树，或在某个工作树里运行。");
         let en = error_text(&e, Lang::En);
         assert!(en.contains("Projects:\n  Shop [shop]") && en.ends_with("Pass -p/--project and -e/--env, or run inside an environment's worktree."), "{en}");
 
@@ -676,7 +676,7 @@ mod tests {
             "conflicts": [{ "worktree": "C:\\shop\\web", "env": "main", "services": ["web/dev", "web/sb"] }],
             "external": [{ "service": "db/pg", "port": 5432, "pid": 88, "name": "postgres.exe" }]
         }));
-        assert_eq!(error_text(&e, Lang::Zh), "Not started\n  目录 C:\\shop\\web 正被环境 main 使用：web/dev, web/sb\n  db/pg :5432 postgres.exe（PID 88）");
+        assert_eq!(error_text(&e, Lang::Zh), "Not started\n  目录 C:\\shop\\web 正被工作树 main 使用：web/dev, web/sb\n  db/pg :5432 postgres.exe（PID 88）");
         assert_eq!(error_text(&e, Lang::En), "Not started\n  C:\\shop\\web is in use by environment main: web/dev, web/sb\n  db/pg :5432 postgres.exe (PID 88)");
 
         let mut crashed = sv("api/server", "crashed");

@@ -288,7 +288,7 @@ pub fn single_basis(_def: &ServiceDef, r: &Resolved, _worktree: &Path, reason: S
         return tr!("服务设置里选了「程序自己决定」端口", "The service settings let the program decide its port").into();
     }
     match r.default_port {
-        Some(p) => trf!("服务设置里没有端口环境变量，启动命令里也没有 {{{{port}}}}，端口 {p} 无法为其它环境更换", "The service has no port variable and its start command has no {{{{port}}}}, so port {p} can't change for other environments"),
+        Some(p) => trf!("服务设置里没有端口环境变量，启动命令里也没有 {{{{port}}}}，端口 {p} 无法为其它工作树更换", "The service has no port variable and its start command has no {{{{port}}}}, so port {p} can't change for other worktrees"),
         None => tr!("服务设置里没有端口环境变量，启动命令里也没有 {{port}}", "The service has no port variable and its start command has no {{port}}").into(),
     }
 }
@@ -368,17 +368,6 @@ pub struct MemberPlan {
     pub branch: Option<String>,
     /// The folder of its deleted worktree, when files in it could not be removed.
     pub leftover: Option<String>,
-    /// Services of the repo that are "只能运行一份": they only exist in the main environment, so they are not listed here.
-    pub single_omitted: Vec<SingleOmitted>,
-}
-
-/// A "只能运行一份" service of a worktree that is not listed in a non-main environment.
-#[derive(Debug, Clone, Serialize)]
-pub struct SingleOmitted {
-    /// `repo/service`
-    pub service: String,
-    pub single: SingleReason,
-    pub single_basis: Option<String>,
 }
 
 #[derive(Debug, Clone)]
@@ -581,7 +570,7 @@ pub fn plan_project(
     for (ri, repo) in project.repos.iter().enumerate() {
         let path = native_path(&repo.path);
         let branch = main_wt[ri].as_ref().and_then(|w| w.branch.clone());
-        main_members.push(MemberPlan { repo: repo.name.clone(), worktree: Some(path.clone()), branch: branch.clone(), leftover: None, single_omitted: vec![] });
+        main_members.push(MemberPlan { repo: repo.name.clone(), worktree: Some(path.clone()), branch: branch.clone(), leftover: None });
         let (defs, error) = defs_or_error(repo, &path, broken.get(&repo.name));
         for (sname, def) in defs {
             let resolved = resolve(&def, Path::new(&path), windows);
@@ -814,7 +803,7 @@ pub fn plan_project(
     let mut envs: Vec<EnvPlan> = vec![];
     envs.push(EnvPlan {
         id: MAIN_ENV.into(),
-        name: tr!("主环境", "Main").into(),
+        name: tr!("主目录", "Main").into(),
         is_main: true,
         source: EnvSource::Main,
         members: main_members,
@@ -825,27 +814,22 @@ pub fn plan_project(
         let mut services: Vec<PlannedService> = vec![];
         for (ri, repo) in project.repos.iter().enumerate() {
             let Some(w) = &d.wts[ri] else {
-                members.push(MemberPlan { repo: repo.name.clone(), worktree: None, branch: None, leftover: d.leftovers.get(&repo.name).cloned(), single_omitted: vec![] });
+                members.push(MemberPlan { repo: repo.name.clone(), worktree: None, branch: None, leftover: d.leftovers.get(&repo.name).cloned() });
                 continue;
             };
             let path = native_path(&w.path);
             let wt_norm = norm_path(&w.path);
             let (defs, error) = defs_or_error(repo, &path, None);
-            let mut single_omitted = vec![];
             for (sname, def) in defs {
                 let short = format!("{}/{}", repo.name, sname);
                 let resolved = resolve(&def, Path::new(&path), windows);
                 let (single, single_basis) = single_with_basis(&def, &resolved, Path::new(&path), windows);
-                // a "只能运行一份" service only exists in the main environment
-                if let Some(reason) = single {
-                    single_omitted.push(SingleOmitted { service: short, single: reason, single_basis });
-                    continue;
-                }
                 let has_port = resolved.default_port.is_some() || resolved.control != PortControl::None;
-                let chosen = user_port(project, &wt_norm, &short).filter(|_| resolved.control != PortControl::None);
+                let chosen = user_port(project, &wt_norm, &short).filter(|_| single.is_none() && resolved.control != PortControl::None);
                 let (port, port_source) = if let Some(p) = chosen {
                     (Some(p), PortSource::User)
-                } else if has_port && !(wt_norm == norm_path(&repo.path)) {
+                // (one whose port cannot be given has the same one in every copy: only one of them runs at a time)
+                } else if has_port && single.is_none() && !(wt_norm == norm_path(&repo.path)) {
                     let known = ports.get(&wt_norm).and_then(|m| m.get(&short)).copied();
                     match known {
                         Some(p) => (Some(p), PortSource::Auto),
@@ -882,7 +866,6 @@ pub fn plan_project(
                 worktree: Some(path),
                 branch: w.branch.clone(),
                 leftover: None,
-                single_omitted,
             });
         }
         envs.push(EnvPlan { id: d.id, name: d.name, is_main: false, source: d.source, members, services });
@@ -1043,11 +1026,11 @@ pub fn link_hint(label: &str, project_value: Option<&str>, main: Option<(&Planne
     let Some((svc, up)) = main else { return LinkHint { config_port: Some(cfg), ..unknown } };
     let Some(mp) = svc.port else { return LinkHint { config_port: Some(cfg), ..unknown } };
     let (kind, warn, message) = if mp != cfg {
-        (HintKind::OtherPort, true, trf!("配置指向端口 {cfg}，但主环境的 {label} 现在在端口 {mp}", "The configuration points to port {cfg}, but {label} in the main environment is on port {mp} now"))
+        (HintKind::OtherPort, true, trf!("配置指向端口 {cfg}，但主目录的 {label} 现在在端口 {mp}", "The configuration points to port {cfg}, but {label} in the main directory is on port {mp} now"))
     } else if up {
-        (HintKind::Running, false, trf!("请求会发到主环境的 {label}（端口 {cfg}，运行中）", "Requests go to {label} in the main environment (port {cfg}, running)"))
+        (HintKind::Running, false, trf!("请求会发到主目录的 {label}（端口 {cfg}，运行中）", "Requests go to {label} in the main directory (port {cfg}, running)"))
     } else {
-        (HintKind::Stopped, true, trf!("主环境的 {label} 没在运行（配置指向端口 {cfg}）", "{label} in the main environment isn't running (the configuration points to port {cfg})"))
+        (HintKind::Stopped, true, trf!("主目录的 {label} 没在运行（配置指向端口 {cfg}）", "{label} in the main directory isn't running (the configuration points to port {cfg})"))
     };
     LinkHint { kind, warn, message, config_port: Some(cfg), main_port: Some(mp) }
 }
@@ -1498,7 +1481,7 @@ mod tests {
                 ("api", vec![wt("/code/api", Some("main")), wt("/code/api-x", Some("feature/login"))]),
             ],
         );
-        assert_eq!(names(&pl), vec!["主环境", "login"]);
+        assert_eq!(names(&pl), vec!["主目录", "login"]);
         let e = &pl.envs[1];
         assert!(e.members.iter().all(|m| m.worktree.is_some()), "both repos have their own worktree");
         assert_eq!(e.services.len(), 2);
@@ -1514,7 +1497,7 @@ mod tests {
                 ("api", vec![wt("/code/api", Some("main")), wt("/code/api_t", Some("bugfix/682-backend"))]),
             ],
         );
-        assert_eq!(names(&pl), vec!["主环境", "682-login"], "grouped by the number 682");
+        assert_eq!(names(&pl), vec!["主目录", "682-login"], "grouped by the number 682");
         assert_eq!(pl.envs[1].id, "682-login");
         assert!(pl.envs[1].members.iter().all(|m| m.worktree.is_some()));
     }
@@ -1544,7 +1527,7 @@ mod tests {
                 ("api", vec![wt("/code/api", Some("main")), wt("/code/api_two", Some("beta"))]),
             ],
         );
-        assert_eq!(names(&pl), vec!["主环境", "alpha", "beta"]);
+        assert_eq!(names(&pl), vec!["主目录", "alpha", "beta"]);
         // alpha only has the frontend: the backend is not in the environment at all
         let a = &pl.envs[1];
         assert!(a.members[0].worktree.is_some() && a.members[1].worktree.is_none());
@@ -1588,7 +1571,7 @@ mod tests {
                 ("api", vec![wt("/code/api", Some("main"))]),
             ],
         );
-        assert_eq!(names(&pl), vec!["主环境", "web_hotfix"]);
+        assert_eq!(names(&pl), vec!["主目录", "web_hotfix"]);
         assert_eq!(pl.envs[1].id, "web-hotfix");
         // a detached worktree can still join through its directory suffix
         let pl = plan(
@@ -1616,7 +1599,7 @@ mod tests {
                 ],
             )],
         );
-        assert_eq!(names(&pl), vec!["主环境", "682-a", "682-b"], "no number based grouping with one repository");
+        assert_eq!(names(&pl), vec!["主目录", "682-a", "682-b"], "no number based grouping with one repository");
         assert!(pl.envs[1].services.iter().all(|s| s.repo == "web"));
     }
 
@@ -1867,7 +1850,7 @@ mod tests {
             ..Default::default()
         });
         let pl = plan(&p, &list);
-        assert_eq!(names(&pl), vec!["主环境", "登录", "login"], "api_a leaves the group and stands alone");
+        assert_eq!(names(&pl), vec!["主目录", "登录", "login"], "api_a leaves the group and stands alone");
         assert_eq!(pl.envs[2].id, "login-2", "the id cannot clash with the record's");
         let rec = &pl.envs[1];
         assert_eq!(rec.source, EnvSource::Record);
@@ -1968,7 +1951,7 @@ mod tests {
     }
 
     #[test]
-    fn fixed_port_services_only_exist_in_the_main_environment() {
+    fn fixed_port_services_have_the_same_port_in_every_environment() {
         let p = project(vec![
             repo("web", &[("dev", vite())]),
             repo("auth", &[("api", fixed(8000))]),
@@ -1985,12 +1968,9 @@ mod tests {
         assert_eq!(auth.single, Some(SingleReason::PortFixed));
         assert_eq!(auth.port, Some(8000));
         let a = pl.find_env("aa").unwrap();
-        assert!(a.find_service("auth/api").is_none(), "even with a worktree of its own, a single instance service only exists in main");
-        let m = a.members.iter().find(|m| m.repo == "auth").unwrap();
-        assert!(m.worktree.is_some(), "the worktree is a member (for editing code)");
-        assert_eq!(m.single_omitted.len(), 1);
-        assert_eq!(m.single_omitted[0].service, "auth/api");
-        assert_eq!(m.single_omitted[0].single, SingleReason::PortFixed);
+        let own = a.find_service("auth/api").expect("a worktree of its own: it can be run from there");
+        assert_eq!((own.port, own.port_source, own.single), (Some(8000), PortSource::Default, Some(SingleReason::PortFixed)), "the port is not Kovra's to change");
+        assert!(!pl.ports.contains_key("/code/auth_a"), "none is handed out");
         // a service without any port is not restricted
         let worker = main.find_service("api/worker").unwrap();
         assert_eq!(worker.single, None);
@@ -2213,13 +2193,13 @@ mod tests {
         let cfg = Some("http://127.0.0.1:8000");
         let up = link_hint("auth", cfg, Some((auth, true)));
         assert_eq!((up.kind, up.warn), (HintKind::Running, false));
-        assert_eq!(up.message, "请求会发到主环境的 auth（端口 8000，运行中）");
+        assert_eq!(up.message, "请求会发到主目录的 auth（端口 8000，运行中）");
         let down = link_hint("auth", cfg, Some((auth, false)));
         assert_eq!((down.kind, down.warn), (HintKind::Stopped, true));
-        assert_eq!(down.message, "主环境的 auth 没在运行（配置指向端口 8000）");
+        assert_eq!(down.message, "主目录的 auth 没在运行（配置指向端口 8000）");
         let other = link_hint("auth", Some("http://127.0.0.1:8010"), Some((auth, true)));
         assert_eq!((other.kind, other.warn), (HintKind::OtherPort, true));
-        assert_eq!(other.message, "配置指向端口 8010，但主环境的 auth 现在在端口 8000");
+        assert_eq!(other.message, "配置指向端口 8010，但主目录的 auth 现在在端口 8000");
         for unreadable in [link_hint("auth", None, Some((auth, true))), link_hint("auth", Some("nonsense"), Some((auth, true))), link_hint("auth", cfg, None)] {
             assert_eq!((unreadable.kind, unreadable.warn), (HintKind::Unknown, false));
             assert_eq!(unreadable.message, "按项目配置，Kovra 不设置");
@@ -2453,7 +2433,7 @@ mod tests {
         let mut custom = ServiceDef::custom("python run.py");
         custom.port = Some(8000);
         let t = basis(&custom, SingleReason::PortFixed);
-        assert_eq!(t, "服务设置里没有端口环境变量，启动命令里也没有 {{port}}，端口 8000 无法为其它环境更换");
+        assert_eq!(t, "服务设置里没有端口环境变量，启动命令里也没有 {{port}}，端口 8000 无法为其它工作树更换");
         assert!(!t.contains("run.py") && !t.contains("写死"), "{t}");
         let other = ServiceDef { cmd: "node server.js".into(), port: Some(9000), launcher: Some("custom".into()), ..Default::default() };
         assert!(basis(&other, SingleReason::PortFixed).contains("9000"));

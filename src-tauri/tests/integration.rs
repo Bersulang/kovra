@@ -365,21 +365,21 @@ async fn the_hint_for_a_link_to_the_main_environment_follows_what_runs_there() {
     write_cfg(be_port);
     let h = hint().await.unwrap();
     assert_eq!((h.kind, h.warn), (HintKind::Stopped, true), "{h:?}");
-    assert!(h.message.contains("主环境的 backend 没在运行"), "{}", h.message);
+    assert!(h.message.contains("主目录的 backend 没在运行"), "{}", h.message);
 
     // running: neutral
     assert!(fx.sup.start_service(&service_key("t", MAIN_ENV, "backend/api")).await.unwrap().started);
     fx.wait_status(MAIN_ENV, "backend/api", ServiceStatus::Running, 30).await;
     let h = hint().await.unwrap();
     assert_eq!((h.kind, h.warn), (HintKind::Running, false), "{h:?}");
-    assert_eq!(h.message, format!("请求会发到主环境的 backend（端口 {be_port}，运行中）"));
+    assert_eq!(h.message, format!("请求会发到主目录的 backend（端口 {be_port}，运行中）"));
 
     // the configuration points at another port than the main backend uses now: warning
     let other = free_port();
     write_cfg(other);
     let h = hint().await.unwrap();
     assert_eq!((h.kind, h.warn), (HintKind::OtherPort, true), "{h:?}");
-    assert_eq!(h.message, format!("配置指向端口 {other}，但主环境的 backend 现在在端口 {be_port}"));
+    assert_eq!(h.message, format!("配置指向端口 {other}，但主目录的 backend 现在在端口 {be_port}"));
     fx.sup.stop_all().await.unwrap();
 }
 
@@ -432,11 +432,11 @@ async fn services_carry_the_category_of_their_launch_preset() {
 }
 
 // ------------------------------------------------------------------------------------------
-// c. fixed-port services only exist in the main environment
+// c. fixed-port services: the same port in every environment, one copy runs at a time
 // ------------------------------------------------------------------------------------------
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn a_fixed_port_service_only_exists_in_the_main_environment() {
+async fn a_fixed_port_service_runs_in_one_environment_at_a_time() {
     let fx = Fx::new(None);
     let frontend = fx.make_repo("frontend", &[("x", "feature/a")]);
     let auth = fx.make_repo("auth", &[("x", "feature/a")]);
@@ -451,15 +451,10 @@ async fn a_fixed_port_service_only_exists_in_the_main_environment() {
     let main = fx.env(MAIN_ENV).await;
     let auth_main = main.services.iter().find(|s| s.repo == "auth").unwrap();
     assert_eq!(auth_main.single, Some(SingleReason::PortFixed), "marked 只能运行一份");
-    // environment `a` has an auth worktree too, but a single-instance service is not listed there
+    // environment `a` has an auth worktree too: its service has the same port
     let env = fx.env("a").await;
-    assert!(env.services.iter().all(|s| s.repo != "auth"), "single instance services only exist in the main environment");
-    let m = env.members.iter().find(|m| m.repo == "auth").unwrap();
-    assert!(m.worktree.is_some(), "the worktree is still a member (for the code)");
-    assert_eq!(m.single_omitted.len(), 1);
-    assert_eq!(m.single_omitted[0].service, "auth/api");
-    assert_eq!(m.single_omitted[0].single, SingleReason::PortFixed);
-    assert!(m.single_omitted[0].single_basis.as_deref().unwrap().contains(&auth_port.to_string()), "{:?}", m.single_omitted);
+    let auth_a = env.services.iter().find(|s| s.repo == "auth").unwrap();
+    assert_eq!((auth_a.single, auth_a.port), (Some(SingleReason::PortFixed), Some(auth_port)));
     // the frontend is movable
     let web_row = env.services.iter().find(|s| s.repo == "frontend").unwrap();
     assert!(web_row.single.is_none());
@@ -478,21 +473,29 @@ async fn a_fixed_port_service_only_exists_in_the_main_environment() {
         .unwrap()
         .id;
     let e = fx.env(&id).await;
-    assert!(e.services.is_empty(), "the worktree exists, its service does not run here");
+    assert_eq!(e.services.iter().map(|s| s.port).collect::<Vec<_>>(), [Some(auth_port)], "it can be run from there");
     assert!(e.members.iter().find(|m| m.repo == "auth").unwrap().worktree.is_some());
 
-    // starting `a` starts the frontend only; auth is the main environment's and stays down
+    // the main environment runs auth: starting `a` starts the frontend, which uses that one
+    let key = |env: &str| service_key("t", env, "auth/api");
+    assert!(fx.sup.start_service(&key(MAIN_ENV)).await.unwrap().started);
+    fx.wait_status(MAIN_ENV, "auth/api", ServiceStatus::Running, 30).await;
     fx.sup.start_env("t", "a", false, None).await.unwrap();
     fx.wait_status("a", "frontend/web", ServiceStatus::Running, 30).await;
-    assert!(!ready::port_open(auth_port).await, "auth is not started by another environment");
-    assert_eq!(fx.rt(MAIN_ENV, "auth/api").status, ServiceStatus::NotStarted);
+    assert_eq!(fx.rt("a", "auth/api").status, ServiceStatus::NotStarted, "one copy at a time");
     let logs = fx.logs("a", "frontend/web");
-    assert!(logs.iter().any(|l| l == "AUTH="), "the link to auth is not set: {logs:?}");
-    // the hint is about the main environment's auth, which is not running
-    let cfg = fx.sup.get_effective_config("t", "a").await.unwrap();
-    let l = &cfg.iter().find(|s| s.repo == "frontend").unwrap().links[0];
-    assert_eq!(l.state, LinkState::NotInEnv);
-    assert_eq!(fx.sup.running_summary().count, 1);
+    assert!(logs.iter().any(|l| *l == format!("AUTH=http://127.0.0.1:{auth_port}")), "{logs:?}");
+    assert_eq!(fx.sup.running_summary().count, 2);
+    // changing over: the main one stops, the one of `a` starts, and then the main environment leaves that one alone
+    fx.sup.stop_service(&key(MAIN_ENV)).await.unwrap();
+    assert!(fx.sup.start_service(&key("a")).await.unwrap().started);
+    fx.wait_status("a", "auth/api", ServiceStatus::Running, 30).await;
+    assert!(ready::port_open(auth_port).await);
+    fx.sup.start_env("t", MAIN_ENV, false, None).await.unwrap();
+    fx.wait_status(MAIN_ENV, "frontend/web", ServiceStatus::Running, 30).await;
+    assert_ne!(fx.rt(MAIN_ENV, "auth/api").status, ServiceStatus::Crashed);
+    assert!(!fx.rt(MAIN_ENV, "auth/api").status.is_active());
+    assert_eq!(fx.rt("a", "auth/api").status, ServiceStatus::Running);
     fx.sup.stop_all().await.unwrap();
 }
 
@@ -2378,7 +2381,7 @@ async fn a_chosen_port_is_checked_saved_followed_by_connections_and_restorable()
     }
     // taken by another service of the project, in the main environment or in another one
     let c = fx.sup.check_service_port("t", "aa", api, fe as i64).await.unwrap();
-    assert!(c.error.as_deref().is_some_and(|e| e.contains("已被 主环境 / web 使用")), "{c:?}");
+    assert!(c.error.as_deref().is_some_and(|e| e.contains("已被 主目录 / web 使用")), "{c:?}");
     let e = fx.sup.set_service_port("t", "aa", api, Some(fe as i64 + 10)).await.unwrap_err();
     assert!(e.contains("已被 aa / web 使用"), "{e}");
     // the service's own port is not a conflict; ports below 1024 only warn

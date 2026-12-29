@@ -1,31 +1,17 @@
-import { ArrowDown, ArrowUp, CaseSensitive, Check, ChevronDown, ChevronUp, ClipboardPaste, Copy, Eraser, ExternalLink, FileText, MoreHorizontal, Pencil, Pin, Play, Plus, Regex, RotateCw, Search, SlidersHorizontal, Sparkles, Square, TextSelect, Trash2, TriangleAlert, Undo2, X } from "lucide-react";
+import { ArrowDown, ArrowUp, CaseSensitive, Check, ChevronDown, ChevronUp, ClipboardPaste, Copy, Eraser,  FileText, Pencil, Plus, Regex,  Search, Sparkles,  TextSelect, Trash2, Undo2, X } from "lucide-react";
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
-import { api } from "../lib/api";
 import { copyText, readClipboardText } from "../lib/clipboard";
 import { platformInfo } from "../lib/format";
-import { useNow } from "../lib/hooks";
 import { isImeKey } from "../lib/keys";
 import { logStore } from "../lib/logmodel";
-import { sourceRows } from "../lib/project";
-import { ago, crashLine, currentCommand, displayName, shownCommand, fullName, isActive, shortUptime, shownStatus, stateWord, shellShort, termTitles } from "../lib/status";
-import { useStore, type PendingOp, type ServiceTab, type TermColor } from "../lib/store";
+import { displayName, shellShort, termTitles } from "../lib/status";
+import { useStore,  type ServiceTab, type TermColor } from "../lib/store";
 import * as termhub from "../lib/termhub";
 import { useEffective } from "../lib/useEffective";
-import type { EffectiveService, EnvironmentInfo, ServiceInfo, ShellList } from "../lib/types";
-import { BranchPicker } from "./BranchPicker";
-import { AutoRestartChip } from "./AutoRestartChip";
-import { ExtBar } from "./ExtBar";
-import { ElsewhereChip, UsageChip } from "./UsageChart";
-import { LogView } from "./LogView";
+import type { EnvironmentInfo, ServiceInfo, ShellList } from "../lib/types";
 import { Button } from "./Button";
 import { MenuButton, useMenu, type MenuItem } from "./Menu";
-import { serviceMoreMenu } from "./menus";
-import { ServiceSettingsTab } from "./ServiceSettings";
-import { PortButton, PortClash, UserPin } from "./PortControl";
-import { InfoTip } from "./ui";
-import { t, tr } from "../lib/i18n";
-
-const SHELL_TIP = () => t("额外终端的目录和环境变量与这个服务一致：端口、其它服务的地址都和服务运行时相同。");
+import { t } from "../lib/i18n";
 
 /** VS Code-style subtle terminal tab color dots. */
 const TERM_COLOR_HEX: Record<TermColor, string> = {
@@ -44,16 +30,12 @@ const TERM_COLOR_LIST: { id: TermColor | null; label: string; hex?: string }[] =
   { id: "red", get label() { return t("红色"); }, hex: TERM_COLOR_HEX.red },
 ];
 
-/** The page header: one row, always. What does not fit is cut with an ellipsis, never wrapped. */
-const HEADER = "flex min-h-[48px] shrink-0 flex-nowrap items-center gap-2.5 overflow-hidden px-5 py-1.5 max-[1000px]:gap-2 max-[1000px]:px-4";
-
-/** The main area when a service is chosen: header, tabs and the terminal (its own or an extra one), the variables or the settings. */
-export function ServicePage({ env, s }: { env: EnvironmentInfo; s: ServiceInfo }) {
-  const { svcTerms, ensureServiceTerm, tabs, termTab, terms, showTerm, setTab, blocked, openVarsModal, openTerminal, closeTerminal, clearLogs, termLabels, termColors, setTermLabel, setTermColor } = useStore();
+/** The terminals of a service: its own (what it prints, live, and where to type) and the ones opened beside it. */
+export function Terminals({ env, s }: { env: EnvironmentInfo; s: ServiceInfo }) {
+  const { svcTerms, ensureServiceTerm, tabs, termTab, terms, showTerm, openTerminal, closeTerminal, clearLogs, termLabels, termColors, setTermLabel, setTermColor } = useStore();
   const [editingTab, setEditingTab] = useState<string | null>(null);
   const tabMenu = useMenu(t("终端标签"));
-  // a service page opens on its terminal (the service's shell: what it prints, live, and where to type); 日志 is one click away
-  const tab: ServiceTab = tabs[s.key] ?? "terminal";
+  const tab: ServiceTab = tabs[s.key] ?? "logs";
   // the extra terminals of this service, and the one shown (the service's own when none is chosen)
   const extra = useMemo(() => terms.filter((term) => term.service === s.key), [terms, s.key]);
   const shown = extra.find((term) => term.info.id === termTab[s.key]);
@@ -102,20 +84,15 @@ export function ServicePage({ env, s }: { env: EnvironmentInfo; s: ServiceInfo }
   const search = useSearch(shownHandle);
   const errs = useErrors(shownHandle);
   useSyncExternalStore(logStore.subscribe, logStore.getVersion);
-  const logN = logStore.count(s.key);
-  const hasLinkWarn = !!cfg?.links.some((l) => l.state === "not_in_env" && l.hint?.warn);
-  // requests that reach another environment's instance of a service this environment runs itself (the list is in the variables window)
-  const wrongEnv = (s.outbound ?? []).some((l) => l.wrong_env);
   const onTerm = tab === "terminal";
-  const strip = "-mb-px flex h-full items-center border-b-2 px-0 outline-none";
-  const inStrip = "flex shrink-0 items-center border-b-2 px-0 outline-none";
+  const inStrip = "gi flex shrink-0 items-center px-0 outline-none";
   // the tab that is shown scrolls into view in a strip that is too narrow for them all
   const stripRef = useRef<HTMLDivElement>(null);
   useEffect(() => {
     stripRef.current?.querySelector('[aria-selected="true"]')?.scrollIntoView({ inline: "nearest", block: "nearest" });
   }, [shown?.info.id, extra.length, onTerm]);
-  const on = "border-accent text-fg";
-  const off = "border-transparent text-muted hover:text-fg";
+  const on = "text-fg";
+  const off = "text-muted hover:text-fg";
   const ownTabKey = `own:${s.key}`;
   const ownDisplay = termLabels[ownTabKey] || ownTitle;
   const ownColor = termColors[ownTabKey];
@@ -194,13 +171,10 @@ export function ServicePage({ env, s }: { env: EnvironmentInfo; s: ServiceInfo }
 
   return (
     <section aria-label={t("服务页")} data-testid="workspace" data-tab={tab} className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-panel">
-      <ServiceHeader env={env} s={s} />
-      <ServiceFacts s={s} />
-      <div role="tablist" aria-label={t("服务页标签")} data-testid="tabs" className="flex h-[34px] shrink-0 items-center gap-[18px] border-b border-line px-5 max-[1000px]:gap-3.5 max-[1000px]:px-4">
-        <div ref={stripRef} className="flex h-[35px] min-w-0 shrink items-stretch gap-3.5 self-start overflow-x-auto overflow-y-hidden [scrollbar-width:none] max-[1000px]:gap-3 [&::-webkit-scrollbar]:hidden" data-testid="term-tabs">
-          <button type="button" role="tab" aria-selected={tab === "logs"} data-tab="logs" onClick={() => setTab(s.key, "logs")} className={`${inStrip} ${tab === "logs" ? on : off}`}>{tr("日志{p0}", { p0: logN > 0 && <span className="ml-[5px] text-[11px] text-faint tnum" data-testid="log-count">{logN}</span> })}</button>
+      <div role="tablist" aria-label={t("服务页标签")} data-testid="tabs" data-glide="line" className="flex h-[36px] shrink-0 items-center gap-[18px] border-b border-line px-6 max-[1000px]:gap-3.5 max-[1000px]:px-4">
+        <div ref={stripRef} className="flex h-[36px] min-w-0 shrink items-stretch gap-3.5 self-start overflow-x-auto overflow-y-hidden [scrollbar-width:none] max-[1000px]:gap-3 [&::-webkit-scrollbar]:hidden" data-testid="term-tabs">
           {editingTab === ownTabKey ? (
-            <span className={`${inStrip} ${onTerm && !shown ? on : off}`}>
+            <span data-on={(onTerm && !shown) || undefined} className={`${inStrip} ${onTerm && !shown ? on : off}`}>
               {ownColor && <span aria-hidden className="mr-1.5 h-1.5 w-1.5 shrink-0 rounded-full" style={{ background: TERM_COLOR_HEX[ownColor] }} />}
               <TermRenameInput
                 initial={ownDisplay}
@@ -218,6 +192,7 @@ export function ServicePage({ env, s }: { env: EnvironmentInfo; s: ServiceInfo }
               role="tab"
               aria-selected={onTerm && !shown}
               data-tab="terminal"
+              data-on={(onTerm && !shown) || undefined}
               data-term-tab=""
               onClick={() => showTerm(s.key, "")}
               onDoubleClick={() => startRename(ownTabKey)}
@@ -236,6 +211,7 @@ export function ServicePage({ env, s }: { env: EnvironmentInfo; s: ServiceInfo }
             return (
               <span
                 key={term.info.id}
+                data-on={(onTerm && shown === term) || undefined}
                 onContextMenu={(e) => openTabMenu(e, { tabKey: term.info.id, isExtra: true, extraId: term.info.id, targetShell: term.info.shell, targetHandle: h })}
                 className={`group/tab ${inStrip} gap-1.5 ${onTerm && shown === term ? on : off}`}
               >
@@ -282,10 +258,6 @@ export function ServicePage({ env, s }: { env: EnvironmentInfo; s: ServiceInfo }
         </div>
         {tabMenu.node}
         <NewTerminal s={s} />
-        <span aria-hidden className="h-4 w-px shrink-0 bg-line2" />
-        <button type="button" role="tab" aria-selected={tab === "settings"} data-tab="settings" onClick={() => setTab(s.key, "settings")} className={`${strip} shrink-0 ${tab === "settings" ? on : off}`}>
-          {t("设置")}
-        </button>
         <span className="ml-auto flex shrink-0 items-center gap-0.5">
           {onTerm && (
             <>
@@ -305,111 +277,14 @@ export function ServicePage({ env, s }: { env: EnvironmentInfo; s: ServiceInfo }
               )}
             </>
           )}
-          <Button
-            variant="icon"
-            data-testid="open-vars-btn"
-            data-wrong-env={wrongEnv ? "true" : undefined}
-            title={wrongEnv ? t("查看生效环境变量和实际请求（有请求发到了其它环境的同名服务）") : hasLinkWarn ? t("查看生效环境变量（存在未映射的关联服务提醒）") : t("查看生效环境变量")}
-            aria-label={t("查看生效环境变量")}
-            onClick={() => openVarsModal(s.key)}
-            className="relative"
-          >
-            <SlidersHorizontal size={14} />
-            {(hasLinkWarn || wrongEnv) && <span aria-hidden className="absolute right-1 top-1 h-1.5 w-1.5 rounded-full bg-[var(--warn)]" />}
-          </Button>
-          <MenuButton label={t("更多")} title={t("更多")} items={serviceMoreMenu(s)} className="flex h-7 w-7 items-center justify-center rounded-md text-muted hover:bg-sel hover:text-fg">
-            <MoreHorizontal size={15} />
-          </MenuButton>
         </span>
       </div>
-      {onTerm && (s.status === "external" || blocked[s.key]) && <ExtBar env={env} s={s} />}
-      {tab === "logs" && (
-        <LogView
-          keys={[s.key]}
-          names={{ [s.key]: displayName(s, env.services) }}
-          meta={{
-            [s.key]: {
-              key: s.key,
-              name: displayName(s, env.services),
-              envName: env.name,
-              branch: s.branch,
-              port: s.port,
-              status: s.status,
-              exitCode: s.exit_code,
-              cmd: currentCommand(s),
-              cwd: s.worktree,
-            },
-          }}
-          onClear={() => logStore.clear(s.key)}
-          footer={<ExitLine s={s} />}
-        />
-      )}
       {onTerm && (
         <>
-          <TermHost
-            handle={shownHandle}
-            search={search}
-            focusOnOpen={!!shown}
-            envName={env.name}
-            svc={s}
-            svcName={displayName(s, env.services)}
-            isOwn={!shown}
-          />
-          <StatusBar shell={shown ? shown.info.shell_name : shellName} cwd={shown ? shown.info.cwd : (cfg?.cwd ?? s.worktree)} cfg={cfg} onOpenVars={() => openVarsModal(s.key)}>
-            {shown ? (
-              <span className="ml-auto inline-flex shrink-0 items-center gap-1">
-                <InfoTip text={SHELL_TIP()} />
-              </span>
-            ) : (
-              s.env_stale && <StaleNote s={s} />
-            )}
-          </StatusBar>
+          <TermHost handle={shownHandle} search={search} focusOnOpen={!!shown} envName={env.name} svc={s} svcName={displayName(s, env.services)} isOwn={!shown} />
         </>
       )}
-      {tab === "settings" && <ServiceSettingsTab key={s.key} s={s} env={env} />}
     </section>
-  );
-}
-
-/** The line under a finished run: when it ended, with what, and what that usually means. */
-function ExitLine({ s }: { s: ServiceInfo }) {
-  const now = useNow(1000);
-  if (isActive(s.status) || s.exited_at_ms == null) return null;
-  const crashed = s.status === "crashed";
-  const last = logStore.lastError(s.key)?.text.trim() ?? "";
-  const hint = !crashed ? "" : /EADDRINUSE|already in use|address already|占用/.test(last) ? t("端口被别的进程占着：结束它，或者给这个服务换一个端口。") : s.exit_code === 127 || /not found|不是内部或外部命令|ENOENT/.test(last) ? t("找不到要运行的命令：检查命令和依赖有没有装好。") : s.exit_code != null && s.exit_code !== 0 ? t("程序自己退出了：往上看最后几条错误。") : "";
-  return (
-    <div data-testid="exit-line" className={`flex shrink-0 items-center gap-2 border-t border-line px-5 py-1.5 text-[12px] ${crashed ? "bg-[var(--bad-bg)] text-err" : "text-muted"}`}>
-      <span>{tr("进程已{p0}{p1} · {ago}", { p0: crashed ? t("崩溃") : t("停止"), p1: s.exit_code != null ? t("，退出码 {exit_code}", { exit_code: s.exit_code }) : "", ago: ago(s.exited_at_ms, now) })}</span>
-      {hint && <span className="text-muted">· {hint}</span>}
-    </div>
-  );
-}
-
-/** The strip under the header: PID, running time, CPU / memory of the process tree; a crash says so with a fix button. */
-function ServiceFacts({ s }: { s: ServiceInfo }) {
-  const now = useNow(1000);
-  const { setPortFix, blocked } = useStore();
-  const crashed = s.status === "crashed";
-  const err = crashed ? logStore.lastError(s.key)?.text.trim() || s.reason || "" : "";
-  const portIssue = crashed && !!s.port && (!!blocked[s.key] || /EADDRINUSE|already in use|address already|占用/.test(err));
-  return (
-    <>
-      {crashed && (
-        <div role="alert" data-testid="crash-banner" className="mx-4 mt-1 flex items-center gap-2 rounded-md bg-[var(--bad-bg)] px-3 py-1.5 text-[12px] text-err">
-          <TriangleAlert size={13} className="shrink-0" />
-          <span className="min-w-0 flex-1 truncate" data-tip={err || undefined}>
-            {crashLine(s, now)}
-            {err ? ` · ${err}` : ""}
-          </span>
-          {portIssue && (
-            <Button className="!h-6" data-testid="banner-fix" onClick={() => setPortFix(s.key)}>
-              {t("处理端口")}
-            </Button>
-          )}
-        </div>
-      )}
-    </>
   );
 }
 
@@ -437,160 +312,6 @@ function NewTerminal({ s }: { s: ServiceInfo }) {
   );
 }
 
-/** 「● 环境变量已变更，下次启动生效」: a click restarts the service (the shell is rebuilt with the new values). */
-function StaleNote({ s }: { s: ServiceInfo }) {
-  const { restartService, pending } = useStore();
-  return (
-    <button
-      type="button"
-      data-testid="env-stale"
-      disabled={!!pending[s.key]}
-      onClick={() => void restartService(s.key)}
-      data-tip={t("环境变量改过了，这个终端还是旧值。点击重启以使用新值。")}
-      className="ml-auto inline-flex shrink-0 items-center gap-1.5 text-warn hover:underline"
-    >
-      <TriangleAlert size={12} /> {t("环境变量已变更，下次启动生效")}
-    </button>
-  );
-}
-
-/** The state of the service in words: 「未启动」「启动中」「运行中 00:12」「已停止」「已崩溃 (1)」. */
-function StateChip({ s, op }: { s: ServiceInfo; op: PendingOp | undefined }) {
-  const now = useNow(1000);
-  const shown = shownStatus(s.status, op);
-  const tone = shown.status === "crashed" ? "bad" : shown.status === "external" ? "ext" : shown.status === "running" ? "ok" : shown.status === "starting" || shown.status === "stopping" || shown.status === "restarting" ? "warn" : undefined;
-  const running = s.status === "running" && !op && s.started_at_ms;
-  const last = s.status === "crashed" ? logStore.lastError(s.key)?.text.trim() : undefined;
-  const tip = s.status === "crashed" ? [s.reason, last, s.blocked_by ? t("{blocked_by} 在等它", { blocked_by: s.blocked_by }) : null].filter(Boolean).join("\n") || undefined : s.status === "starting" ? (s.reason ?? undefined) : undefined;
-  return (
-    <span className="chip" data-tone={tone} data-testid="state" data-status={shown.status} data-tip={tip}>
-      {tone && <span className="dot" style={{ background: "currentColor", animation: tone === "warn" ? "dot-ping 1.2s infinite" : undefined }} />}
-      <span>
-        {running ? (
-          <>{tr("运行中 {span}", { span: <span className="font-mono" data-testid="uptime">
-              {shortUptime(s.started_at_ms!, now)}
-            </span> })}</>
-        ) : shown.status === "crashed" ? (
-          s.exit_code != null ? t("已崩溃 ({exit_code})", { exit_code: s.exit_code }) : t("已崩溃")
-        ) : shown.status === s.status ? (
-          stateWord(s)
-        ) : (
-          shown.label
-        )}
-      </span>
-    </span>
-  );
-}
-
-/** The command the service runs ("▶ npm run dev -- --host", 「手动」 when typed by hand): a menu with 复制命令, 恢复默认命令, 设为固定启动命令. */
-function CommandChip({ s }: { s: ServiceInfo }) {
-  const { resetCommand, pinCommand, notify } = useStore();
-  const cmd = currentCommand(s);
-  const custom = s.custom_command != null;
-  const items: MenuItem[] = [
-    { heading: custom ? t("当前命令（你手动运行的）") : t("当前命令（Kovra 组装的）") },
-    { id: "copy-cmd", label: t("复制命令"), icon: <Copy size={14} />, onSelect: async () => ((await copyText(cmd)) ? notify(t("已复制命令")) : undefined) },
-    { separator: true },
-    { id: "reset-cmd", label: t("恢复默认命令"), icon: <Undo2 size={14} />, disabled: !custom, why: t("现在用的就是默认命令"), tip: t("默认命令：{default_command}", { default_command: s.default_command }), onSelect: () => void resetCommand(s.key) },
-    { id: "pin-cmd", label: t("设为该服务的固定启动命令"), icon: <Pin size={14} />, disabled: !custom, why: t("现在用的就是默认命令"), tip: t("保存到项目文件，以后每次都用这个命令启动。"), onSelect: () => void pinCommand(s.key) },
-  ];
-  return (
-    <MenuButton
-      label={t("当前命令")}
-      title={t("当前命令：{cmd}{p1}", { cmd, p1: custom ? t("（你手动运行的）") : "" })}
-      items={items}
-      align="end"
-      data-testid="command-chip"
-      data-custom={custom ? "true" : undefined}
-      className="flex h-[30px] min-w-[104px] max-w-[440px] shrink-[4] items-stretch overflow-hidden rounded-md border border-line2 bg-panel text-left font-mono text-[12px] hover:bg-hover focus-visible:outline-2 focus-visible:outline-pine"
-    >
-      <span className="flex min-w-0 flex-1 items-center gap-2 px-2.5">
-        <Play size={10} fill="currentColor" className="shrink-0 text-pine" />
-        <span className="min-w-0 truncate" data-testid="command-text">
-          {shownCommand(s) || t("（没有命令）")}
-        </span>
-        {custom && <span className="shrink-0 rounded bg-accent-bg px-[5px] font-sans text-[11px] leading-[16px] text-pine">{t("手动")}</span>}
-      </span>
-      <span className="flex shrink-0 items-center border-l border-line2 px-2 text-muted">
-        <ChevronDown size={13} />
-      </span>
-    </MenuButton>
-  );
-}
-
-function ServiceHeader({ env, s }: { env: EnvironmentInfo; s: ServiceInfo }) {
-  const { startService, stopService, restartService, pending, switching, openProcesses, takeOver } = useStore();
-  const rows = sourceRows(env);
-  const row = rows.find((r) => r.repo === s.repo);
-  const op = pending[s.key];
-  const act = isActive(s.status);
-  const name = displayName(s, env.services);
-  const whole = fullName(s, env.services);
-  const wtKey = row?.path ? row.path.replace(/\\/g, "/").replace(/\/+$/, "").toLowerCase() : "";
-  const switchingNow = !!row && (row.switching || (!!wtKey && !!switching[wtKey]));
-  return (
-    <div className={HEADER} data-testid="toolbar" data-kind="service">
-      <div className="flex min-w-0 shrink items-center gap-1.5 text-[15px]" data-testid="crumb">
-        <button type="button" data-testid="crumb-env" onClick={() => openProcesses()} title={t("回到进程表")} className="min-w-0 max-w-[160px] truncate text-faint hover:text-fg">
-          {env.name}
-        </button>
-        <span className="text-faint">/</span>
-        <h2 className="m-0 min-w-0 shrink-0 max-w-[170px] truncate text-[15px] font-semibold" title={whole} aria-label={whole} data-testid="svc-title">
-          {name}
-        </h2>
-      </div>
-      <StateChip s={s} op={op} />
-      {row && (
-        <span data-repo={row.repo} className="flex min-w-[96px] shrink-[2]">
-          <BranchPicker env={env} row={row} busy={switchingNow} />
-        </span>
-      )}
-      {s.port != null && (
-        <span className="chip font-mono !gap-0 !px-0" data-testid="port-chip">
-          <PortButton env={env} s={s} className="flex items-center gap-1 rounded-l-full py-0 pl-2.5 pr-1.5 hover:text-fg">
-            <span className="font-sans max-[1000px]:hidden">{t("端口")}</span>
-            {s.port}
-            <UserPin s={s} />
-            <PortClash env={env} s={s} />
-          </PortButton>
-          {s.url && s.status === "running" ? (
-            <a href={s.url} data-testid="svc-url" onClick={(e) => (e.preventDefault(), void api.openUrl(s.url!))} className="flex items-center rounded-r-full border-l border-line2 py-0 pl-1.5 pr-2 hover:text-fg" title={t("在浏览器打开 {url}", { url: s.url })} aria-label={t("在浏览器打开 {url}", { url: s.url })}>
-              <ExternalLink size={11} className="shrink-0" />
-            </a>
-          ) : (
-            <span className="flex items-center border-l border-line2 py-0 pl-1.5 pr-2 text-faint" title={t("服务运行后可访问")} data-testid="svc-url-idle">
-              <ExternalLink size={11} className="shrink-0" />
-            </span>
-          )}
-        </span>
-      )}
-      <ElsewhereChip s={s} name={name} />
-      <UsageChip s={s} />
-      <AutoRestartChip s={s} />
-      <span className="min-w-0 flex-1" />
-      <CommandChip s={s} />
-      {act && (
-        <Button variant="icon" className="!h-[30px] !w-[30px] !border-line2" busy={op === "restarting"} disabled={!!s.error || (!!op && op !== "restarting")} why={s.error ? t("仓库不可用，无法重启") : undefined} title={t("重启（先 Ctrl+C，再打入当前命令）")} aria-label={t("重启 {name}", { name })} onClick={() => void restartService(s.key)}>
-          <RotateCw size={14} />
-        </Button>
-      )}
-      {s.status === "external" && s.external ? (
-        <Button variant="primary" className="shrink-0 !h-[30px]" busy={op === "starting"} disabled={!!op} title={t("结束外部进程，再用当前命令在下面的终端里启动")} aria-label={t("接管 {name}", { name })} data-testid="header-takeover" onClick={() => void takeOver(s.key, s.external!)}>
-          {t("接管")}
-        </Button>
-      ) : act ? (
-        <Button variant="outline" className="shrink-0 !h-[30px]" busy={op === "stopping"} disabled={!!op && op !== "stopping"} title={t("停止（相当于在终端里按 Ctrl+C）")} aria-label={t("停止 {name}", { name })} onClick={() => void stopService(s.key)}>
-          <Square size={11} fill="currentColor" /> {t("停止")}
-        </Button>
-      ) : (
-        <Button variant="primary" className="shrink-0 !h-[30px]" busy={op === "starting"} disabled={!!s.error || (!!op && op !== "starting")} why={s.error ? t("仓库不可用，无法启动") : undefined} title={s.status === "crashed" ? t("重新启动（把当前命令打进终端）") : t("启动（把当前命令打进终端）")} aria-label={t("启动 {name}", { name })} onClick={() => void startService(s.key)}>
-          <Play size={12} fill="currentColor" /> {t("启动")}
-        </Button>
-      )}
-    </div>
-  );
-}
-
 /** Number of errors marked in a terminal (kept current). */
 function useErrors(h: termhub.Handle | null): number {
   const [n, setN] = useState(() => (h ? termhub.errorLines(h).length : 0));
@@ -602,35 +323,6 @@ function useErrors(h: termhub.Handle | null): number {
     return () => void h.onChange.delete(f);
   }, [h]);
   return n;
-}
-
-/** The bar under the terminal (28 px): shell, directory and the variables that matter; what needs attention on the right. */
-function StatusBar({ shell, cwd, cfg, onOpenVars, children }: { shell?: string; cwd: string; cfg?: EffectiveService | null; onOpenVars?: () => void; children?: React.ReactNode }) {
-  const vars = (cfg?.env ?? []).filter((v) => v.source === "kovra" || v.source === "link").map((v) => `${v.name}=${v.value}`);
-  return (
-    <div data-testid="status-bar" className="flex h-7 shrink-0 items-center gap-4 border-t border-line bg-panel px-5 text-[12px] text-faint max-[1000px]:px-4">
-      {shell && (
-        <span className="shrink-0" data-testid="status-shell">
-          {shell}
-        </span>
-      )}
-      <span className="min-w-0 max-w-[40%] truncate" title={cwd} data-testid="status-cwd">
-        {cwd}
-      </span>
-      {vars.length > 0 && (
-        <button
-          type="button"
-          onClick={onOpenVars}
-          className="min-w-0 flex-1 truncate text-left font-mono hover:text-fg"
-          data-tip={t("{p0}\n\n点击查看全部生效环境变量", { p0: vars.join("\n") })}
-          data-testid="status-vars"
-        >
-          {vars.join(" · ")}
-        </button>
-      )}
-      {children}
-    </div>
-  );
 }
 
 // ---------------------------------------------------------------------------------------------

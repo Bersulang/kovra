@@ -1,5 +1,5 @@
 import { openMergeDialog, openRebaseDialog } from "../lib/gittoolactions";
-import { Check, ChevronDown, ChevronRight, GitBranch, LoaderCircle, Plus, Search, Star, Tag, TriangleAlert } from "lucide-react";
+import { Check, ChevronDown, ChevronRight, Ellipsis, LoaderCircle, Plus, Search, Star, Tag, TriangleAlert } from "lucide-react";
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { api } from "../lib/api";
 import { checkout, deleteBranch, deleteRemoteBranch, integrate, keyFor, openCompare, openPush, updateBranch } from "../lib/gitactions";
@@ -32,7 +32,7 @@ const TAGS_KEY = "grp:tags";
 
 /**
  * The branch button on top of the Git page and the popup behind it: search, recent / local / remote
- * groups, folders by prefix, stars, ahead / behind, a submenu per branch. The focus stays in the search field; arrows move through the rows.
+ * groups, stars, ahead / behind, a submenu per branch. The focus stays in the search field; arrows move through the rows.
  */
 export function BranchChip({ path, repo, branch, head, busy, stopAt }: { path: string; repo: string; branch: string | null; head: string | null; busy: boolean; /** a rebase waits at this commit (short hash) */ stopAt?: string | null }) {
   const open = useGitUi((s) => s.popupOpen);
@@ -65,13 +65,13 @@ export function BranchChip({ path, repo, branch, head, busy, stopAt }: { path: s
         data-kbd="Ctrl+Shift+`"
         data-testid="branch-chip"
         data-stop={stopAt ?? undefined}
-        className={`chip !flex min-w-0 max-w-[260px] !flex-initial cursor-pointer text-left disabled:cursor-wait ${open ? "!border-pine !text-fg" : "hover:!border-line2 hover:!text-fg"}`}
+        className="at-branch"
       >
-        {busy ? <LoaderCircle size={12} className="spin shrink-0" /> : <GitBranch size={12} className="shrink-0" />}
+        {busy && <LoaderCircle size={14} className="spin shrink-0" />}
         <span className="min-w-0 truncate" data-testid="branch-chip-name">
           {label}
         </span>
-        <ChevronDown size={12} className={`shrink-0 text-faint transition-transform ${open ? "rotate-180" : ""}`} />
+        <ChevronDown />
       </button>
       {open && anchor && <BranchPopup anchor={anchor} trigger={btn.current} path={path} repo={repo} onClose={close} />}
     </>
@@ -115,8 +115,6 @@ function BranchPopup({ anchor, trigger, path, repo, onClose }: { anchor: ReturnT
   const rows: Row[] = useMemo(() => {
     const out: Row[] = [];
     if (!info) return out;
-    out.push({ kind: "action", key: "act:new", id: "new", label: t("新建分支…"), kbd: "Ctrl+Alt+N" });
-    out.push({ kind: "action", key: "act:ref", id: "ref", label: t("签出标签或修订…") });
     const list = buildRows(info, { query, stars, collapsed: folded });
     if (q && !list.some((r) => r.kind === "branch")) out.push({ kind: "action", key: "act:newNamed", id: "newNamed", label: t("新建分支 '{q}'…", { q }) });
     out.push(...list);
@@ -127,6 +125,9 @@ function BranchPopup({ anchor, trigger, path, repo, onClose }: { anchor: ReturnT
       out.push({ kind: "group", key: TAGS_KEY, label: t("标签"), count: shownTags.length, open, depth: 0 });
       if (open) for (const tag of shownTags) out.push({ kind: "tag", key: `tag:${tag.name}`, tag: tag });
     }
+    // (below the list, always in sight)
+    out.push({ kind: "action", key: "act:new", id: "new", label: t("新建分支…"), kbd: "Ctrl+Alt+N" });
+    out.push({ kind: "action", key: "act:ref", id: "ref", label: t("签出标签或修订…") });
     return out;
   }, [info, query, stars, folded, q, tags, tagsOpen, lang()]);
   const stops = useMemo(() => rows.filter((r) => r.kind !== "empty"), [rows]);
@@ -235,7 +236,7 @@ function BranchPopup({ anchor, trigger, path, repo, onClose }: { anchor: ReturnT
   const enter = (r: Row | undefined) => {
     if (!r) return;
     if (r.kind === "action") return doAction(r.id);
-    if (r.kind === "group" || r.kind === "folder") return toggleFold(r.key);
+    if (r.kind === "group") return toggleFold(r.key);
     if (isTag(r)) return setSub({ key: r.key, active: firstEnabled(tagMenuFor(r)) });
     if (r.kind !== "branch") return;
     const e = r.entry;
@@ -286,8 +287,8 @@ function BranchPopup({ anchor, trigger, path, repo, onClose }: { anchor: ReturnT
       e.preventDefault();
       if (isBranch(active)) setSub({ key: active.key, active: firstEnabled(menuFor(active)) });
       else if (isTag(active)) setSub({ key: active.key, active: firstEnabled(tagMenuFor(active)) });
-      else if ((active.kind === "group" || active.kind === "folder") && !active.open) toggleFold(active.key);
-    } else if (k === "ArrowLeft" && atStart && active && (active.kind === "group" || active.kind === "folder") && active.open && !q) {
+      else if (active.kind === "group" && !active.open) toggleFold(active.key);
+    } else if (k === "ArrowLeft" && atStart && active && active.kind === "group" && active.open && !q) {
       e.preventDefault();
       toggleFold(active.key);
     } else if (k === "Tab") (e.preventDefault(), onClose());
@@ -295,6 +296,26 @@ function BranchPopup({ anchor, trigger, path, repo, onClose }: { anchor: ReturnT
     else if ((e.ctrlKey || e.metaKey) && e.altKey && e.code === "KeyN") (e.preventDefault(), doAction("new"));
   };
 
+  const action = (r: Extract<Row, { kind: "action" }>) => (
+    <div
+      key={r.key}
+      id={`${listId}-${r.key}`}
+      role="treeitem"
+      aria-selected={r.key === active?.key}
+      aria-level={1}
+      data-active={r.key === active?.key || undefined}
+      data-testid="branch-action"
+      data-action={r.id}
+      data-kbd={r.kbd}
+      data-tip={r.kbd ? r.label : undefined}
+      onMouseMove={() => setActiveKey(r.key)}
+      onClick={() => doAction(r.id)}
+      className="br"
+    >
+      {r.id === "ref" ? <Tag /> : <Plus />}
+      <span>{r.label}</span>
+    </div>
+  );
   const subRow = sub && (isBranch(active) || isTag(active)) && active.key === sub.key ? active : null;
 
   return (
@@ -306,10 +327,10 @@ function BranchPopup({ anchor, trigger, path, repo, onClose }: { anchor: ReturnT
       panelRef={root}
       role="dialog"
       aria-label={t("{repo} 的分支", { repo })}
-      className="flex w-[440px] max-w-[92vw] max-h-[70vh] flex-col !overflow-visible"
+      className="brs"
     >
-      <div className="flex shrink-0 items-center gap-2 border-b border-line px-3 py-2">
-        <Search size={14} className="shrink-0 text-muted" aria-hidden />
+      <div className="brs-find">
+        <Search aria-hidden />
         <input
           ref={input}
           autoFocus
@@ -323,10 +344,9 @@ function BranchPopup({ anchor, trigger, path, repo, onClose }: { anchor: ReturnT
           onKeyDown={onKey}
           placeholder={info ? t("搜索分支（共 {p0} 个）", { p0: info.local.length + info.remote.filter((r) => !r.local).length }) : t("搜索分支")}
           data-testid="branch-search"
-          className="h-6 min-w-0 flex-1 bg-transparent font-mono text-[13px] outline-none placeholder:font-sans placeholder:text-faint"
         />
       </div>
-      <div ref={listEl} id={listId} role="tree" aria-label={t("分支")} aria-busy={!info && !error} className="min-h-0 flex-1 overflow-y-auto py-1" data-testid="branch-list">
+      <div ref={listEl} id={listId} role="tree" aria-label={t("分支")} aria-busy={!info && !error} className="brs-list" data-testid="branch-list">
         {!info && !error && (
           <div className="space-y-2 px-3 py-2.5" data-testid="branch-skeleton">
             <Skeleton className="h-3.5 w-3/4" />
@@ -342,29 +362,10 @@ function BranchPopup({ anchor, trigger, path, repo, onClose }: { anchor: ReturnT
         {info?.detached && !q && (
           <div className="px-3 py-1.5 text-[12px] text-muted" data-testid="branch-detached">{tr("现在不在任何分支上（detached HEAD，{head}）", { head: info.head })}</div>
         )}
-        {rows.map((r) => {
+        {rows.filter((r) => r.kind !== "action" || r.id === "newNamed").map((r) => {
           const on = r.key === active?.key;
           const id = `${listId}-${r.key}`;
-          if (r.kind === "action")
-            return (
-              <div
-                key={r.key}
-                id={id}
-                role="treeitem"
-                aria-selected={on}
-                aria-level={1}
-                data-active={on || undefined}
-                data-testid="branch-action"
-                data-action={r.id}
-                onMouseMove={() => setActiveKey(r.key)}
-                onClick={() => doAction(r.id)}
-                className={`mx-1 flex cursor-default items-center gap-2 rounded-lg px-2.5 py-1.5 text-[13px]  text-pine dark:text-sprout ${on ? "bg-hover" : ""}`}
-              >
-                {r.id === "ref" ? <Tag size={14} /> : <Plus size={14} />}
-                <span className="min-w-0 flex-1 truncate">{r.label}</span>
-                {r.kbd && <span className="shrink-0 font-mono text-[11px] font-normal text-faint">{r.kbd}</span>}
-              </div>
-            );
+          if (r.kind === "action") return action(r);
           if (r.kind === "tag")
             return (
               <div
@@ -384,15 +385,13 @@ function BranchPopup({ anchor, trigger, path, repo, onClose }: { anchor: ReturnT
                   setActiveKey(r.key);
                   setSub({ key: r.key, active: firstEnabled(tagMenuFor(r)) });
                 }}
-                style={{ paddingLeft: 26 }}
-                className={`flex cursor-default items-center gap-1.5 pr-2 text-[13px] ${on ? "bg-hover" : ""}`}
+                className="br"
               >
-                <Tag size={12} className="shrink-0 text-warn" aria-hidden />
-                <span className="min-w-0 shrink-0 max-w-[45%] truncate py-[5px] font-mono">
+                <Tag aria-hidden />
+                <span>
                   {highlight(r.tag.name, q).map((s, i) => (s.hit ? <b key={i} className="font-bold text-fg underline decoration-pine/50 decoration-2 underline-offset-2">{s.text}</b> : <span key={i}>{s.text}</span>))}
                 </span>
-                <span className="min-w-0 flex-1 truncate text-[12px] text-faint">{r.tag.subject}</span>
-                <span className="shrink-0 font-mono text-[11px] text-faint">{r.tag.sha.slice(0, 7)}</span>
+                <em>{r.tag.sha.slice(0, 7)}</em>
                 <button
                   type="button"
                   tabIndex={-1}
@@ -403,9 +402,9 @@ function BranchPopup({ anchor, trigger, path, repo, onClose }: { anchor: ReturnT
                     setActiveKey(r.key);
                     setSub(sub?.key === r.key ? null : { key: r.key, active: firstEnabled(tagMenuFor(r)) });
                   }}
-                  className={`flex h-6 w-5 shrink-0 items-center justify-center rounded text-muted hover:bg-sel hover:text-fg ${on ? "" : "opacity-0"}`}
+                  className="more"
                 >
-                  <ChevronRight size={13} />
+                  <Ellipsis />
                 </button>
               </div>
             );
@@ -415,7 +414,7 @@ function BranchPopup({ anchor, trigger, path, repo, onClose }: { anchor: ReturnT
                 {r.text}
               </div>
             );
-          if (r.kind === "group" || r.kind === "folder")
+          if (r.kind === "group")
             return (
               <div
                 key={r.key}
@@ -429,12 +428,11 @@ function BranchPopup({ anchor, trigger, path, repo, onClose }: { anchor: ReturnT
                 data-key={r.key}
                 onMouseMove={() => setActiveKey(r.key)}
                 onClick={() => !q && toggleFold(r.key)}
-                style={{ paddingLeft: 12 + r.depth * 14 }}
-                className={`flex cursor-default items-center gap-1 pr-3 ${r.kind === "group" ? "pb-0.5 pt-1.5 text-[11px]  tracking-wide text-faint" : "py-[3px] text-[13px] text-muted"} ${on ? "bg-hover" : ""}`}
+                className="br-group"
+                data-sub={r.depth || undefined}
               >
-                <ChevronRight size={12} className={`shrink-0 transition-transform ${r.open ? "rotate-90" : ""}`} aria-hidden />
-                <span className={`min-w-0 truncate ${r.kind === "folder" ? "font-mono" : ""}`}>{r.label}</span>
-                <span className="shrink-0 tabular-nums text-faint">{r.count}</span>
+                {r.label}
+                <ChevronRight aria-hidden />
               </div>
             );
           const e = r.entry;
@@ -465,9 +463,21 @@ function BranchPopup({ anchor, trigger, path, repo, onClose }: { anchor: ReturnT
                 setActiveKey(r.key);
                 setSub({ key: r.key, active: firstEnabled(menuFor(r)) });
               }}
-              style={{ paddingLeft: 8 + r.depth * 14 }}
-              className={`flex cursor-default items-center gap-1.5 pr-2 text-[13px] ${on ? "bg-hover" : ""} ${blocked ? "text-faint" : ""}`}
+              className="br"
             >
+              {isCur ? <Check aria-hidden /> : <i />}
+              <span>
+                {highlight(r.label, q).map((s, i) => (s.hit ? <b key={i} className="font-bold text-fg underline decoration-pine/50 decoration-2 underline-offset-2">{s.text}</b> : <span key={i}>{s.text}</span>))}
+              </span>
+              {local && local.upstream && !local.gone && (local.ahead > 0 || local.behind > 0) && (
+                <em data-testid="branch-counts" data-tip={t("领先上游 {ahead} 个提交，落后 {behind} 个", { ahead: local.ahead, behind: local.behind })}>
+                  {local.ahead > 0 && `↑${local.ahead}`}
+                  {local.ahead > 0 && local.behind > 0 && " "}
+                  {local.behind > 0 && `↓${local.behind}`}
+                </em>
+              )}
+              {local?.gone && <em data-tip={t("上游分支已经被删除")}>{t("上游已删除")}</em>}
+              {blocked && <em>{t("在 {span} 中", { span: local!.used_in!.label })}</em>}
               <button
                 type="button"
                 tabIndex={-1}
@@ -477,24 +487,10 @@ function BranchPopup({ anchor, trigger, path, repo, onClose }: { anchor: ReturnT
                 data-tip={r.starred ? t("取消收藏") : t("收藏（置顶）")}
                 data-kbd="Alt+S"
                 onClick={(ev) => (ev.stopPropagation(), toggleStar(e))}
-                className={`flex h-6 w-5 shrink-0 items-center justify-center rounded ${r.starred ? "text-[var(--warn-fg,#b0701a)]" : "text-faint/60 hover:text-muted"}`}
+                className="more"
               >
-                <Star size={13} fill={r.starred ? "currentColor" : "none"} />
+                <Star />
               </button>
-              <span className="flex h-6 w-3.5 shrink-0 items-center justify-center">{isCur && <Check size={13} className="text-ok" aria-hidden />}</span>
-              <span className={`min-w-0 flex-1 truncate py-[5px] font-mono ${isCur ? "font-semibold" : ""} ${blocked ? "line-through decoration-faint/60" : ""}`}>
-                {highlight(r.label, q).map((s, i) => (s.hit ? <b key={i} className="font-bold text-fg underline decoration-pine/50 decoration-2 underline-offset-2">{s.text}</b> : <span key={i}>{s.text}</span>))}
-              </span>
-              {isCur && <span className="shrink-0 text-[11px] text-ok">{t("当前")}</span>}
-              {local && local.upstream && !local.gone && (local.ahead > 0 || local.behind > 0) && (
-                <span className="shrink-0 font-mono text-[11px] tabular-nums text-muted" data-testid="branch-counts" data-tip={t("领先上游 {ahead} 个提交，落后 {behind} 个", { ahead: local.ahead, behind: local.behind })}>
-                  {local.ahead > 0 && `↑${local.ahead}`}
-                  {local.ahead > 0 && local.behind > 0 && " "}
-                  {local.behind > 0 && `↓${local.behind}`}
-                </span>
-              )}
-              {local?.gone && <span className="shrink-0 text-[11px] text-warn" data-tip={t("上游分支已经被删除")}>{t("上游已删除")}</span>}
-              {blocked && <span className="shrink-0 text-[11px] text-muted">{tr("在 {span} 中", { span: <span className="font-mono">{local!.used_in!.label}</span> })}</span>}
               <button
                 type="button"
                 tabIndex={-1}
@@ -505,17 +501,15 @@ function BranchPopup({ anchor, trigger, path, repo, onClose }: { anchor: ReturnT
                   setActiveKey(r.key);
                   setSub(sub?.key === r.key ? null : { key: r.key, active: firstEnabled(menuFor(r)) });
                 }}
-                className={`flex h-6 w-5 shrink-0 items-center justify-center rounded text-muted hover:bg-sel hover:text-fg ${on ? "" : "opacity-0"} `}
+                className="more"
               >
-                <ChevronRight size={13} />
+                <Ellipsis />
               </button>
             </div>
           );
         })}
       </div>
-      <div className="shrink-0 border-t border-line px-3 py-1 text-[11px] text-faint" data-testid="branch-hint">
-        {t("↑↓ 选择 · Enter 签出 · → 菜单 · Alt+S 收藏 · Esc 关闭")}
-      </div>
+      <div className="brs-foot">{rows.map((r) => (r.kind === "action" && r.id !== "newNamed" ? action(r) : null))}</div>
       {subRow && <Submenu name={isTag(subRow) ? subRow.tag.name : subRow.entry.b.name} items={menuOfRow(subRow)} sub={sub!} listEl={listEl} onPick={(id) => (isTag(subRow) ? runTag(subRow.tag, id) : run(subRow.entry, id))} onHover={(i) => setSub({ key: subRow.key, active: i })} />}
     </Popup>
   );

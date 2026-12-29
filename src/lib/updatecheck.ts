@@ -1,11 +1,13 @@
 // The pure rules of the update check (kept free of imports so scripts/logic.updates.test.mjs can run them).
 
-/** At most one background check a day. */
-export const CHECK_EVERY_MS = 24 * 60 * 60 * 1000;
+/** While Kovra runs it asks once an hour (as VS Code does); it often runs for days in the tray. */
+export const CHECK_EVERY_MS = 60 * 60 * 1000;
+/** How often it is looked whether something is due: also how soon a check or a download that failed is tried again. */
+export const TICK_MS = 10 * 60 * 1000;
 /** The background check waits this long after start, so it never competes with the window coming up. */
 export const BACKGROUND_DELAY_MS = 8000;
 
-/** Whether the background check is due: never made, a day ago, or "in the future" (the clock was set back). */
+/** Whether the background check is due: not made since the start, an hour ago, or "in the future" (the clock was set back). */
 export function checkDue(last: number | null, now: number): boolean {
   return last == null || !Number.isFinite(last) || last > now || now - last >= CHECK_EVERY_MS;
 }

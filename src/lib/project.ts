@@ -1,7 +1,7 @@
 // Logic without UI: adding a project, the new-environment dialog, the service settings form.
 // No runtime imports, so `node --test` can run it directly (Node 22.18+ runs TypeScript).
 
-import type { EffectiveLink, SingleOmitted, Launcher, LinkMode, NewEnvForm, PortControl, Project, ProjectSettings, Repo, RepoInspection, ServiceDef } from "./types";
+import type { CommandChoice, EffectiveLink, Launcher, LinkMode, NewEnvForm, PortControl, Project, ProjectSettings, Repo, RepoInspection, ServiceDef } from "./types";
 import { colon, labels, t } from "./i18n.ts";
 
 export const CUSTOM = "custom";
@@ -147,7 +147,30 @@ export function buildProjectDraft(
   launchers: Launcher[],
   built: Record<string, ServiceDef>,
 ): Project {
-  return { id: "", name: name.trim(), repos: buildRepos(items, answers, launchers, built), settings: { ...DEFAULT_SETTINGS } };
+  return { id: "", name: name.trim(), repos: spreadPorts(buildRepos(items, answers, launchers, built)), settings: { ...DEFAULT_SETTINGS } };
+}
+
+/**
+ * Services of a new project that have the same port by default (two times 3000) get ports next to each other, so that they can run together.
+ * One whose port Kovra cannot hand over keeps it.
+ */
+export function spreadPorts(repos: Repo[]): Repo[] {
+  const movable = (d: ServiceDef) => d.change_port !== false && (!!d.port_env || !!d.cmd?.includes("{{port}}") || (!!d.launcher && d.launcher !== CUSTOM));
+  const all = repos.flatMap((r) => Object.values(r.services));
+  const used = new Set<number>();
+  for (const d of all) if (d.port && !movable(d)) used.add(d.port);
+  return repos.map((r) => ({
+    ...r,
+    services: Object.fromEntries(
+      Object.entries(r.services).map(([k, d]) => {
+        if (!d.port || !movable(d)) return [k, d];
+        let port = d.port;
+        while (used.has(port) || (port !== d.port && all.some((o) => o.port === port))) port++;
+        used.add(port);
+        return [k, port === d.port ? d : { ...d, port }];
+      }),
+    ),
+  }));
 }
 
 // ---- adding services to a project ----------------------------
@@ -270,18 +293,18 @@ export const renderPattern = (pattern: string, repo: string, env: string) => pat
 /** `hidden`: the names of hidden environments, which are taken too. */
 export function validateEnvName(name: string, taken: string[], hidden: string[] = []): string | null {
   const n = name.trim();
-  if (!n) return t("请填写环境名");
-  if ([...n].length > 40) return t("环境名最长 40 个字符");
-  if (/^[.-]/.test(n) || n.endsWith(".")) return t("环境名不能以 . 或 - 开头，不能以 . 结尾");
-  if (!/^[\p{L}\p{N}._-]+$/u.test(n)) return t("环境名只能包含字母、数字、中文、- _ .（不能有空格或 / \\ 等符号）");
+  if (!n) return t("请填写工作树名");
+  if ([...n].length > 40) return t("工作树名最长 40 个字符");
+  if (/^[.-]/.test(n) || n.endsWith(".")) return t("工作树名不能以 . 或 - 开头，不能以 . 结尾");
+  if (!/^[\p{L}\p{N}._-]+$/u.test(n)) return t("工作树名只能包含字母、数字、中文、- _ .（不能有空格或 / \\ 等符号）");
   const same = (text: string) => text.trim().toLowerCase() === n.toLowerCase();
-  if (taken.some(same)) return t("已经有同名的环境");
-  if (hidden.some(same)) return t("已经有同名的环境，它被隐藏了。可以在项目设置里重新显示它，或者换一个名字");
+  if (taken.some(same)) return t("已经有同名的工作树");
+  if (hidden.some(same)) return t("已经有同名的工作树，它被隐藏了。可以在项目设置里重新显示它，或者换一个名字");
   return null;
 }
 
 export function envPreview(form: NewEnvForm, name: string, repos: string[]): { repo: string; dir: string; branch: string }[] {
-  const n = name.trim() || t("<环境名>");
+  const n = name.trim() || t("<工作树名>");
   return repos.map((r) => ({ repo: r, dir: renderPattern(form.dir_pattern, r, n), branch: renderPattern(form.branch_pattern, r, n) }));
 }
 
@@ -303,6 +326,8 @@ export interface ServiceDraft {
   restart: boolean;
   /** the file patterns it watches (only while `restart`) */
   restartPatterns: string[];
+  /** the variable the program reads its port from, only when it came with a chosen command (else the stored one stays) */
+  portEnv?: string;
 }
 
 export function draftFromDef(def: ServiceDef): ServiceDraft {
@@ -317,6 +342,23 @@ export function draftFromDef(def: ServiceDef): ServiceDraft {
     restart: def.restart_on_change != null,
     restartPatterns: def.restart_on_change ?? [],
   };
+}
+
+/** What the form says once a found command is chosen (a preset with its script, or a command that is written out). */
+export function draftFromChoice(c: CommandChoice): Partial<ServiceDraft> {
+  const launcher = c.def.launcher ?? CUSTOM;
+  if (launcher !== CUSTOM) return { launcher, script: c.def.script ?? "", cmd: "" };
+  return { launcher, script: "", cmd: c.def.cmd ?? c.cmd, ...(c.def.port_env ? { portEnv: c.def.port_env } : {}) };
+}
+
+const ONCE = /^(pre|post)?(build|test|lint|check|format|fmt|type-?check|types|tsc|clean|prepare|setup|install|release|publish|deploy|coverage|e2e|codegen|generate|migrate|seed)(?![a-z])/i;
+/** A script that does something and ends (a build, tests) is nothing a service is started with, unless it says that it keeps on. */
+export const endsByItself = (script: string) => ONCE.test(script) && !/watch|serve|start|dev/i.test(script);
+
+/** Is this found command the one the form has? */
+export function sameCommand(d: Pick<ServiceDraft, "launcher" | "script" | "cmd">, c: CommandChoice): boolean {
+  const o = draftFromChoice(c);
+  return d.launcher === o.launcher && (d.launcher === CUSTOM ? d.cmd.trim() === o.cmd!.trim() : d.script === o.script);
 }
 
 /** What a hand-written command watches when 「配置文件变动时自动重启」 is switched on (`cfgwatch::DOTENV`; presets bring their own list). */
@@ -350,6 +392,7 @@ export function defFromDraft(d: ServiceDraft, base: ServiceDef): ServiceDef {
   else delete out.cmd;
   if (d.port.trim()) out.port = Number(d.port);
   else delete out.port;
+  if (d.portEnv) out.port_env = d.portEnv;
   if (d.owner === "program") out.change_port = false;
   else delete out.change_port;
   if (d.script) out.script = d.script;
@@ -432,28 +475,6 @@ export function withEnv(def: ServiceDef, env: Record<string, string>): ServiceDe
   return out;
 }
 
-/** What the form knows about how the start method receives a port. */
-export interface PortFacts {
-  /** variable the start method itself reads (a preset), if any */
-  presetEnv?: string | null;
-  /** the command (or a preset) carries `{{port}}` / a command line argument */
-  viaArg?: boolean;
-  /** the stored definition says `change_port: false` */
-  forcedSingle?: boolean;
-}
-
-/** The one line under the port settings: how the port reaches the program and what that means for other environments. */
-export function portStatus(d: ServiceDraft, f: PortFacts, original = ""): { text: string; multi: boolean } {
-  if (d.owner === "program") return { text: t("所有环境共用主环境里的这一份，程序实际监听的端口会自动同步"), multi: false };
-  if (original.trim() || f.presetEnv || f.viaArg || d.cmd.includes("{{port}}")) {
-    return { text: t("各环境自动分配独立端口，支持多环境并行运行"), multi: true };
-  }
-  if (d.launcher !== CUSTOM) {
-    return { text: t("Kovra 没法把端口传给这个程序，所以只在主环境跑一份。想每个环境各跑一份：把启动方式改成「自定义命令」，在命令里端口号的位置写 {{port}}，Kovra 启动时会换成各环境的端口"), multi: false };
-  }
-  return { text: t("Kovra 没法把端口传给这个程序，所以只在主环境跑一份。想每个环境各跑一份：在命令里端口号的位置写 {{port}}，Kovra 启动时会换成各环境的端口"), multi: false };
-}
-
 export const LINK_MODE_LABEL: Record<LinkMode, string> = labels({ replace: "替换", append: "追加" });
 
 /** Mode of a link; links stored without one are "replace". */
@@ -469,7 +490,7 @@ export function linkResultText(l: EffectiveLink): { text: string; set: boolean }
     case "no_value":
       return { text: t("没有读到项目配置里这个变量的值，不设置（追加需要原来的列表）"), set: false };
     case "not_in_env":
-      return { text: t("对方服务不在这个环境里，不设置，按项目配置去连"), set: false };
+      return { text: t("对方服务不在这个工作树里，不设置，按项目配置去连"), set: false };
     default:
       return { text: t("对方服务没有端口，不设置"), set: false };
   }
@@ -506,15 +527,13 @@ export interface SourceRow {
   switchable: boolean;
   /** Kovra is switching it right now */
   switching: boolean;
-  /** single-instance services of the worktree: they only run in the main environment and are not listed in this one */
-  singleOmitted: SingleOmitted[];
   /** the repository's own services that are up (they restart on a switch) */
   running: string[];
 }
 
 interface EnvLike {
   is_main: boolean;
-  members: { repo: string; worktree: string | null; branch: string | null; leftover?: string | null; single_omitted: SingleOmitted[]; switching?: boolean }[];
+  members: { repo: string; worktree: string | null; branch: string | null; leftover?: string | null; switching?: boolean }[];
   services: { repo: string; service: string; branch: string | null; worktree: string; status: string }[];
 }
 
@@ -524,22 +543,21 @@ export function sourceRows(env: EnvLike): SourceRow[] {
     const svcs = env.services.filter((s) => s.repo === m.repo);
     const running = svcs.filter((s) => s.status === "starting" || s.status === "running").map((s) => `${m.repo}/${s.service}`);
     if (env.is_main) {
-      return { repo: m.repo, kind: "main", path: m.worktree, dir: t("主目录"), branch: m.branch, switchable: !!m.worktree, switching: !!m.switching, singleOmitted: [], running };
+      return { repo: m.repo, kind: "main", path: m.worktree, dir: t("主目录"), branch: m.branch, switchable: !!m.worktree, switching: !!m.switching, running };
     }
     if (!m.worktree) {
       return {
         repo: m.repo,
         kind: "absent",
         path: null,
-        dir: m.leftover ? t("没有删干净：{dir}", { dir: dirName(m.leftover) }) : t("不在这个环境里"),
+        dir: m.leftover ? t("没有删干净：{dir}", { dir: dirName(m.leftover) }) : t("不在这个工作树里"),
         branch: null,
         switchable: false,
         switching: false,
-        singleOmitted: [],
         running: [],
       };
     }
-    return { repo: m.repo, kind: "worktree", path: m.worktree, dir: dirName(m.worktree), branch: m.branch, switchable: true, switching: !!m.switching, singleOmitted: m.single_omitted ?? [], running };
+    return { repo: m.repo, kind: "worktree", path: m.worktree, dir: dirName(m.worktree), branch: m.branch, switchable: true, switching: !!m.switching, running };
   });
 }
 

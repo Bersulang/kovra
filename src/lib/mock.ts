@@ -6,6 +6,7 @@
 
 import { aggregateStatus } from "./status";
 import { platformInfo } from "./format";
+import type { Run } from "./plot";
 import { usage } from "./usage";
 import { mockReadText, mockSaveText } from "./mockgittools";
 import type {
@@ -65,7 +66,7 @@ const SCENE = q.get("scene") ?? "default";
 const FLOOD = Math.max(0, Number(q.get("lines") ?? 0) || 0);
 const MAIN = "main";
 // read each time: the demo backend answers in the language of the moment, like the real one
-const mainName = () => ZE("主环境", "Main");
+const mainName = () => ZE("主目录", "Main");
 // ?backendLink=0: the demo frontend has no recognised connection to the backend (the warning about it)
 const BACKEND_LINK = q.get("backendLink") !== "0";
 // ?logdemo=1: pay-page's frontend logs emoji lines and a download progress bar that is redrawn in place (a `\r` line)
@@ -177,7 +178,7 @@ const demo: MProject = {
       ],
       extra: ["main", "develop", "release/2.3", "feature/refactor-auth"],
       remote: ["origin/feature/export", "origin/hotfix/1.9.1"],
-      localFiles: [".env.local", ".env.development.local"],
+      localFiles: [".env.local", ".env.development.local", "packages/admin/.env.local"],
     },
     {
       name: "image-api",
@@ -289,7 +290,55 @@ const longnames: MProject = {
   settings: { ...SETTINGS },
 };
 
-const projects: MProject[] = SCENE === "empty" ? [] : q.get("project") === "notes" ? [notes, demo] : q.get("project") === "longnames" ? [longnames, demo, notes] : [demo, notes];
+/** ?project=many: projects in several languages, as somebody has them after a year (service: command, port, whether it runs) */
+type Many = [id: string, services: [name: string, cmd: string, port: number | null, on: boolean][]];
+const MANY: Many[] = [
+  ["shop", [["storefront", "npm run dev", 5173, true], ["orders", "go run ./cmd/orders", 8080, true], ["mailer", "bundle exec sidekiq", null, true]]],
+  ["ledger", [["api", "cargo run", 3040, true], ["console", "pnpm dev", 5174, false]]],
+  ["atlas", [["tiles", "./gradlew bootRun", 8090, true]]],
+  ["blog", [["site", "hugo server", 1313, false]]],
+  ["invoice-api", [["api", "dotnet watch", 5100, false]]],
+  ["photo-sorter", [["app", "python main.py", 7000, false]]],
+  ["weather", [["web", "npm start", 3006, false], ["proxy", "deno task dev", 8787, false]]],
+  ["playground", [["app", "bun dev", 3007, false]]],
+  ["chat", [["phoenix", "mix phx.server", 4000, false]]],
+  ["resume", [["site", "npm run dev", 4321, false]]],
+];
+// (&few=3: only the first three · &out=1: what runs was started elsewhere, one service of each · &off=1: nothing runs)
+if (q.get("few")) MANY.splice(Number(q.get("few")));
+if (q.get("off") || q.get("out")) MANY.forEach(([, l]) => l.forEach((s, i) => (s[3] = !!q.get("out") && i === 0)));
+const many: MProject[] = MANY.map(([id, list]) => ({
+  id,
+  name: id,
+  repos: list.map(([name, cmd, port]) => ({
+    name,
+    path: `${C}\\${id}\\${name}`,
+    services: { [name]: { launcher: "custom", cmd, ...(port ? { port } : {}) } },
+    worktrees: [{ path: `${C}\\${id}\\${name}`, branch: "main" }],
+  })),
+  envs: [],
+  ports: {},
+  userPorts: {},
+  settings: { ...SETTINGS },
+}));
+const MANY_LINES: Record<string, string[]> = {
+  storefront: ["VITE v6.0.3  ready in 412 ms", "  ➜  Local:   http://localhost:5173/", "[vite] hmr update /src/pages/Cart.tsx"],
+  orders: ['{"level":"info","ts":1735100000.1,"msg":"listening","addr":":8080"}', '{"level":"info","msg":"order placed","id":9120,"total":"42.00"}', '{"level":"error","ts":1735100007.4,"caller":"store/pool.go:41","msg":"connect: connection refused","addr":"127.0.0.1:5432"}', '{"level":"info","msg":"order placed","id":9121,"total":"18.50"}'],
+  mailer: ["2026-12-25T10:00:00.000Z pid=812 INFO: Booted Rails 8.0", "2026-12-25T10:00:03.000Z pid=812 class=ReceiptJob INFO: start", "2026-12-25T10:00:03.400Z pid=812 class=ReceiptJob INFO: done"],
+  api: ["    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.31s", "     Running `target\\debug\\ledger.exe`", "GET /accounts 200", "GET /accounts 200", "GET /accounts/7 200"],
+  tiles: ["Started TilesApplication in 2.1 seconds (process running for 2.5)", "GET /tiles/6/33/22.png 200"],
+};
+
+/** ?scene=tour: a project on a good day, for the pictures of the README and the website */
+if (SCENE === "tour") {
+  demo.name = "Shop";
+  demo.envs = demo.envs.filter((e) => e.id !== "684-refund").sort((x) => (x.id === "pay-page" ? -1 : 1));
+  for (const r of demo.repos) r.worktrees = r.worktrees.filter((w) => !w.path.endsWith("_684"));
+}
+
+/** line numbers of what is done once */
+let taskSeq = 0;
+const projects: MProject[] = SCENE === "empty" ? [] : q.get("project") === "notes" ? [notes, demo] : q.get("project") === "many" ? many : q.get("project") === "longnames" ? [longnames, demo, notes] : [demo, notes];
 
 const keyOf = (pid: string, env: string, short: string) => `${pid}::${env}::${short}`;
 const proj = (id: string) => projects.find((p) => p.id === id);
@@ -297,7 +346,7 @@ const proj = (id: string) => projects.find((p) => p.id === id);
 /** What the "只能运行一份" verdict rests on (mirror of `single_basis` in envs.rs). */
 function singleBasisOf(def: ServiceDef, reason: SingleReason): string {
   if (reason === "setting") return ZE("项目文件里设置了 change_port: false", "The project file sets change_port: false");
-  return ZE(`服务设置里没有端口环境变量，启动命令里也没有 {{port}}，端口 ${def.port} 无法为其它环境更换`, `The service has no port variable and its start command has no {{port}}, so port ${def.port} can't change for other environments`);
+  return ZE(`服务设置里没有端口环境变量，启动命令里也没有 {{port}}，端口 ${def.port} 无法为其它工作树更换`, `The service has no port variable and its start command has no {{port}}, so port ${def.port} can't change for other environments`);
 }
 
 function singleOf(def: ServiceDef): SingleReason | null {
@@ -335,22 +384,19 @@ function buildEnv(p: MProject, env: MEnv | null): EnvironmentInfo {
       const single = singleOf(def);
       return { name, def, single, basis: single ? singleBasisOf(def, single) : null };
     });
-    // single-instance services only exist in the main environment; a repository without a worktree is not in the environment
-    const omitted = !isMain && path ? own.filter((s) => s.single) : [];
+    // a repository without a worktree is not in the environment
     members.push({
       repo: r.name,
       worktree: path,
       branch: path ? branchOf(r, path) : null,
       leftover: env?.leftover?.[r.name] ?? null,
-      single_omitted: omitted.map((s) => ({ service: `${r.name}/${s.name}`, single: s.single as SingleReason, single_basis: s.basis })),
       switching: !!path && mockSwitching.has(path),
     });
     if (!path) continue;
     for (const s of own) {
-      if (!isMain && s.single) continue;
       const short = `${r.name}/${s.name}`;
       const chosen = !s.single && s.def.port ? p.userPorts[`${e.id}|${short}`] : undefined;
-      const port = chosen ?? (isMain || path === r.path ? (s.def.port ?? null) : portFor(p, e as MEnv, short, s.def));
+      const port = chosen ?? (isMain || s.single || path === r.path ? (s.def.port ?? null) : portFor(p, e as MEnv, short, s.def));
       const wt = path;
       const rowKey = keyOf(p.id, e.id, short);
       // held by a process Kovra did not start, and not run by Kovra: "外部运行中"
@@ -361,6 +407,8 @@ function buildEnv(p: MProject, env: MEnv | null): EnvironmentInfo {
         ...mockUsage(rowKey, (runtime.get(rowKey) ?? blank()).status, true),
         // ?elsewhere=1: the main image-api picked its own port (it listens on 24101, not on the configured one)
         ...(q.get("elsewhere") === "1" && isMain && short === "image-api/api" && (runtime.get(rowKey) ?? blank()).status === "running" && port !== 24101 ? { listening_elsewhere: [24101] } : {}),
+        // ?elsewhere=wt: the web of a worktree has its port written into it, the same as in the main directory
+        ...(q.get("elsewhere") === "wt" && e.id === "682-login" && short === "web/web" && runtime.get(rowKey)?.status === "running" && port !== 3000 ? { listening_elsewhere: [3000] } : {}),
         external: held ? { pid: held.pid, created_at: held.created_at, name: held.name, cmdline: held.cmdline, source: held.source, source_kind: held.source_kind, ports: held.ports } : null,
         key: rowKey,
         repo: r.name,
@@ -371,7 +419,7 @@ function buildEnv(p: MProject, env: MEnv | null): EnvironmentInfo {
         branch: branchOf(r, wt),
         worktree: wt,
         port,
-        port_source: chosen != null ? "user" : isMain || path === r.path ? "default" : "auto",
+        port_source: chosen != null ? "user" : isMain || s.single || path === r.path ? "default" : "auto",
         url: port ? `http://localhost:${port}` : null,
         wait_for: s.def.wait_for ?? [],
         error: null,
@@ -589,6 +637,49 @@ function mockUsage(key: string, status: ServiceRuntime["status"], history = fals
   return now;
 }
 const usageSeeded = new Set<string>();
+let updateReady = false;
+
+// ---- usage_history: when the demo's services ran, with readings made up from the key and the time (the same ones every time)
+type DemoRun = Omit<Run, "points" | "errors">;
+const demoRuns = new Map<string, DemoRun[]>();
+function noteRun(key: string, rt: ServiceRuntime) {
+  const list = demoRuns.get(key) ?? [];
+  const open = list.find((r) => r.to == null);
+  const up = rt.status === "running" || rt.status === "starting";
+  if (up && !open) list.push({ from: rt.started_at_ms ?? Date.now(), to: null, end: null, code: null, pid: null });
+  if (!up && open) Object.assign(open, { to: rt.exited_at_ms ?? Date.now(), end: rt.status === "crashed" ? "crashed" : "stopped", code: rt.exit_code });
+  if (!up && !list.length && rt.exited_at_ms) list.push({ from: rt.exited_at_ms - 18 * 60_000, to: rt.exited_at_ms, end: rt.status === "crashed" ? "crashed" : "stopped", code: rt.exit_code, pid: null });
+  if (list.length) demoRuns.set(key, list);
+}
+function demoHistory(since: number | null): { key: string; runs: Run[] }[] {
+  for (const [key, rt] of runtime) noteRun(key, rt);
+  const outside = mockExt.flatMap((p) => p.services.map((s) => ({ key: s.key, run: { from: p.created_at, to: null, end: null, code: null, pid: p.pid } as DemoRun, mem: p.mem })));
+  const now = Date.now();
+  const make = (key: string, r: DemoRun, mem?: number): Run => {
+    let h = 7;
+    for (const c of key) h = (h * 31 + c.charCodeAt(0)) >>> 0;
+    const base = 0.3 + (h % 47) / 10;
+    const size = mem ?? (62 + (h % 420)) * 1048576;
+    const points: Run["points"] = [];
+    const errors: number[] = [];
+    const end = r.to ?? now;
+    for (let t = Math.ceil(Math.max(r.from, now - 2 * 3600_000, since ?? 0) / 5000) * 5000; t <= end; t += 5000) {
+      if (since != null && t <= since) continue;
+      const age = (t - r.from) / 1000;
+      const x = t / 1000;
+      const wave = Math.sin(x / (37 + (h % 11))) * Math.sin(x / (90 + (h % 29)));
+      const cpu = base * (0.6 + 0.3 * Math.abs(Math.sin(x / 13 + h))) + Math.max(0, wave - 0.55) * (12 + (h % 9)) + (age < 40 ? 9 * (1 - age / 40) : 0);
+      points.push([t, Math.round(cpu * 10) / 10, Math.round(size * (0.9 + 0.06 * Math.sin(x / 700 + h) - 0.35 * Math.exp(-age / 45)))]);
+      if (h % 5 === 1 && Math.floor(x / 5) % 173 === h % 173) errors.push(t);
+    }
+    if (r.end === "crashed" && (since == null || end > since)) errors.push(end - 300);
+    return { ...r, points, errors };
+  };
+  const out = new Map<string, Run[]>();
+  for (const [key, list] of demoRuns) out.set(key, list.filter((r) => r.to == null || r.to >= (since ?? now - 2 * 3600_000)).map((r) => make(key, r)));
+  for (const o of outside) out.set(o.key, [...(out.get(o.key) ?? []), make(o.key, o.run, o.mem)]);
+  return [...out].filter(([, r]) => r.length).map(([key, runs]) => ({ key, runs }));
+}
 const blank = (): ServiceRuntime => ({ status: "not_started", pid: null, started_at_ms: null, exited_at_ms: null, exit_code: null, blocked_by: null, reason: null, term: null, custom_command: null });
 
 function emit<K extends keyof EventMap>(event: K, payload: EventMap[K]) {
@@ -597,6 +688,7 @@ function emit<K extends keyof EventMap>(event: K, payload: EventMap[K]) {
 
 function setRt(key: string, patch: Partial<ServiceRuntime>) {
   const next = { ...(runtime.get(key) ?? blank()), ...patch };
+  noteRun(key, next as ServiceRuntime);
   runtime.set(key, next);
   emit("service-status", { key, ...next });
 }
@@ -714,6 +806,17 @@ function crashLines(port: number, ts: number): { text: string; ts: number; strea
 function seed() {
   if (SCENE === "empty") return;
   const now = Date.now();
+  if (q.get("project") === "many") {
+    for (const [id, list] of MANY)
+      list.forEach(([name, cmd, , on], i) => {
+        const key = keyOf(id, MAIN, `${name}/${name}`);
+        if (!on) return;
+        runtime.set(key, { ...blank(), status: q.get("out") ? "external" : "running", pid: 50000 + i, started_at_ms: now - 12 * 60_000 });
+        rawOut(key, `${E}[32mPS ${C}${BS}${id}${BS}${name}>${E}[0m ${cmd}${CRLF}`, true);
+        pushLog(key, (MANY_LINES[name] ?? []).map((text, k) => ({ text, ts: now - 12 * 60_000 + k * 40_000 })), true);
+      });
+    return;
+  }
   // `typed`: the directory and the line that was typed into the service's terminal, which the terminal still shows
   const run = (key: string, kind: Kind, port: number, pid: number, ago: number, status: ServiceRuntime["status"] = "running", typed?: [string, string]) => {
     runtime.set(key, { ...blank(), status, pid, started_at_ms: now - ago });
@@ -757,6 +860,16 @@ function seed() {
     [[10, 2200], [40, 2800], [70, 3400], [100, 4000]].forEach(([n, at]) => {
       setTimeout(() => rawOut(web, n === 100 ? ZE(`${String.fromCharCode(13)}${E}[2K下载 100% ✔${CRLF}`, `${String.fromCharCode(13)}${E}[2KDownloading 100% ✔${CRLF}`) : ZE(`${String.fromCharCode(13)}${E}[2K下载 ${n}%`, `${String.fromCharCode(13)}${E}[2KDownloading ${n}%`)), at);
     });
+  }
+  if (SCENE === "tour") {
+    for (const m of [runtime, logs]) for (const k of [...m.keys()]) if (!k.endsWith("682-login::web/web")) m.delete(k);
+    run(keyOf("demo", MAIN, "auth/api"), "auth", 8000, 41390, 126 * 60_000);
+    run(keyOf("demo", MAIN, "web/web"), "web", 3000, 40111, 126 * 60_000);
+    run(keyOf("demo", MAIN, "image-api/api"), "api", 8001, 41207, 126 * 60_000);
+    run(keyOf("demo", "pay-page", "image-api/api"), "api", 8011, 50230, 24 * 60_000);
+    run(keyOf("demo", "pay-page", "web/web"), "web", 3020, 50112, 24 * 60_000);
+    pushLog(keyOf("demo", "pay-page", "image-api/api"), LIVE.api(8011).map((text, i) => ({ text, ts: now - 200_000 + i * 31_000 })), true);
+    return;
   }
   // 684-refund: own backend crashed (the port was taken by something else)
   const t = now - 3 * 60_000;
@@ -962,7 +1075,7 @@ function withoutPortArgs(cmd: string): string {
 function createTerm(pid: string, env: string, service: string, shell: string | null, cols: number, rows: number): TermInfo {
   const p = proj(pid)!;
   const eff = effective(p, env).find((x) => `${x.repo}/${x.service}` === service);
-  if (!eff) throw ZE(`环境里没有服务 ${service}`, `No service ${service} in the environment`);
+  if (!eff) throw ZE(`工作树里没有服务 ${service}`, `No service ${service} in the environment`);
   const sh = SHELLS.find((x) => x.id === shell) ?? SHELLS[0];
   const id = `m${++termSeq}`;
   const vars: Record<string, string> = {};
@@ -1316,9 +1429,9 @@ function linkHint(label: string, value: string | undefined, main: ServiceInfo | 
   if (cfg == null) return unknown;
   if (!main || main.port == null) return { ...unknown, config_port: cfg };
   const up = main.status === "running" || main.status === "starting" || main.status === "external";
-  if (main.port !== cfg) return { kind: "other_port", warn: true, message: ZE(`配置指向端口 ${cfg}，但主环境的 ${label} 现在在端口 ${main.port}`, `The configuration points to port ${cfg}, but ${label} in the main environment is on port ${main.port} now`), config_port: cfg, main_port: main.port };
-  if (up) return { kind: "running", warn: false, message: ZE(`请求会发到主环境的 ${label}（端口 ${cfg}，运行中）`, `Requests go to ${label} in the main environment (port ${cfg}, running)`), config_port: cfg, main_port: main.port };
-  return { kind: "stopped", warn: true, message: ZE(`主环境的 ${label} 没在运行（配置指向端口 ${cfg}）`, `${label} in the main environment isn't running (the configuration points to port ${cfg})`), config_port: cfg, main_port: main.port };
+  if (main.port !== cfg) return { kind: "other_port", warn: true, message: ZE(`配置指向端口 ${cfg}，但主目录的 ${label} 现在在端口 ${main.port}`, `The configuration points to port ${cfg}, but ${label} in the main environment is on port ${main.port} now`), config_port: cfg, main_port: main.port };
+  if (up) return { kind: "running", warn: false, message: ZE(`请求会发到主目录的 ${label}（端口 ${cfg}，运行中）`, `Requests go to ${label} in the main environment (port ${cfg}, running)`), config_port: cfg, main_port: main.port };
+  return { kind: "stopped", warn: true, message: ZE(`主目录的 ${label} 没在运行（配置指向端口 ${cfg}）`, `${label} in the main environment isn't running (the configuration points to port ${cfg})`), config_port: cfg, main_port: main.port };
 }
 
 /** Mirror of `link_value` in envs.rs. */
@@ -1551,7 +1664,7 @@ const BUSY_PORTS: Record<number, [string, number]> = { 5432: ["postgres.exe", 40
 function checkPort(p: MProject, envId: string, short: string, port: number): PortCheck {
   const v = view(p);
   const e = v.environments.find((x) => x.id === envId);
-  if (!e) return { error: ZE(`环境 ${envId} 不存在`, `Environment ${envId} does not exist`), warnings: [] };
+  if (!e) return { error: ZE(`工作树 ${envId} 不存在`, `Environment ${envId} does not exist`), warnings: [] };
   const s = e.services.find((x) => `${x.repo}/${x.service}` === short);
   if (!s) return { error: ZE(`服务 ${short} 不存在`, `Service ${short} does not exist`), warnings: [] };
   if (s.single) return { error: ZE("这个服务没有设置端口变量，Kovra 无法更改它的端口", "This service has no port variable, so Kovra can't change its port"), warnings: [] };
@@ -1775,6 +1888,41 @@ async function handle(cmd: string, a: Record<string, unknown>): Promise<unknown>
       emit("envs-changed", { project_id: p.id });
       return toProject(p);
     }
+    case "usage_history":
+      return demoHistory(a.since == null ? null : Number(a.since));
+    case "nearby_projects": {
+      if (q.get("near") === "0") return [];
+      const near = (name: string, kinds: string[], services = 1, paths = [`${C}\\${name}`], parts = [name]) => ({ name, paths, kinds, services, parts, touched_ms: Date.now() });
+      // (these three can really be added in the demo)
+      return [near("travel", ["Vite", "Python"], 2, [PRESET.web, PRESET.api], ["web", "image-api"]), near("recipes", ["Go"], 1, [PRESET.auth]), near("garden", ["Next.js"]), near("tax-tool", ["Rust"]), near("photo-wall", ["Rails"]), near("radio", ["Spring Boot"], 3, undefined, ["gateway", "player", "stations"])];
+    }
+    case "list_tasks":
+      return a.projectId === "demo"
+        ? [
+            { id: "web:test", repo: "web", name: "test", cmd: "npm run test", cwd: "", from: "package.json" },
+            { id: "web:build", repo: "web", name: "build", cmd: "npm run build", cwd: "", from: "package.json" },
+            { id: "image-api:test", repo: "image-api", name: "test", cmd: "pytest", cwd: "", from: "" },
+            { id: "auth:migrate", repo: "auth", name: "migrate", cmd: "python manage.py migrate", cwd: "", from: "" },
+          ]
+        : [];
+    case "task_runs":
+      return [];
+    case "task_logs":
+      return [];
+    case "stop_task":
+      return null;
+    case "run_task": {
+      const id = String(a.id);
+      const key = `${a.projectId}::${a.env}::task:${id}`;
+      const base = { key, project_id: String(a.projectId), env: String(a.env), id, name: id.split(":")[1], cmd: id.split(":")[1] === "build" ? "npm run build" : "npm run test", exit_code: null as number | null, started_at_ms: Date.now(), ended_at_ms: null as number | null, from_seq: taskSeq + 1 };
+      const say = (text: string) => emit("log-batch", { key, lines: [{ seq: ++taskSeq, ts_ms: Date.now(), text }] });
+      emit("task-status", { ...base, state: "running" });
+      setTimeout(() => say(" RUN  v2.1.8"), 300);
+      setTimeout(() => say(" ✓ src/cart.test.ts (12 tests) 48ms"), 900);
+      setTimeout(() => say(id === "auth:migrate" ? "django.db.utils.OperationalError: could not connect to server" : " Tests  12 passed (12)"), 1700);
+      setTimeout(() => emit("task-status", { ...base, state: id === "auth:migrate" ? "failed" : "done", exit_code: id === "auth:migrate" ? 1 : 0, ended_at_ms: Date.now() }), 1900);
+      return { ...base, state: "running" };
+    }
     case "command_choices": {
       // what the backend's detection would offer: the repository's own services, then scripts and entry files
       const p = proj(pid);
@@ -1843,7 +1991,7 @@ async function handle(cmd: string, a: Record<string, unknown>): Promise<unknown>
     case "save_project_settings": {
       const p = proj(a.projectId as string);
       const s = a.settings as Project["settings"];
-      if (!s.dir_pattern.includes("{env}") || !s.branch_pattern.includes("{env}")) throw ZE("命名规则里需要包含 {env}，否则不同环境会重名", "The naming pattern needs {env}, or environments would get the same names");
+      if (!s.dir_pattern.includes("{env}") || !s.branch_pattern.includes("{env}")) throw ZE("命名规则里需要包含 {env}，否则不同工作树会重名", "The naming pattern needs {env}, or environments would get the same names");
       if (p) p.settings = s;
       return null;
     }
@@ -1872,7 +2020,7 @@ async function handle(cmd: string, a: Record<string, unknown>): Promise<unknown>
       const p = proj(pid)!;
       const name = (a.name as string).trim();
       const repos = a.repos as NewEnvRepo[];
-      if (p.envs.some((e) => e.name === name)) throw ZE(`已经有名为“${name}”的环境`, `An environment named “${name}” already exists`);
+      if (p.envs.some((e) => e.name === name)) throw ZE(`已经有名为“${name}”的工作树`, `An environment named “${name}” already exists`);
       if (!repos.length) throw ZE("请至少勾选一个仓库", "Check at least one repository");
       await sleep(400);
       const members: Record<string, string | null> = {};
@@ -1915,7 +2063,7 @@ async function handle(cmd: string, a: Record<string, unknown>): Promise<unknown>
             env.members = Object.fromEntries(p.repos.map((r) => [r.name, null]));
             env.leftover = { [held]: dir };
             emit("envs-changed", { project_id: p.id });
-            throw ZE(`环境没有删干净，剩下的部分还留在列表里，处理好以后可以再删除一次。\n${held}：目录 ${dir} 里还有文件没能删除`, `The environment isn't fully deleted.\n${held}: some files in ${dir} couldn't be deleted`);
+            throw ZE(`工作树没有删干净，剩下的部分还留在列表里，处理好以后可以再删除一次。\n${held}：目录 ${dir} 里还有文件没能删除`, `The environment isn't fully deleted.\n${held}: some files in ${dir} couldn't be deleted`);
           }
           for (const r of p.repos) r.worktrees = r.worktrees.filter((w) => w.path !== env.members[r.name]);
           p.envs.splice(at, 1);
@@ -2115,7 +2263,7 @@ async function handle(cmd: string, a: Record<string, unknown>): Promise<unknown>
         const r = p.repos.find((x) => x.name === pick.repo);
         const path = r && env?.members[r.name];
         const w = path ? r!.worktrees.find((x) => x.path === path) : undefined;
-        if (!w) throw ZE(`${pick.repo} 不在这个环境里`, `${pick.repo} is not in this environment`);
+        if (!w) throw ZE(`${pick.repo} 不在这个工作树里`, `${pick.repo} is not in this environment`);
         w.missing = (w.missing ?? []).filter((f) => !pick.files.includes(f));
         w.copied = [...(w.copied ?? []), ...pick.files];
         out.push({ repo: pick.repo, worktree: w.path, files: pick.files });
@@ -2154,10 +2302,20 @@ async function handle(cmd: string, a: Record<string, unknown>): Promise<unknown>
       if (mode === "error") throw ZE("无法连接更新服务器，请检查网络", "Couldn't reach the update server. Check your network");
       // the feed's format (scripts/release-notes.mjs): the Chinese notes, a line of ---, the English ones; nonotes: an empty feed
       const notes = mode === "nonotes" ? "" : "- 修复了切换分支后服务偶尔不重启的问题\n- 日志页的搜索更快了\n\n---\n\n- Fixed services sometimes not restarting after a branch switch\n- Searching the log page is faster";
-      const available = mode === "available" || mode === "slow" || mode === "nonotes" ? { version: "1.0.1", date: "2026-12-05", notes } : null;
+      const available = mode === "available" || mode === "slow" || mode === "nonotes" || mode === "nodownload" ? { version: "1.0.1", date: "2026-12-05", notes } : null;
       return { current: "1.0.0", available };
     }
+    case "download_update": {
+      if (q.get("update") === "nodownload") throw ZE("下载或读取更新失败，请检查网络后重试", "Downloading the update failed. Check your network and try again");
+      for (let i = 1; i <= 10; i++) {
+        await sleep(120);
+        emit("update-progress", { downloaded: i * 2_000_000, total: 20_000_000 });
+      }
+      updateReady = true;
+      return null;
+    }
     case "install_update": {
+      if (updateReady) return null;
       // ~3 s of progress, then it stays on 正在安装 (the real app exits here; the page must neither reload nor close)
       for (let i = 1; i <= 20; i++) {
         await sleep(150);

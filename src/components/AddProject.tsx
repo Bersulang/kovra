@@ -29,7 +29,7 @@ import { t, tr } from "../lib/i18n";
  * away, otherwise this dialog lists the repositories found (tick the ones you want) and asks for the
  * start method of the ones that were not recognised. Nothing else is asked.
  */
-export function AddProject({ onClose }: { onClose: () => void }) {
+export function AddProject({ onClose, initial: given }: { onClose: () => void; /** folders that were already looked into */ initial?: Candidate[] }) {
   const { projects, unreadable, reloadProjects, selectProject, notify } = useStore();
   const [items, setItems] = useState<Candidate[]>([]);
   const [answers, setAnswers] = useState<Record<string, Answer>>({});
@@ -98,6 +98,13 @@ export function AddProject({ onClose }: { onClose: () => void }) {
   useEffect(() => {
     if (started.current) return;
     started.current = true;
+    if (given) {
+      setItems(given);
+      setName(uniqueName(autoProjectName(given.filter((c) => c.inspection).map((c) => ({ name: c.inspection!.name, path: c.inspection!.path }))) || t("项目"), existing));
+      setPhase("review");
+      void api.listLaunchers().then(setLaunchers);
+      return;
+    }
     void pick(true).catch((e) => {
       setError(msg(e));
       setPhase("review");

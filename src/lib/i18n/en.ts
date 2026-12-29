@@ -7,6 +7,8 @@ import { enGit2 } from "./en-git2.ts";
 import { enGit3 } from "./en-git3.ts";
 import { enLib } from "./en-lib.ts";
 import { enProc } from "./en-proc.ts";
+import { enScene } from "./en-scene.ts";
+import { enShell } from "./en-shell.ts";
 import { enUi } from "./en-ui.ts";
 
 export const en = {
@@ -16,6 +18,8 @@ export const en = {
   ...enGit3,
   ...enProc,
   ...enUi,
+  ...enScene,
+  ...enShell,
   ...enLib,
   ...enChangelog,
 };

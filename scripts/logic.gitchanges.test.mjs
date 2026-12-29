@@ -31,8 +31,10 @@ test("tree: directories first, chains of single directories are joined, groups i
   const rows = buildList([e("README.md"), e("src/views/order/List.vue"), e("src/views/order/Detail.vue"), e("src/main.ts"), e("notes.md", "untracked"), e("docs/a.md", "untracked")], { flat: false, collapsed: new Set() });
   assert.deepEqual(
     rows.map((r) => (r.type === "group" ? `# ${r.label}` : r.type === "dir" ? `${"  ".repeat(r.depth - 1)}${r.label}/` : `${"  ".repeat(r.depth - 1)}${r.entry.path.split("/").pop()}`)),
-    ["# 更改", "src/", "  views/order/", "    Detail.vue", "    List.vue", "  main.ts", "README.md", "# 未跟踪的文件", "docs/", "  a.md", "notes.md"],
+    ["# 这次提交", "src/", "  views/order/", "    Detail.vue", "    List.vue", "  main.ts", "README.md", "# 未跟踪的文件", "docs/", "  a.md", "notes.md"],
   );
+  const held = buildList([e("src/main.ts"), e(".env.local"), e("fight.ts", "conflicted")], { flat: true, collapsed: new Set(), held: new Set([".env.local", "fight.ts", "gone.ts"]) });
+  assert.deepEqual(held.map((r) => (r.type === "group" ? `# ${r.label}` : r.entry.path)), ["# 这次提交", "fight.ts", "src/main.ts", "# 先不提交", ".env.local"], "what is held back stands apart, a conflict does not");
   const dir = rows.find((r) => r.type === "dir" && r.label === "views/order");
   assert.equal(dir.files.length, 2);
 });

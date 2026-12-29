@@ -23,7 +23,7 @@ npm run dev:app        # 开发模式：前端热更新，Rust 改动自动重�
 |---|---|
 | `src/` | 前端：React 19 + TypeScript + Tailwind v4；界面文字的翻译在 `src/lib/i18n/` |
 | `src-tauri/` | 后端：Rust（Tauri 2）：进程管理、端口分配、技术栈识别（`src/launchers.rs`）、Git 等 |
-| `scripts/` | 逻辑测试、界面检查、端到端、截图等脚本 |
+| `scripts/` | 逻辑测试、界面检查、截图等脚本 |
 | `website/` | 官网与用户文档（kovra.link） |
 | `docs/screenshots/` | README 用到的截图 |
 
@@ -33,8 +33,7 @@ npm run dev:app        # 开发模式：前端热更新，Rust 改动自动重�
 cd src-tauri && cargo clippy --all-targets -- -D warnings && cargo test && cd ..
 npm run build
 npm run test:logic
-npm run check:ui
-npm run e2e          # 端到端：会启动真实应用，改动涉及运行时行为时再跑
+npm run check:ui     # 用演示数据操作界面，需要 Microsoft Edge
 ```
 
 - 测试只用系统临时目录，并通过 `KOVRA_HOME` 指向临时目录，不要让测试读写真实的数据目录。

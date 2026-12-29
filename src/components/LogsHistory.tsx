@@ -183,7 +183,7 @@ export function LogsHistory({ projectId, envs }: { projectId: string | null; env
     const base = shortRepo(f.repo, prefix);
     return f.service && f.service !== f.repo && f.service !== base ? `${base} · ${f.service}` : base;
   };
-  const envLabel = (id: string) => envs.find((e) => e.id === id)?.name ?? (id === "main" ? t("主环境") : id);
+  const envLabel = (id: string) => envs.find((e) => e.id === id)?.name ?? (id === "main" ? t("主目录") : id);
 
   return (
     <div className="flex min-h-0 min-w-0 flex-1 overflow-hidden" data-testid="logs-history">

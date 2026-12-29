@@ -23,14 +23,16 @@ import {
   validateServiceCwd,
   validateServiceName,
   defFromDraft,
+  draftFromChoice,
+  endsByItself,
   draftFromDef,
+  sameCommand,
   envPreview,
   isRecognised,
   LINK_MODE_LABEL,
   linkMode,
   linkResultText,
     portControlText,
-  portStatus,
   renderPattern,
   restartDefaults,
   restartPatternError,
@@ -223,7 +225,7 @@ test("ports that several services of an environment have", () => {
 test("environment names", () => {
   assert.equal(validateEnvName("682-login", []), null);
   assert.equal(validateEnvName("登录_v2", []), null);
-  assert.equal(validateEnvName("", []), "请填写环境名");
+  assert.equal(validateEnvName("", []), "请填写工作树名");
   assert.match(validateEnvName("a b", []), /只能包含/);
   assert.match(validateEnvName("a/b", []), /只能包含/);
   assert.match(validateEnvName(".x", []), /不能以/);
@@ -243,7 +245,7 @@ test("the preview shows directory and branch of every ticked repository", () => 
     { repo: "web", dir: "web_682", branch: "feature/682" },
     { repo: "api", dir: "api_682", branch: "feature/682" },
   ]);
-  assert.equal(envPreview(form, "", ["web"])[0].dir, "web_<环境名>");
+  assert.equal(envPreview(form, "", ["web"])[0].dir, "web_<工作树名>");
 });
 
 // ---- service settings ----
@@ -307,20 +309,6 @@ test("service settings: 「配置文件变动时自动重启」 is off by defaul
   assert.equal(validateServiceDraft({ ...d, restart: false, restartPatterns: ["**/.env"] }).restart, undefined, "not checked while off");
 });
 
-test("service settings: the port status line", () => {
-  const d = (o = {}) => ({ ...draftFromDef({ launcher: CUSTOM, cmd: "node s.js", port: 3000 }), ...o });
-  assert.equal(portStatus(d(), {}, "IMAGE_API_PORT").multi, true);
-  const none = portStatus(d(), {}, "");
-  assert.equal(none.multi, false);
-  assert.match(none.text, /没法把端口传给这个程序/);
-  assert.match(none.text, /只在主环境跑一份/);
-  assert.equal(portStatus(d(), { presetEnv: "VITE_PORT" }, "").multi, true);
-  assert.equal(portStatus(d({ cmd: "node s.js --port {{port}}" }), {}, "").multi, true);
-  const prog = portStatus(d({ owner: "program" }), {}, "P");
-  assert.equal(prog.multi, false, "the program decides: one copy, whatever variable is there");
-  assert.match(prog.text, /共用主环境/);
-});
-
 test("service settings: validation", () => {
   const ok = draftFromDef({ launcher: "vite", port: 5173 });
   assert.deepEqual(validateServiceDraft(ok), {});
@@ -336,15 +324,15 @@ test("service settings: validation", () => {
 test("texts", () => {
   assert.match(portControlText({ kind: "env", name: "IMAGE_API_PORT" }), /IMAGE_API_PORT/);
   assert.match(portControlText({ kind: "none" }), /没有设置端口变量/);
-  assert.match(singleReasonText("port_fixed"), /共用主环境/);
-  assert.match(singleReasonText("setting"), /共用主环境/);
-  const sx = singleExplain("port_fixed", "服务设置里没有端口环境变量，启动命令里也没有 {{port}}，端口 8000 无法为其它环境更换");
+  assert.match(singleReasonText("port_fixed"), /一次只能跑一份/);
+  assert.match(singleReasonText("setting"), /一次只能跑一份/);
+  const sx = singleExplain("port_fixed", "服务设置里没有端口环境变量，启动命令里也没有 {{port}}，端口 8000 无法为其它工作树更换");
   assert.match(sx.basis, /端口 8000/);
-  assert.match(sx.consequence, /共用主环境/);
+  assert.match(sx.consequence, /一次只能跑一份/);
   assert.match(sx.fix, /\{\{port\}\}/);
   assert.match(singleExplain("port_fixed", null).basis, /端口固定/, "a general basis when the backend gives none");
   assert.doesNotMatch(singleReasonText("port_fixed"), /写死|run\.py/, "nothing is said about the program's code");
-  assert.match(singleExplain("setting").fix, /自动分配端口/);
+  assert.match(singleExplain("setting").fix, /填一个端口/);
 });
 
 test("connection modes: absent means replace; results in words", () => {
@@ -352,7 +340,7 @@ test("connection modes: absent means replace; results in words", () => {
   assert.equal(linkMode({ mode: "append" }), "append");
   assert.deepEqual(Object.values(LINK_MODE_LABEL), ["替换", "追加"]);
   assert.deepEqual(linkResultText({ env: "A", service: "x/y", mode: "replace", state: "same" }), { text: "与项目配置相同，不设置", set: false });
-  assert.deepEqual(linkResultText({ env: "A", service: "x/y", mode: "replace", state: "not_in_env" }), { text: "对方服务不在这个环境里，不设置，按项目配置去连", set: false });
+  assert.deepEqual(linkResultText({ env: "A", service: "x/y", mode: "replace", state: "not_in_env" }), { text: "对方服务不在这个工作树里，不设置，按项目配置去连", set: false });
   assert.deepEqual(linkResultText({ env: "A", service: "x/y", mode: "append", state: "set", value: "http://a:1" }), { text: "设置为 http://a:1", set: true });
   assert.match(linkResultText({ env: "A", service: "x/y", mode: "append", state: "no_value" }).text, /不设置/);
   assert.match(linkResultText({ env: "A", service: "x/y", mode: "replace", state: "no_port" }).text, /没有端口/);
@@ -483,6 +471,44 @@ test("the lower-case ways tools report errors and warnings, and a bare Error: wi
   );
   for (const l of ["npm ERR! code ELIFECYCLE", "[error] something broke", "src/a.ts(3,1): error TS2304: Cannot find name", "Failed to compile.", "TypeError: x is undefined", "Uncaught Error: boom", "java.io.IOException: closed"])
     assert.equal(classify(l, null), "error", l);
+  // the ways the tools of other languages say it (the same list as in src-tauri/src/agentapi/logclass.rs)
+  for (const l of [
+    '{"level":"error","ts":1735100000.1,"caller":"db/pool.go:41","msg":"connect failed"}',
+    '{"level":50,"time":1735100000000,"pid":7,"msg":"boom"}',
+    '{"severity":"ERROR","message":"boom"}',
+    "time=2026-12-25T10:00:00Z level=error msg=\"boom\"",
+    "error[E0382]: borrow of moved value: `x`",
+    "thread 'main' panicked at src/main.rs:4:5:",
+    "thread 'main' (12) panicked at src/main.rs:4:5:",
+    "fail: Microsoft.EntityFrameworkCore.Database.Command[20102]",
+    "Unhandled exception. System.InvalidOperationException: Sequence contains no elements",
+    "app/models/cart.rb:12:in 'total': undefined method 'sum' for nil (NoMethodError)",
+    "NoMethodError (undefined method 'sum' for nil:NilClass):",
+    "** (MatchError) no match of right hand side value: {:error, :enoent}",
+    "Exception in thread \"main\" java.lang.NullPointerException",
+    "panic: runtime error: index out of range [3] with length 3",
+    "goroutine 1 [running]:",
+    "FAILED tests/test_cart.py::test_total - AssertionError: assert 3 == 4",
+    "E       assert 3 == 4",
+    "--- FAIL: TestTotal (0.00s)",
+    "make: *** [Makefile:4: run] Error 1",
+    "E1225 10:00:00.000000    1 controller.go:114] sync failed",
+    "Error [ERR_MODULE_NOT_FOUND]: Cannot find package 'x'",
+    "[nodemon] app crashed - waiting for file changes before starting...",
+    "> Task :compileJava FAILED",
+    "api-1  | Error: connect ECONNREFUSED 127.0.0.1:5432",
+  ])
+    assert.equal(classify(l, null), "error", l);
+  for (const l of [
+    "✓ handles error: missing token (3 ms)",
+    "GET /api/errors?level=error: 200",
+    '{"level":"info","msg":"0 ERROR rows"}',
+    '{"level":30,"msg":"retry after ERROR"}',
+    "level=info msg=\"last ERROR was cleared\"",
+    "Tests: 0 failed, 12 passed",
+    "info: Microsoft.Hosting.Lifetime[14]",
+  ])
+    assert.equal(classify(l, null), null, l);
   for (const l of ["warning: LF will be replaced by CRLF", "[warn] slow request", "(!) [WARNING] Some chunks are larger"]) assert.equal(classify(l, null), "warn", l);
   // what only looks like it
   for (const l of ["Found 0 errors. Watching for file changes.", "0 errors, 0 warnings", "src/components/ErrorBoundary.tsx updated", "error-handler.js 2 kB", "page reload src/errors.ts"])
@@ -509,7 +535,7 @@ test("the buffer keeps the last 10000 lines", () => {
 
 // ---- branches and the source panel ----
 
-const mem = (repo, worktree, branch, extra = {}) => ({ repo, worktree, branch, single_omitted: [], switching: false, ...extra });
+const mem = (repo, worktree, branch, extra = {}) => ({ repo, worktree, branch, switching: false, ...extra });
 const svc = (repo, service, o = {}) => ({ repo, service, branch: null, worktree: "", status: "stopped", ...o });
 
 test("source rows: main directory, own worktree, repository not in the environment", async () => {
@@ -519,19 +545,18 @@ test("source rows: main directory, own worktree, repository not in the environme
     members: [
       mem("web", "C:\\code\\web_682", "feature/682"),
       mem("api", null, null),
-      mem("auth", "C:\\code\\auth_x", "x", { single_omitted: [{ service: "auth/api", single: "port_fixed", single_basis: "端口 8000 写死在 run.py 里" }] }),
+      mem("auth", "C:\\code\\auth_x", "x"),
     ],
     services: [svc("web", "web", { worktree: "C:\\code\\web_682", branch: "feature/682", status: "running" })],
   };
   const rows = sourceRows(env);
   assert.deepEqual(rows.map((r) => [r.repo, r.kind, r.dir, r.branch, r.switchable]), [
     ["web", "worktree", "web_682", "feature/682", true],
-    ["api", "absent", "不在这个环境里", null, false],
+    ["api", "absent", "不在这个工作树里", null, false],
     ["auth", "worktree", "auth_x", "x", true],
   ]);
   assert.deepEqual(rows[0].running, ["web/web"]);
   assert.equal(rows[1].path, null);
-  assert.equal(rows[2].singleOmitted[0].service, "auth/api", "a worktree exists but the repo's services are single-instance: only in the main environment");
   // the sidebar line: repositories that are not in the environment do not count
   assert.deepEqual(branchSummary(env), { text: "feature/682", more: 1, all: "web：feature/682\nauth：x" });
 
@@ -664,10 +689,10 @@ test("command palette: fuzzy matching, recent first, at most 20 remembered", asy
   assert.equal(matchScore("", "x"), 0);
   assert.ok(matchScore("WEB", "web") != null, "case does not matter");
   const items = [
-    { id: "a", label: "启动 主环境 / web" },
-    { id: "b", label: "重启 主环境 / web" },
+    { id: "a", label: "启动 主目录 / web" },
+    { id: "b", label: "重启 主目录 / web" },
     { id: "c", label: "重启 684 / web" },
-    { id: "d", label: "新建环境" },
+    { id: "d", label: "新建工作树" },
   ];
   assert.deepEqual(rank(items, "重启", []).map((i) => i.id), ["b", "c"]);
   assert.deepEqual(rank(items, "重启", ["c"]).map((i) => i.id), ["c", "b"], "what was used last comes first");
@@ -733,7 +758,7 @@ const proc = (o = {}) => ({
   appeared: false,
   ...o,
 });
-const extSvc = { key: "p::main::api/api", env: "main", env_name: "主环境", service: "api/api", repo: "api", port: 8001 };
+const extSvc = { key: "p::main::api/api", env: "main", env_name: "主目录", service: "api/api", repo: "api", port: 8001 };
 
 test("external: ghosts holding a service port count in both 占用服务端口 and 幽灵 so 幽灵 matches 结束所有幽灵进程", () => {
   const port = proc({ pid: 1, services: [extSvc] });
@@ -905,4 +930,25 @@ test("service settings: saving writes what the form changed, on top of what the 
   const env = [{ k: "A", v: "1" }, { k: "B", v: "22" }, { k: "E", v: "5" }];
   assert.deepEqual(save({ env }, { ...def, env: { A: "11", B: "2", C: "3", D: "4" } }).env, { A: "11", B: "22", E: "5", D: "4" });
   assert.deepEqual(save({ env }, { ...def, env: { B: "x", C: "3" } }).env, { B: "22", E: "5" }, "A was removed elsewhere; B is the form's");
+});
+
+test("service settings: scripts that end by themselves are no start commands", () => {
+  for (const x of ["build", "test", "test:unit", "check:types", "lint-staged", "typecheck", "postinstall"]) assert.ok(endsByItself(x), x);
+  for (const x of ["", "dev", "start:prod", "preview", "staging", "storybook", "build:watch", "test-server:start", "tester", "checkout"]) assert.ok(!endsByItself(x), x);
+});
+
+test("service settings: a found command is chosen and recognised again", () => {
+  const dev = { label: "npm run dev", cmd: "npm run dev -- --port {{port}}", group: "g", name: "web", def: { launcher: "vite", port: 5173 } };
+  const book = { label: "npm run storybook", cmd: "npm run storybook", group: "g", name: "storybook", def: { launcher: "vite", script: "storybook", port: 6006 } };
+  const py = { label: "python worker.py", cmd: "python worker.py", group: "g", name: "worker", def: { launcher: CUSTOM, cmd: "python worker.py", port: 9300, port_env: "WORKER_PORT" } };
+  const base = { launcher: "vite", port: 3000, port_env: "WEB_PORT" };
+  const d = draftFromDef(base);
+  assert.deepEqual([dev, book, py].map((c) => sameCommand(d, c)), [true, false, false]);
+  const other = { ...d, ...draftFromChoice(book) };
+  assert.ok(sameCommand(other, book));
+  assert.deepEqual(defFromDraft(other, base), { ...base, script: "storybook" }, "only the script changes; the port stays the user's");
+  const worker = { ...d, ...draftFromChoice(py) };
+  assert.ok(sameCommand(worker, py));
+  assert.deepEqual(defFromDraft(worker, base), { launcher: CUSTOM, cmd: "python worker.py", port: 3000, port_env: "WORKER_PORT" }, "a written-out command brings the variable it reads its port from");
+  assert.deepEqual(defFromDraft({ ...other, ...draftFromChoice(dev) }, defFromDraft(other, base)), base, "and back again");
 });

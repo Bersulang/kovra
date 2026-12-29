@@ -376,9 +376,10 @@ export function LogView({
       type="button"
       role="radio"
       aria-checked={level === id}
+      data-on={level === id || undefined}
       data-level={id}
       onClick={() => setLevel(id)}
-      className={`inline-flex h-6 items-center gap-1 rounded-md px-2 text-[12px] outline-none focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-[var(--focus)] ${level === id ? "bg-sel text-fg" : "text-muted hover:bg-hover"}`}
+      className={`gi inline-flex h-6 items-center gap-1 rounded-md px-2.5 text-[12px] outline-none focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-[var(--focus)] ${level === id ? "text-fg" : "text-muted hover:bg-hover hover:text-fg"}`}
     >
       {label}
       {n != null && n > 0 && <span className={`tnum ${id === "error" ? "text-err" : id === "warn" ? "text-warn" : "text-faint"}`}>{n}</span>}
@@ -387,8 +388,8 @@ export function LogView({
 
   return (
     <div className="flex min-h-0 min-w-0 flex-1 flex-col" data-testid={testid} onKeyDown={onKey}>
-      <div className="flex h-9 shrink-0 items-center gap-2 border-b border-line px-4" role="toolbar" aria-label={t("日志工具")}>
-        <div role="radiogroup" aria-label={t("级别")} className="flex items-center gap-0.5">
+      <div className="flex h-10 shrink-0 items-center gap-2 border-b border-line px-5" role="toolbar" aria-label={t("日志工具")}>
+        <div role="radiogroup" aria-label={t("级别")} data-glide="pill" className="flex items-center gap-0.5">
           {seg("all", t("全部"))}
           {seg("error", t("错误"), errors)}
           {seg("warn", t("警告"), warns)}
@@ -432,7 +433,7 @@ export function LogView({
             <Search size={13} />
           </Button>
         )}
-        <Button variant="icon" className="!h-6 !w-6" aria-pressed={follow} title={t("跟随末尾")} aria-label={t("跟随末尾")} data-testid="log-follow" onClick={() => setFollow((f) => !f)}>
+        <Button variant="icon" className="!h-6 !w-6" aria-pressed={follow} title={t("跟随末尾")} aria-label={t("跟随末尾")} data-testid="log-follow" data-pressed={follow || undefined} onClick={() => setFollow((f) => !f)}>
           <ArrowDownToLine size={13} className={follow ? "text-accent" : ""} />
         </Button>
         <Button

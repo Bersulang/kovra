@@ -134,9 +134,9 @@ test("refs: HEAD first, then local, remote, tag; the checked-out branch is the H
     { name: "feat/x", kind: "local", target: "h1" },
     { name: "dev", kind: "local", target: "h2" },
   ];
-  const m = refPills(refs, { hash: "h1", branch: "main", detached: false }, { "feat/x": ["682-login"], main: ["主环境"] });
+  const m = refPills(refs, { hash: "h1", branch: "main", detached: false }, { "feat/x": ["682-login"], main: ["主目录"] });
   assert.deepEqual(m.get("h1").map((p) => [p.kind, p.label]), [["head", "main"], ["local", "feat/x"], ["remote", "origin/main"], ["tag", "v1.0"]]);
-  assert.deepEqual(m.get("h1")[0].envs, ["主环境"]);
+  assert.deepEqual(m.get("h1")[0].envs, ["主目录"]);
   assert.deepEqual(m.get("h1")[1].envs, ["682-login"]);
   assert.deepEqual(m.get("h2").map((p) => p.kind), ["local"]);
   const d = refPills(refs, { hash: "h2", branch: null, detached: true }, {});
@@ -146,10 +146,10 @@ test("refs: HEAD first, then local, remote, tag; the checked-out branch is the H
 
 test("refs: environments by branch", () => {
   const envs = [
-    { name: "主环境", members: [{ repo: "web", worktree: "C:/w", branch: "main" }, { repo: "api", worktree: "C:/a", branch: "main" }] },
+    { name: "主目录", members: [{ repo: "web", worktree: "C:/w", branch: "main" }, { repo: "api", worktree: "C:/a", branch: "main" }] },
     { name: "682-login", members: [{ repo: "web", worktree: "C:/w2", branch: "feat/login" }, { repo: "api", worktree: null, branch: null }] },
     { name: "x", members: [{ repo: "web", worktree: "C:/w3", branch: "main" }] },
   ];
-  assert.deepEqual(envsByBranch(envs, "web"), { main: ["主环境", "x"], "feat/login": ["682-login"] });
-  assert.deepEqual(envsByBranch(envs, "api"), { main: ["主环境"] });
+  assert.deepEqual(envsByBranch(envs, "web"), { main: ["主目录", "x"], "feat/login": ["682-login"] });
+  assert.deepEqual(envsByBranch(envs, "api"), { main: ["主目录"] });
 });

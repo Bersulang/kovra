@@ -175,7 +175,7 @@ export function buildServiceMeta(
 
 function metaLine(m: ServiceMeta | undefined, fallbackKey: string): string {
   if (!m) return `\`${fallbackKey}\``;
-  const bits = [t("环境：{envName}", { envName: m.envName })];
+  const bits = [t("工作树：{envName}", { envName: m.envName })];
   if (m.branch) bits.push(t("分支：`{branch}`", { branch: m.branch }));
   if (m.port != null) bits.push(t("端口：`{port}`", { port: m.port }));
   if (m.status === "crashed") bits.push(m.exitCode != null ? t("状态：已崩溃（退出码 {exitCode}）", { exitCode: m.exitCode }) : t("状态：已崩溃"));
@@ -302,7 +302,7 @@ export function formatDiskAiContext(file: DiskLogFile, lines: DiskLogLine[], blo
   const out: string[] = [
     t("### 历史日志排错上下文"),
     "",
-    t("- **服务**：`{svc}`（环境：{env} · {runLabel}）", { svc, env: file.env, runLabel }),
+    t("- **服务**：`{svc}`（工作树：{env} · {runLabel}）", { svc, env: file.env, runLabel }),
     t("- **日志文件**：`{path}`", { path: file.path }),
     "",
   ];

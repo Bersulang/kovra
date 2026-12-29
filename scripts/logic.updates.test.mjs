@@ -1,11 +1,13 @@
 // The update check's rules (src/lib/updatecheck.ts). Run with `node --test scripts/logic.updates.test.mjs`.
 import test from "node:test";
 import assert from "node:assert/strict";
-import { CHECK_EVERY_MS, checkDue, notesFor, percentOf } from "../src/lib/updatecheck.ts";
+import { CHECK_EVERY_MS, checkDue, notesFor, percentOf, TICK_MS } from "../src/lib/updatecheck.ts";
 
-test("the background check runs at most once in 24 hours", () => {
+test("the background check runs once an hour, for as long as Kovra runs", () => {
   const now = 1_800_000_000_000;
-  assert.equal(checkDue(null, now), true);
+  assert.equal(checkDue(null, now), true, "always after a start");
+  assert.equal(CHECK_EVERY_MS, 60 * 60 * 1000);
+  assert.ok(TICK_MS < CHECK_EVERY_MS / 2, "one that failed is tried again soon");
   assert.equal(checkDue(now - 60_000, now), false);
   assert.equal(checkDue(now - CHECK_EVERY_MS + 1, now), false);
   assert.equal(checkDue(now - CHECK_EVERY_MS, now), true);

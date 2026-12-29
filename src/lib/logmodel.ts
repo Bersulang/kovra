@@ -19,15 +19,31 @@ export interface Entry {
 /** Lines kept per service (the terminal scrollback has the same size); the log file on disk has everything. */
 export const LOG_CAP = 10_000;
 
-const ERR_RE = /\b(ERROR|FATAL|SEVERE)\b|\bERR!/;
-// the lower-case ways tools say it: "[vite] ws proxy error:", "[error]", "error TS2304:", "Failed to compile."
-const ERR_WORD_RE = /\berror(:|\]|\s+[A-Z]+\d+:)|\[error\]|\bfailed to (compile|start|load|connect|resolve|bind|listen)\b/i;
+// ---- what a structured line says about itself wins over any word in its message
+// {"level":"error",…} (zap, winston, slog), {"level":50,…} (pino, bunyan), {"severity":"ERROR",…}, level=error (logfmt)
+const JSON_RE = /^\s*\{.*"(?:level|severity|lvl|levelname|log\.level|@l)"\s*:\s*"?(\w+)/i;
+const FMT_RE = /(?:^|\s)(?:level|lvl|severity)="?(\w+)/i;
+const BAD_LEVEL = /^(err|eror|error|fatal|critical|crit|panic|dpanic|severe|emerg|alert|50|60)$/i;
+const WARN_LEVEL = /^(warn|warning|40)$/i;
+// ---- words that say nothing: a test that passed, "0 errors", the address of a request, the name a runner puts in front ("api-1  | ")
+const PASSED_RE = /^\s*[✓✔√]/;
+const NOTHING_RE = /\b0 (errors?|failed|failures?|warnings?)\b/gi;
+const REQUEST_RE = /\b(GET|POST|PUT|PATCH|DELETE|HEAD|OPTIONS) \S+/g;
+const RUNNER_RE = /^[\w.@/-]+\s+\|\s/;
+// ---- errors, in the ways the tools of different languages write them
+const ERR_RE = /\b(ERROR|FATAL|SEVERE|CRITICAL|FAILED)\b|\bERR!|^FAILURE:|^\s*FAIL\s|^npm error\b|\[错误\]/;
+// the lower-case ways: "[vite] ws proxy error:", "[error]", "error TS2304:", "error[E0382]:", "Failed to compile."
+const ERR_WORD_RE = /\berror(:|\]|\[E\d+\]|\s+[A-Z]+\d+:)|\[error\]|\bfailed to (compile|start|load|connect|resolve|bind|listen)\b|\bapp crashed\b|is not recognized as (an internal|the name of)|\bcommand not found\b|不是内部或外部命令|\bunhandled ?(promise ?)?rejection\b/i;
 const WARN_RE = /\b(WARN|WARNING)\b/;
 const WARN_WORD_RE = /\bwarn(ing)?(:|\])|\[warn(ing)?\]/i;
-// "Error: connect ECONNREFUSED", "TypeError: x is undefined", "java.io.IOException: ..."
-const EXC_RE = /^\s*(Uncaught\s+)?[\w$.]*(Exception|Error)\b(:|$)/;
-const TRACE_RE = /^Traceback \(most recent call last\)/;
-const START_RE = /^\s*(\d{4}-\d{2}-\d{2}[ T]|\d{2}:\d{2}:\d{2}|\[[^\]]{1,40}\]|(INFO|DEBUG|TRACE)\b)/;
+// "Error: connect ECONNREFUSED", "Error [ERR_X]: …", "java.io.IOException: …", "NoMethodError (undefined method …)"
+const EXC_RE = /^\s*(Uncaught\s+)?[\w$.:]*(Exception|Error)\b(:|$|\s+\[[A-Z0-9_]+\]:|\s+\()/;
+// a Python traceback, Java, .NET, a Go and a Rust panic, Elixir, make, klog, a failed Go test, what pytest marks with E
+const START_BAD_RE =
+  /^(Traceback \(most recent call last\)|Exception in thread |Unhandled exception|panic: |goroutine \d+ \[|thread '.*' (\(\d+\) )?panicked at |\s*\*\* \([\w.]+\) |make(\[\d+\])?: \*\*\* |[EF]\d{4} \d{2}:\d{2}:\d{2}\.\d+\s|\s*(fail|crit): \S|\s*--- FAIL: |E {3,}\S)/;
+// Ruby ends with the class: "app.rb:12:in 'call': undefined method … (NoMethodError)"
+const RUBY_RE = /\([\w:]*(Error|Exception)\)\s*$/;
+const START_RE = /^\s*(PS [A-Za-z]:[^>]*> ?|\d{4}-\d{2}-\d{2}[ T]|\d{2}:\d{2}:\d{2}|\[[^\]]{1,40}\]|(INFO|DEBUG|TRACE)\b|(info|dbug|trce|debug|trace): )/;
 // eslint-disable-next-line no-control-regex
 const ANSI_RE = /\x1b\[[0-9;?]*[ -/]*[@-~]/g;
 
@@ -38,11 +54,15 @@ export function stripAnsi(s: string): string {
 // keep in step with src-tauri/src/agentapi/logclass.rs classify
 /** Level of a line given the level of the previous line of the same service. */
 export function classify(plain: string, prev: Level | null): Level | null {
-  const head = plain.slice(0, 90);
-  if (ERR_RE.test(head) || ERR_WORD_RE.test(head) || EXC_RE.test(plain) || TRACE_RE.test(plain)) return "error";
+  const said = JSON_RE.exec(plain) ?? FMT_RE.exec(plain);
+  if (said) return BAD_LEVEL.test(said[1]) ? "error" : WARN_LEVEL.test(said[1]) ? "warn" : null;
+  if (PASSED_RE.test(plain)) return null;
+  const body = plain.replace(RUNNER_RE, "");
+  const head = body.slice(0, 90).replace(REQUEST_RE, "$1").replace(NOTHING_RE, "");
+  if (ERR_RE.test(head) || ERR_WORD_RE.test(head) || EXC_RE.test(body) || START_BAD_RE.test(body) || RUBY_RE.test(body)) return "error";
   if (WARN_RE.test(head) || WARN_WORD_RE.test(head)) return "warn";
   // an empty line ends a block: what follows it is not part of the stack trace above
-  if (!plain.trim() || START_RE.test(plain)) return null;
+  if (!body.trim() || START_RE.test(body)) return null;
   return prev; // continuation line: banner text, "at ...", "Caused by", "... 24 more"
 }
 
@@ -88,6 +108,9 @@ export class LogStore {
 
   private build(key: string, l: LogLine, prev: Entry | undefined): Entry {
     const text = stripAnsi(l.text);
+    // a new run does not go on with the error the last one ended with
+    const from = this.runFrom.get(key) ?? 0;
+    if (prev && prev.seq < from && l.seq >= from) prev = undefined;
     return { id: nextId++, key, seq: l.seq, ts: l.ts_ms, text, level: classify(text, prev?.level ?? null) };
   }
 
@@ -147,6 +170,15 @@ export class LogStore {
     this.runFrom.set(key, (this.lastSeq.get(key) ?? 0) + 1);
     this.notifyNow();
   }
+
+  /** A run whose first line is known. */
+  startRunAt(key: string, seq: number) {
+    this.runFrom.set(key, seq);
+    this.notifyNow();
+  }
+
+  /** The first line of the current run (its sequence number). */
+  runStart = (key: string) => this.runFrom.get(key) ?? 0;
 
   /** Forget a key's lines (the user cleared the terminal). */
   clear(key: string) {

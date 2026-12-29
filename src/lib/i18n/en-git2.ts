@@ -145,7 +145,7 @@ export const enGit2 = {
   "只显示前 {filesCount} 个文件，共 {total} 个": "Showing the first {filesCount} of {total} files",
 
   // GitGraphParts
-  "环境 {p0} 的工作树在这个分支上": "The worktree of environment {p0} is on this branch",
+  "工作树 {p0} 在这个分支上": "Worktree {p0} is on this branch",
   "合并提交（{parents} 个父提交）": "Merge commit ({parents} parents)",
   "时间": "Time",
   "父提交": "Parents",
@@ -287,8 +287,6 @@ export const enGit2 = {
   "仓库和工作树": "Repository and worktree",
   "同步": "Sync",
   "获取：下载远程的新提交和分支，不改动本地文件": "Fetch: download the remote's new commits and branches without touching local files",
-  "这个分支还没有上游，第一次推送时会自动设置。": "This branch has no upstream yet; the first push sets it.",
-  "无上游": "No upstream",
   "更多": "More",
   "管理远程仓库…": "Manage Remotes…",
   "比较分支或提交…": "Compare Branches or Commits…",

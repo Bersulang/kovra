@@ -31,10 +31,12 @@ pub mod gitremote;
 pub mod gitshelf;
 pub mod gitstash;
 pub mod hints;
+pub mod history;
 pub mod launchers;
 #[cfg(target_os = "macos")]
 pub mod macos;
 pub mod model;
+pub mod nearby;
 pub mod notify;
 pub mod outbound;
 pub mod paths;
@@ -47,6 +49,7 @@ pub mod updates;
 pub mod process;
 pub mod store;
 pub mod supervisor;
+pub mod tasks;
 pub mod svcrun;
 pub mod wtops;
 
@@ -196,7 +199,8 @@ pub fn run() {
             i18n::apply(store.load_settings().map(|s| s.language).unwrap_or_default());
             let handle = tauri::async_runtime::block_on(async { tokio::runtime::Handle::current() });
             let sink = Arc::new(commands::TauriSink::new(app.handle().clone()));
-            let supervisor = supervisor::Supervisor::new(store.clone(), sink, handle.clone());
+            let supervisor = supervisor::Supervisor::new(store.clone(), sink.clone(), handle.clone());
+            let tasks = tasks::TaskManager::new(sink);
             let terminals = supervisor.terminals().clone();
             // the scan of other programs' processes: every 3 s while the window is in front, every 15 s while it is hidden or minimised
             let window = app.handle().clone();
@@ -208,6 +212,7 @@ pub fn run() {
             supervisor.start_outbound_monitor(move || {
                 window.get_webview_window("main").is_some_and(|w| w.is_visible().unwrap_or(false) && !w.is_minimized().unwrap_or(false))
             });
+            supervisor.start_history();
             // CPU / memory sampling slows down while the window is hidden or minimised
             let watcher = app.handle().clone();
             std::thread::spawn(move || {
@@ -224,7 +229,7 @@ pub fn run() {
                 }
                 Err(e) => eprintln!("{e}"),
             }
-            app.manage(commands::AppState { store, supervisor, terminals });
+            app.manage(commands::AppState { store, supervisor, terminals, tasks });
             app.manage(updates::UpdateState::default());
             setup_tray(app)?;
             #[cfg(target_os = "macos")]
@@ -269,8 +274,15 @@ pub fn run() {
             commands::rescan_links,
             commands::service_options,
             commands::find_repos,
+            commands::nearby_projects,
+            commands::usage_history,
             commands::inspect_repo,
             commands::command_choices,
+            commands::list_tasks,
+            commands::run_task,
+            commands::stop_task,
+            commands::task_runs,
+            commands::task_logs,
             commands::list_launchers,
             commands::launcher_service,
             commands::get_environments,
@@ -422,6 +434,7 @@ pub fn run() {
             commands_ext::tools_info,
             commands_ext::app_info,
             updates::check_update,
+            updates::download_update,
             updates::install_update,
             commands_ext::get_autostart,
             commands_ext::set_autostart,

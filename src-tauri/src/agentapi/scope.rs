@@ -288,7 +288,7 @@ mod tests {
             members: worktrees
                 .iter()
                 .enumerate()
-                .map(|(i, w)| MemberInfo { repo: format!("r{i}"), worktree: (!w.is_empty()).then(|| w.to_string()), branch: None, leftover: None, single_omitted: vec![], switching: false })
+                .map(|(i, w)| MemberInfo { repo: format!("r{i}"), worktree: (!w.is_empty()).then(|| w.to_string()), branch: None, leftover: None, switching: false })
                 .collect(),
             services: vec![],
             last_active_ms: 0,

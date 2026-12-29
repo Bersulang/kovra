@@ -9,20 +9,3 @@ export function useNow(ms = 1000): number {
   }, [ms]);
   return now;
 }
-
-/** Whether the keyboard focus is inside a terminal (the shortcuts that would be the shell's own are then the shell's). */
-export function useTermFocus(): boolean {
-  const [inTerm, set] = useState(false);
-  useEffect(() => {
-    const check = () => set(!!document.activeElement?.closest?.(".xterm"));
-    const later = () => setTimeout(check, 0);
-    document.addEventListener("focusin", check);
-    document.addEventListener("focusout", later);
-    check();
-    return () => {
-      document.removeEventListener("focusin", check);
-      document.removeEventListener("focusout", later);
-    };
-  }, []);
-  return inTerm;
-}

@@ -188,7 +188,7 @@ fn views_of(env: &EnvironmentInfo, keys: Option<&[String]>) -> Vec<ServiceView> 
 fn kind_word(kind: Kind) -> &'static str {
     match kind {
         Kind::Project => tr!("项目", "project"),
-        Kind::Environment => tr!("环境", "environment"),
+        Kind::Environment => tr!("工作树", "worktree"),
         Kind::Service => tr!("服务", "service"),
     }
 }
@@ -198,7 +198,7 @@ fn miss(m: Miss) -> ApiError {
         Miss::NotFound { kind, name, candidates } => {
             let w = kind_word(kind);
             let message = if name.is_empty() {
-                tr!("这个环境没有服务。", "This environment has no services.").to_string()
+                tr!("这个工作树没有服务。", "This worktree has no services.").to_string()
             } else if candidates.is_empty() {
                 trf!("{w}“{name}”不存在。", "There is no {w} “{name}”.")
             } else {
@@ -209,7 +209,7 @@ fn miss(m: Miss) -> ApiError {
         Miss::Ambiguous { kind, name, candidates } => {
             let w = kind_word(kind);
             let message = if name.is_empty() {
-                trf!("这个环境有多个服务，请指定其中一个：{}。", "This environment has several services; name one of them: {}.", candidates.join(", "))
+                trf!("这个工作树有多个服务，请指定其中一个：{}。", "This worktree has several services; name one of them: {}.", candidates.join(", "))
             } else {
                 trf!("“{name}”对应多个{w}：{}。", "“{name}” matches more than one {w}: {}.", candidates.join(", "))
             };
@@ -275,7 +275,7 @@ async fn resolve(ctx: &Ctx, p: &Params<'_>) -> Result<Scope, ApiError> {
                 miss(Miss::NotFound { kind: Kind::Environment, name: crate::envs::MAIN_ENV.into(), candidates: view.environments.iter().map(|e| e.id.clone()).collect() })
             })?,
         };
-        let env = view.environments.into_iter().nth(i).ok_or_else(|| ApiError::new("internal", tr!("内部错误：环境下标越界。", "Internal error: environment index out of range.")))?;
+        let env = view.environments.into_iter().nth(i).ok_or_else(|| ApiError::new("internal", tr!("内部错误：工作树下标越界。", "Internal error: worktree index out of range.")))?;
         return Ok(Scope { project: project_view(pr), env });
     }
     let (projects, all, unreadable) = views(ctx, list).await;
@@ -306,15 +306,15 @@ async fn resolve(ctx: &Ctx, p: &Params<'_>) -> Result<Scope, ApiError> {
                 let hidden = if let CwdMatch::Hidden(pi, h) = nowhere { Some((&projects[pi], &all[pi].hidden[h])) } else { None };
                 let mut message = match cwd {
                     Some(c) if let Some((p, h)) = hidden => trf!(
-                        "“{c}”属于项目“{}”里已隐藏的环境“{}”，隐藏的环境不能这样操作。请先在 Kovra 的项目设置里重新显示它，或指定另一个环境。",
-                        "“{c}” belongs to the environment “{1}” of the project “{0}”, which is hidden, and a hidden environment can't be used. Show it again in the project settings of Kovra, or name another environment.",
+                        "“{c}”属于项目“{}”里已隐藏的工作树“{}”，隐藏的工作树不能这样操作。请先在 Kovra 的项目设置里重新显示它，或指定另一个工作树。",
+                        "“{c}” belongs to the worktree “{1}” of the project “{0}”, which is hidden, and a hidden worktree can't be used. Show it again in the project settings of Kovra, or name another worktree.",
                         p.name, h.name
                     ),
                     Some(c) => trf!(
-                        "“{c}”不在任何环境的工作目录里。请在某个环境的目录里运行，或指定项目和环境。",
-                        "“{c}” is in no environment's worktree. Run it inside an environment's folder, or name the project and the environment."
+                        "“{c}”不在任何工作树的工作目录里。请在某个工作树的目录里运行，或指定项目和工作树。",
+                        "“{c}” is in no worktree's worktree. Run it inside a worktree's folder, or name the project and the worktree."
                     ),
-                    None => tr!("没有指定项目或环境，也没有给出当前目录。", "No project or environment was named, and no current folder was given.").to_string(),
+                    None => tr!("没有指定项目或工作树，也没有给出当前目录。", "No project or worktree was named, and no current folder was given.").to_string(),
                 };
                 if !unreadable.is_empty() && hidden.is_none() {
                     let names: Vec<&str> = unreadable.iter().map(|u| u.name.as_str()).collect();
@@ -328,7 +328,7 @@ async fn resolve(ctx: &Ctx, p: &Params<'_>) -> Result<Scope, ApiError> {
     };
     let pr = project_view(&projects[pi]);
     let env = all.into_iter().nth(pi).and_then(|v| v.environments.into_iter().nth(ei));
-    let env = env.ok_or_else(|| ApiError::new("internal", tr!("内部错误：环境下标越界。", "Internal error: environment index out of range.")))?;
+    let env = env.ok_or_else(|| ApiError::new("internal", tr!("内部错误：工作树下标越界。", "Internal error: worktree index out of range.")))?;
     Ok(Scope { project: pr, env })
 }
 
@@ -402,7 +402,7 @@ async fn status(ctx: &Ctx, p: &Params<'_>) -> Result<Value, ApiError> {
 fn blocked(conflicts: &[Conflict], external: &[ExternalBlock]) -> ApiError {
     let mut facts: Vec<String> = conflicts
         .iter()
-        .map(|c| trf!("目录 {} 正被环境 {} 使用（{}）", "the folder {} is in use by the environment {} ({})", c.worktree, c.env, c.services.join(", ")))
+        .map(|c| trf!("目录 {} 正被工作树 {} 使用（{}）", "the folder {} is in use by the worktree {} ({})", c.worktree, c.env, c.services.join(", ")))
         .collect();
     facts.extend(external.iter().map(|b| {
         trf!("{} 的端口 {} 被 {}（PID {}）占用", "port {1} of {0} is held by {2} (PID {3})", b.service, b.port, b.process.name, b.process.pid)

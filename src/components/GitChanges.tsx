@@ -1,5 +1,5 @@
 import { useVirtualizer } from "@tanstack/react-virtual";
-import { ChevronDown, ChevronRight, ChevronsDownUp, ChevronsUpDown, CircleCheck, Copy, ExternalLink, EyeOff, Eye, FileDiff, Folder, FolderOpen, FolderTree, GitBranch, List, RefreshCw, Trash2, Undo2, FileX, EyeClosed, Layers, GitMerge, FileText, ListTree, History, Archive, FileDown, GitCompareArrows, Download } from "lucide-react";
+import { ChevronDown, ChevronRight, ChevronsDownUp, ChevronsUpDown, CircleCheck, Copy, Ellipsis, ExternalLink, EyeOff, Eye, FileDiff, Folder, FolderOpen, FolderTree, GitBranch, List, RefreshCw, Trash2, Undo2, FileX, EyeClosed, Layers, GitMerge, FileText, ListTree, History, Archive, FileDown, GitCompareArrows, Download } from "lucide-react";
 import { openBranchFiles, openPatchCreate, openShelve } from "../lib/gittoolactions";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api } from "../lib/api";
@@ -12,12 +12,14 @@ import { useStore } from "../lib/store";
 import type { GitChangeRef, GitLastCommit, GitStatus, GitStatusEntry } from "../lib/types";
 import { Button } from "./Button";
 import { openConflicts, openStash } from "../lib/gitstashactions";
+import { heldOf, hold, useHold } from "../lib/githold";
+import { GitCards, type CardFile } from "./GitCards";
 import { GitCommitPanel } from "./GitCommit";
 import { GitDiff, type DiffHandle } from "./GitDiff";
-import { useMenu, type MenuItem } from "./Menu";
+import { MenuButton, useMenu, type MenuItem } from "./Menu";
 import { sep, t, tr } from "../lib/i18n";
 
-const ROW = 26;
+const ROW = 32;
 const msg = (e: unknown) => String(e instanceof Error ? e.message : e);
 
 /** A checkbox with the three states of the checkbox model (`some` = half ticked). */
@@ -57,6 +59,8 @@ interface Props {
 }
 
 /** 提交 tab: the change list with checkboxes on the left, the diff viewer on the right, the commit panel under the list. */
+const NOTHING: ReadonlySet<string> = new Set();
+
 export function GitChanges({ projectId, path, status, rev, reload, onLog, focusTick }: Props) {
   const wt = useWt(path);
   const { flat, showIgnored, listWidth, setPrefs, patchWt, reconcileWt } = useGitUi();
@@ -76,7 +80,11 @@ export function GitChanges({ projectId, path, status, rev, reload, onLog, focusT
 
   const entries = useMemo(() => status.entries.filter((e) => showIgnored || e.kind !== "ignored"), [status.entries, showIgnored]);
   const committable = useMemo(() => entries.filter(checkable), [entries]);
-  const rows = useMemo(() => buildList(entries, { flat, collapsed: wt.collapsed }), [entries, flat, wt.collapsed]);
+  const held = heldOf(useHold((s) => s.held), path);
+  const rows = useMemo(() => buildList(entries, { flat, collapsed: wt.collapsed, held }), [entries, flat, wt.collapsed, held]);
+  /** the card that was asked for in the list */
+  const [card, setCard] = useState<{ path: string; n: number } | null>(null);
+  const [pulled, setPulled] = useState<GitStatusEntry | null>(null);
   // a file that is being edited stays open when it leaves the list (it was committed, or is as before again)
   const lastOpen = useRef<GitStatusEntry | undefined>(undefined);
   const listed = wt.openFile ? entries.find((e) => e.path === wt.openFile) : undefined;
@@ -90,6 +98,17 @@ export function GitChanges({ projectId, path, status, rev, reload, onLog, focusT
   const tracked = useMemo(() => entries.filter((e) => e.kind !== "untracked" && e.kind !== "ignored"), [entries]);
 
   useEffect(() => reconcileWt(path, status.entries), [status.entries, path, reconcileWt]);
+  // what is held back never goes into a commit by itself
+  useEffect(() => {
+    const inside = entries.filter((e) => held.has(e.path) && e.kind !== "conflicted" && fileCheck(e.path, wt.sel) !== "none");
+    if (inside.length) patchWt(path, (s) => ({ sel: setFiles(s.sel, inside, false) }));
+  }, [entries, held, wt.sel, path, patchWt]);
+  /** 先不提交, or back into the commit */
+  const setHeld = (files: GitStatusEntry[], on: boolean) => {
+    const list = files.filter((e) => checkable(e) && !locked(e));
+    hold(path, list.map((e) => e.path), on);
+    patchWt(path, (s) => ({ sel: setFiles(s.sel, list, !on) }));
+  };
   // the file whose diff is open is gone from the list: close the diff
   useEffect(() => {
     if (wt.openFile && !editing && !entries.some((e) => e.path === wt.openFile)) patchWt(path, { openFile: null });
@@ -138,7 +157,12 @@ export function GitChanges({ projectId, path, status, rev, reload, onLog, focusT
   // ---- ticks ----
   const rowFiles = (r: ListRow): GitStatusEntry[] => (r.type === "file" ? [r.entry] : r.files);
   const rowCheck = (r: ListRow): Check => (r.type === "file" ? fileCheck(r.entry.path, sel) : filesCheck(r.files, sel));
-  const tick = (r: ListRow, on: boolean) => patchWt(path, (s) => ({ sel: setFiles(s.sel, rowFiles(r).filter((e) => !locked(e)), on) }));
+  const tick = (r: ListRow, on: boolean) => {
+    // ticked: it is wanted after all
+    const back = on ? rowFiles(r).filter((e) => held.has(e.path)) : [];
+    if (back.length) hold(path, back.map((e) => e.path), false);
+    patchWt(path, (s) => ({ sel: setFiles(s.sel, rowFiles(r).filter((e) => !locked(e)), on) }));
+  };
   const canTick = (e: GitStatusEntry) => checkable(e) && !locked(e);
   const lockWhy = (files: GitStatusEntry[]) => (files.some(locked) ? t("合并中：已暂存的更改都会进合并提交，不能取消勾选") : undefined);
   const toggleFold = (key: string, fold?: boolean) =>
@@ -257,7 +281,8 @@ export function GitChanges({ projectId, path, status, rev, reload, onLog, focusT
       const e = r.entry;
       const isTracked = e.kind !== "untracked" && e.kind !== "ignored";
       return [
-        { id: "diff", label: t("显示差异"), icon: <FileDiff size={14} />, kbd: "Ctrl+D", disabled: e.kind === "ignored", onSelect: () => openFile(e, { focus: true }) },
+        { id: "hold", label: held.has(e.path) ? t("放进这次提交") : t("先不提交"), hidden: !checkable(e) || locked(e), onSelect: () => setHeld([e], !held.has(e.path)) },
+        { id: "diff", label: t("单独打开"), icon: <FileDiff size={14} />, kbd: "Ctrl+D", disabled: e.kind === "ignored", onSelect: () => openFile(e, { focus: true }) },
         { id: "discard", label: t("回滚…"), icon: <Undo2 size={14} />, kbd: "Ctrl+Alt+Z", hidden: !isTracked, danger: true, onSelect: () => void discard([e]) },
         { id: "delete", label: t("删除…"), icon: <Trash2 size={14} />, kbd: "Delete", hidden: e.kind !== "untracked", danger: true, onSelect: () => void remove([e]) },
         { id: "merge", label: t("解决冲突…"), icon: <GitMerge size={14} />, hidden: e.kind !== "conflicted", onSelect: () => openConflicts(path) },
@@ -282,6 +307,7 @@ export function GitChanges({ projectId, path, status, rev, reload, onLog, focusT
     const trk = files.filter((e) => e.kind !== "untracked" && e.kind !== "ignored");
     const unt = files.filter((e) => e.kind === "untracked");
     return [
+      { id: "hold", label: files.every((e) => held.has(e.path)) ? t("放进这次提交") : t("先不提交"), hidden: !files.some((e) => checkable(e)), onSelect: () => setHeld(files, !files.every((e) => held.has(e.path))) },
       { id: "check", label: t("勾选全部"), onSelect: () => tick(r, true), hidden: files.every((e) => !checkable(e)) },
       { id: "uncheck", label: t("取消勾选全部"), onSelect: () => tick(r, false), hidden: files.every((e) => !checkable(e)) },
       { id: "stash", label: t("储藏这些更改…"), icon: <Layers size={14} />, hidden: !files.some((e) => checkable(e)), onSelect: () => openStash(path, files.filter((e) => checkable(e)).map((e) => e.path)) },
@@ -439,39 +465,44 @@ export function GitChanges({ projectId, path, status, rev, reload, onLog, focusT
   }
 
   const virtualItems = virt.getVirtualItems();
+  // the files in the order of the list, whatever is folded there
+  const cards: CardFile[] = buildList(entries, { flat, collapsed: NOTHING, held }).flatMap((r) =>
+    r.type !== "file" || r.entry.kind === "ignored" || r.entry.path.endsWith("/")
+      ? []
+      : [
+          {
+            path: r.entry.path,
+            from: r.entry.from ?? null,
+            parts: r.entry.kind === "modified" && !merging && !held.has(r.entry.path),
+            load: () => api.gitFileDiff(projectId, path, r.entry.path, r.entry.from),
+            menu: () => rowMenu(r),
+            note: r.entry.kind === "conflicted" ? { text: t("两边都改了同一处"), button: t("解决冲突…"), go: () => openConflicts(path) } : undefined,
+          },
+        ],
+  );
   return (
-    <div ref={root} onKeyDown={onRootKey} className="flex min-h-0 min-w-0 flex-1 gap-1" data-testid="changes">
-      <div className="flex min-h-0 shrink-0 flex-col overflow-hidden rounded-[10px] bg-panel" style={{ width: listWidth }} data-testid="changes-left">
-        {/* toolbar */}
-        <div className="flex h-9 shrink-0 items-center gap-0.5 border-b border-line px-2">
-          <Button variant="icon" aria-label={t("刷新")} title={t("刷新")} data-testid="changes-refresh" onClick={reload}>
-            <RefreshCw size={14} />
-          </Button>
-          <Button variant="icon" aria-label={t("全部展开")} title={t("全部展开")} data-testid="changes-expand" disabled={!wt.collapsed.size} onClick={() => patchWt(path, { collapsed: new Set() })}>
-            <ChevronsUpDown size={14} />
-          </Button>
-          <Button variant="icon" aria-label={t("全部折叠")} title={t("全部折叠")} data-testid="changes-collapse" disabled={!allKeys.length || wt.collapsed.size >= allKeys.length} onClick={() => patchWt(path, { collapsed: new Set(allKeys) })}>
-            <ChevronsDownUp size={14} />
-          </Button>
-          <Button variant="icon" aria-label={flat ? t("按目录分组") : t("平铺显示")} title={flat ? t("按目录分组") : t("平铺显示")} data-testid="changes-group" aria-pressed={flat} onClick={() => setPrefs({ flat: !flat })}>
-            {flat ? <FolderTree size={14} /> : <List size={14} />}
-          </Button>
-          <Button variant="icon" aria-label={t("显示被忽略的文件")} title={showIgnored ? t("不显示被忽略的文件") : t("显示被忽略的文件")} data-testid="changes-ignored" aria-pressed={showIgnored} onClick={() => setPrefs({ showIgnored: !showIgnored })}>
-            {showIgnored ? <Eye size={14} /> : <EyeOff size={14} />}
-          </Button>
-          <span className="min-w-0 flex-1" />
-          <Button variant="icon" aria-label={t("搁置更改")} title={t("搁置更改…（搁置勾选的文件或块）")} data-testid="changes-shelve" disabled={!included.length} onClick={() => openShelve(path, [])}>
-            <Archive size={14} />
-          </Button>
-          <Button variant="icon" aria-label={t("创建补丁")} title={t("创建补丁…（勾选的文件或块）")} data-testid="changes-patch" disabled={!included.length} onClick={() => openPatchCreate(path, { kind: "changes", files: included.map((e) => e.path) })}>
-            <FileDown size={14} />
-          </Button>
-          <Button variant="icon" aria-label={t("储藏更改")} title={t("储藏更改…")} data-testid="changes-stash" disabled={!tracked.length && !entries.some((e) => e.kind === "untracked")} onClick={() => openStash(path)}>
-            <Layers size={14} />
-          </Button>
-          <Button variant="icon" aria-label={t("回滚所有更改")} title={t("回滚所有更改…")} data-testid="changes-discard-all" disabled={!tracked.length} className="!text-err" onClick={() => void discard(tracked)}>
-            <Undo2 size={14} />
-          </Button>
+    <div ref={root} onKeyDown={onRootKey} className="flex min-h-0 min-w-0 flex-1 gap-2" data-testid="changes">
+      <div className="flex min-h-0 shrink-0 flex-col overflow-hidden sheet" style={{ width: listWidth }} data-testid="changes-left">
+        <div className="gl-more">
+          <MenuButton
+            label={t("更多")}
+            className="ib"
+            data-testid="changes-more"
+            items={[
+              { id: "refresh", label: t("刷新"), icon: <RefreshCw size={14} />, onSelect: reload },
+              { id: "group", label: flat ? t("按目录分组") : t("平铺显示"), icon: flat ? <FolderTree size={14} /> : <List size={14} />, onSelect: () => setPrefs({ flat: !flat }) },
+              { id: "fold", label: wt.collapsed.size ? t("全部展开") : t("全部折叠"), icon: wt.collapsed.size ? <ChevronsUpDown size={14} /> : <ChevronsDownUp size={14} />, disabled: !allKeys.length, onSelect: () => patchWt(path, { collapsed: new Set(wt.collapsed.size ? [] : allKeys) }) },
+              { id: "ignored", label: showIgnored ? t("不显示被忽略的文件") : t("显示被忽略的文件"), icon: showIgnored ? <EyeOff size={14} /> : <Eye size={14} />, onSelect: () => setPrefs({ showIgnored: !showIgnored }) },
+              { separator: true },
+              { id: "stash", label: t("储藏更改…"), icon: <Layers size={14} />, disabled: !tracked.length && !entries.some((e) => e.kind === "untracked"), onSelect: () => openStash(path) },
+              { id: "shelve", label: t("搁置更改…（搁置勾选的文件或块）"), icon: <Archive size={14} />, disabled: !included.length, onSelect: () => openShelve(path, []) },
+              { id: "patch", label: t("创建补丁…（勾选的文件或块）"), icon: <FileDown size={14} />, disabled: !included.length, onSelect: () => openPatchCreate(path, { kind: "changes", files: included.map((e) => e.path) }) },
+              { separator: true },
+              { id: "discard", label: t("回滚所有更改…"), icon: <Undo2 size={14} />, danger: true, disabled: !tracked.length, onSelect: () => void discard(tracked) },
+            ]}
+          >
+            <Ellipsis />
+          </MenuButton>
         </div>
         {status.truncated && (
           <div className="shrink-0 border-b border-line bg-[var(--warn-bg)] px-3 py-1 text-[12px] text-warn">{tr("更改太多，只显示前 {entriesCount} 个文件。", { entriesCount: status.entries.length })}</div>
@@ -575,7 +606,18 @@ export function GitChanges({ projectId, path, status, rev, reload, onLog, focusT
                   data-open={isOpen}
                   data-tip={entryTip(e)}
                   style={{ ...style, paddingLeft: 8 + r.depth * 14 + (r.flat ? 0 : 14) }}
-                  onClick={() => openFile(e)}
+                  draggable={canTick(e)}
+                  onDragStart={(ev) => {
+                    ev.dataTransfer.effectAllowed = "move";
+                    ev.dataTransfer.setData("text/plain", e.path);
+                    setPulled(e);
+                  }}
+                  onDragEnd={() => setPulled(null)}
+                  onClick={() => {
+                    if (open) return openFile(e);
+                    setCursor(r.key);
+                    setCard({ path: e.path, n: Date.now() });
+                  }}
                   onDoubleClick={() => (e.kind === "conflicted" ? openConflicts(path) : openFile(e, { focus: true }))}
                   onContextMenu={(ev) => (ev.preventDefault(), setCursor(r.key), menu.open({ x: ev.clientX, y: ev.clientY }, rowMenu(r)))}
                   className="grow2 flex items-center gap-1.5 pr-2 text-[13px]"
@@ -599,16 +641,27 @@ export function GitChanges({ projectId, path, status, rev, reload, onLog, focusT
             })}
           </div>
         </div>
-        <div className="flex h-[22px] shrink-0 items-center justify-between border-t border-line bg-panel2 px-3 text-[12px] text-faint" data-testid="changes-summary">
-          <span>{tr("共 {n} 个文件{p1}", { n: entries.filter((e) => e.kind !== "ignored").length, p1: status.entries.some((e) => e.kind === "conflicted") ? t("，{n} 个有冲突", { n: status.entries.filter((e) => e.kind === "conflicted").length }) : "" })}</span>
-          <span>{tr("已勾选 {includedCount}", { includedCount: included.length })}</span>
-        </div>
+        {pulled && (
+          <div
+            className="drop"
+            data-testid="hold-drop"
+            onDragOver={(e) => (e.preventDefault(), (e.currentTarget.dataset.over = ""))}
+            onDragLeave={(e) => delete e.currentTarget.dataset.over}
+            onDrop={(e) => {
+              e.preventDefault();
+              setHeld([pulled], !held.has(pulled.path));
+              setPulled(null);
+            }}
+          >
+            {held.has(pulled.path) ? t("放到这里：放进这次提交") : t("放到这里：先不提交")}
+          </div>
+        )}
         <GitCommitPanel path={path} status={status} entries={committable} last={last ?? null} focusTick={focusTick + panelFocus} />
       </div>
-      <div role="separator" aria-orientation="vertical" aria-label={t("调整列表宽度")} tabIndex={0} data-testid="changes-resizer" onPointerDown={drag} onKeyDown={(e) => (e.key === "ArrowLeft" || e.key === "ArrowRight") && (e.preventDefault(), setPrefs({ listWidth: Math.min(640, Math.max(260, listWidth + (e.key === "ArrowRight" ? 24 : -24))) }))} className="group relative z-10 -mx-[5px] w-[7px] shrink-0 cursor-col-resize touch-none outline-none">
-        <span className="absolute inset-y-0 left-[3px] w-px bg-transparent transition-colors group-hover:bg-pine group-focus-visible:bg-pine" />
+      <div role="separator" aria-orientation="vertical" aria-label={t("调整列表宽度")} tabIndex={0} data-testid="changes-resizer" onPointerDown={drag} onKeyDown={(e) => (e.key === "ArrowLeft" || e.key === "ArrowRight") && (e.preventDefault(), setPrefs({ listWidth: Math.min(640, Math.max(260, listWidth + (e.key === "ArrowRight" ? 24 : -24))) }))} className="group relative z-10 -mx-2 w-2 shrink-0 cursor-col-resize touch-none outline-none">
+        <span className="absolute inset-y-2 left-[3px] w-[2px] rounded-full bg-transparent transition-colors group-hover:bg-[var(--line-strong)] group-focus-visible:bg-pine" />
       </div>
-      <div className="flex min-h-0 min-w-0 flex-1 overflow-hidden rounded-[10px] bg-panel">
+      <div className="flex min-h-0 min-w-0 flex-1 overflow-hidden sheet">
       {open ? (
         <GitDiff
           key={path}
@@ -633,13 +686,14 @@ export function GitChanges({ projectId, path, status, rev, reload, onLog, focusT
           handle={diffHandle}
         />
       ) : (
-        <div className="flex min-w-0 flex-1 flex-col items-center justify-center gap-1.5 bg-panel px-6 text-center" data-testid="diff-placeholder">
-          <span className="flex h-11 w-11 items-center justify-center rounded-full bg-[var(--idle-bg)] text-faint">
-            <FileDiff size={22} />
-          </span>
-          <div className="mt-1 text-[14px] font-semibold">{t("选择一个文件查看差异")}</div>
-          <p className="m-0 max-w-[300px] text-[13px] text-muted">{t("单击左边的文件。勾选差异里的某几块，可以只提交一部分。")}</p>
-        </div>
+        <GitCards
+          projectId={projectId}
+          path={path}
+          reloadKey={String(rev)}
+          focus={card}
+          pick={{ sel, onSel: (next) => patchWt(path, { sel: next }), onChanged: reload, onOpen: (p) => openFile(entries.find((e) => e.path === p)!, { focus: true }) }}
+          files={cards}
+        />
       )}
       </div>
       {menu.node}

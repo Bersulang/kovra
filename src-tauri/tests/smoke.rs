@@ -140,22 +140,18 @@ async fn demo_project_end_to_end() {
         v.sort();
         v
     };
-    assert_eq!(repos_of(login), vec!["backend", "frontend"], "own frontend and backend; auth runs once, in the main environment");
-    let auth_member = login.members.iter().find(|m| m.repo == "auth").unwrap();
-    assert!(auth_member.worktree.is_some() && auth_member.single_omitted.len() == 1);
+    assert_eq!(repos_of(login), vec!["auth", "backend", "frontend"], "it has a worktree of all three");
+    assert_eq!(login.services.iter().find(|s| s.repo == "auth").unwrap().port, auth_main.port, "auth has its port in the code: the same one everywhere");
     let pay = view.environments.iter().find(|e| e.id == "pay-page").unwrap();
     assert_eq!(repos_of(pay), vec!["frontend"], "no worktree of the backend or auth: they are not in the environment");
 
-    // start 682-login: own frontend + own backend; the main environment's auth is not started
+    // start 682-login: its own three; the main environment's auth is not started
     let k = |env: &str, short: &str| service_key("demo", env, short);
     assert!(sup.start_env("demo", "682-login", false, None).await.unwrap().started);
     let fe = wait_for(&sup, &k("682-login", "frontend/web"), ServiceStatus::Running, 120).await;
     let be = wait_for(&sup, &k("682-login", "backend/api"), ServiceStatus::Running, 60).await;
-    assert!(port_free(au_port), "starting an environment does not start the main environment's services");
     assert_eq!(sup.runtime_of(&k(MAIN_ENV, "auth/api")).status, ServiceStatus::NotStarted);
-    // the user starts auth in the main environment; the frontend forwards to it as the project configures
-    assert!(sup.start_service(&k(MAIN_ENV, "auth/api")).await.unwrap().started);
-    let au = wait_for(&sup, &k(MAIN_ENV, "auth/api"), ServiceStatus::Running, 60).await;
+    let au = wait_for(&sup, &k("682-login", "auth/api"), ServiceStatus::Running, 60).await;
     let view = sup.get_environments("demo").await.unwrap();
     let login = view.environments.iter().find(|e| e.id == "682-login").unwrap();
     assert_eq!(login.status, EnvStatus::Running);
@@ -163,7 +159,7 @@ async fn demo_project_end_to_end() {
     let (fe_login, be_login) = (port_of(login, "frontend"), port_of(login, "backend"));
     assert_eq!((fe_login, be_login), (fe_port + 10, be_port + 10));
     assert!(get(fe_login, "/").await.contains("frontend ok (682-login)"));
-    // the forwarding reaches the environment's own backend, auth is the one of the main environment
+    // the forwarding reaches the environment's own backend and auth
     let via_api = get(fe_login, "/api/ping").await;
     assert!(via_api.contains(&format!("backend ok (682-login) port {be_login}")), "{via_api}");
     let via_auth = get(fe_login, "/auth/ping").await;
@@ -191,7 +187,7 @@ async fn demo_project_end_to_end() {
     assert_eq!(sup.runtime_of(&k(MAIN_ENV, "backend/api")).status, ServiceStatus::Running);
     assert!(port_free(fe_pay));
     sup.stop_env("demo", "682-login").await.unwrap();
-    assert_eq!(sup.runtime_of(&k(MAIN_ENV, "auth/api")).status, ServiceStatus::Running);
+    assert!(port_free(au_port), "its auth went with it");
 
     // stop everything: processes gone, ports free
     sup.stop_all().await.unwrap();

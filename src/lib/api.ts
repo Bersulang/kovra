@@ -1,9 +1,11 @@
 // Single entry point for every backend call. Outside Tauri the mock backend is used.
 
+import { realPorts } from "./ports";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { open as openDialog, save as saveDialog } from "@tauri-apps/plugin-dialog";
 import { revealItemInDir } from "@tauri-apps/plugin-opener";
+import type { Run } from "./plot";
 import type {
   CreatedEnv,
   ProjectList,
@@ -29,6 +31,9 @@ import type {
   PortCheck,
   EnvironmentsView,
   EventMap,
+  Nearby,
+  TaskDef,
+  TaskStatus,
   GitChangeRef,
   GitCommitDetail,
   GitCommitOutcome,
@@ -186,12 +191,20 @@ export const api = {
   inspectRepo: (path: string) => call<RepoInspection>("inspect_repo", { path }),
   commandChoices: (projectId: string, repo: string) => call<CommandChoice[]>("command_choices", { projectId, repo }),
   /** The whole list of launch presets (the "启动方式" drop-down). */
+  nearbyProjects: () => call<Nearby[]>("nearby_projects"),
+  /** The runs of the services in the last two hours (`since`: only what is newer). */
+  usageHistory: (since: number | null) => call<{ key: string; runs: Run[] }[]>("usage_history", { since }),
+  listTasks: (projectId: string) => call<TaskDef[]>("list_tasks", { projectId }),
+  runTask: (projectId: string, env: string, id: string) => call<TaskStatus>("run_task", { projectId, env, id }),
+  stopTask: (key: string) => call<null>("stop_task", { key }),
+  taskRuns: () => call<TaskStatus[]>("task_runs"),
+  taskLogs: (key: string) => call<LogLine[]>("task_logs", { key }),
   listLaunchers: () => call<Launcher[]>("list_launchers"),
   /** The service definition a preset gives for the repository at `path`. */
   launcherService: (path: string, id: string, cwd = "") => call<ServiceDef>("launcher_service", { path, id, cwd }),
 
   // ---- environments ----
-  getEnvironments: (projectId: string) => call<EnvironmentsView>("get_environments", { projectId }),
+  getEnvironments: (projectId: string) => call<EnvironmentsView>("get_environments", { projectId }).then(realPorts),
   newEnvForm: (projectId: string) => call<NewEnvForm>("new_env_form", { projectId }),
   createEnv: (projectId: string, name: string, repos: NewEnvRepo[]) => call<CreatedEnv>("create_env", { projectId, name, repos }),
   renameEnv: (projectId: string, env: string, name: string) => call<null>("rename_env", { projectId, env, name }),
@@ -454,6 +467,7 @@ export const api = {
   appInfo: () => call<AppInfo>("app_info"),
   /** Ask the release feed whether a newer version is out. */
   checkUpdate: () => call<UpdateCheck>("check_update"),
+  downloadUpdate: () => call<void>("download_update"),
   /** Download (events: update-progress), verify and install the update found by checkUpdate; the app restarts. */
   installUpdate: () => call<null>("install_update"),
   getAutostart: () => call<Autostart>("get_autostart"),

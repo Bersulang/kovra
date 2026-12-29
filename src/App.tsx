@@ -1,30 +1,20 @@
 import { scheduleBackgroundCheck } from "./lib/updates";
 import { useEffect, useRef, useState } from "react";
-import { AddProject } from "./components/AddProject";
 import { MissingFilesDialog, NewBranchDialog, SwitchConfirm, SwitchFailDialog } from "./components/BranchDialogs";
 import { CloseConfirm, ConflictDialog, DeleteEnvDialog, GlobalConfirm, PromptDialog } from "./components/Dialogs";
 import { ExtBatchDialog, ExtConflictDialog } from "./components/ExternalKill";
-import { ExternalPage } from "./components/ExternalPage";
-import { EmptyState } from "./components/EmptyState";
 import { AdjustRepos } from "./components/AdjustRepos";
 import { CommandPalette } from "./components/CommandPalette";
-import { GitPage } from "./components/GitPage";
-import { Main } from "./components/Main";
 import { Button } from "./components/Button";
-import { ErrorBoundary, PlainScreen } from "./components/ErrorBoundary";
+import { Shell } from "./components/shell/Shell";
+import { PlainScreen } from "./components/ErrorBoundary";
 import { AddServiceDialog } from "./components/AddServiceDialog";
 import { NewEnvDialog } from "./components/NewEnvDialog";
 import { ProjectSettingsDialog } from "./components/ProjectSettings";
 import { SettingsDialog } from "./components/SettingsDialog";
-import { SidebarDock } from "./components/SidebarDock";
-import { MacChrome, TitleBar } from "./components/TitleBar";
-import { LogsPage } from "./components/LogsPage";
 import { PortConflictDialog } from "./components/PortConflictDialog";
-import { EffectiveVarsModal } from "./components/VarsTab";
 import { Toasts } from "./components/Toasts";
 import { TooltipHost } from "./components/Tooltip";
-import { UnreadablePage } from "./components/Unreadable";
-import { Skeleton } from "./components/ui";
 import * as termhub from "./lib/termhub";
 import { fileInError } from "./lib/linkify";
 import { openView } from "./lib/gitactions";
@@ -34,8 +24,9 @@ import { sourceRows } from "./lib/project";
 import { useShortcuts } from "./lib/shortcuts";
 import { useStore, type SettingsTab } from "./lib/store";
 import { resolveLang, setLang, t } from "./lib/i18n";
-import { initMacMenu, isMac } from "./lib/platform";
+import { initMacMenu } from "./lib/platform";
 import { useUpdate } from "./lib/updates";
+import { changeTheme } from "./lib/motion";
 
 const params = new URLSearchParams(window.location.search);
 const themeParam = params.get("theme");
@@ -47,10 +38,16 @@ function useTheme() {
     const apply = () => {
       const want = themeParam === "dark" || themeParam === "light" ? themeParam : (pref ?? "system");
       const dark = want === "dark" || (want === "system" && mq.matches);
-      document.documentElement.dataset.theme = dark ? "dark" : "light";
+      const next = dark ? "dark" : "light";
+      const root = document.documentElement;
+      const set = () => {
+        root.dataset.theme = next;
+        requestAnimationFrame(termhub.retheme);
+      };
+      if (root.dataset.theme && root.dataset.theme !== next) changeTheme(set);
+      else set();
       // the title bar follows (null = whatever the system says)
       void api.setWindowTheme(want === "system" ? null : dark ? "dark" : "light");
-      requestAnimationFrame(termhub.retheme);
     };
     apply();
     mq.addEventListener("change", apply);
@@ -70,26 +67,6 @@ function useLanguage() {
   if (pref) setLang(resolveLang(pref, system));
 }
 
-/** What the main area shows while the environments are being read: the shape of the page, not an empty space. */
-function EnvSkeleton() {
-  return (
-    <main className="flex h-full min-w-0 flex-1 flex-col" aria-busy="true" aria-label={t("正在读取环境")} data-testid="env-skeleton">
-      <div className="flex items-center gap-3 border-b border-line bg-panel px-5 py-3.5">
-        <Skeleton className="h-6 w-40" />
-        <Skeleton className="h-6 w-20 !rounded-full" />
-        <span className="flex-1" />
-        <Skeleton className="h-8 w-24" />
-        <Skeleton className="h-8 w-24" />
-      </div>
-      <div className="grid gap-3.5 px-6 py-5 [grid-template-columns:repeat(auto-fill,minmax(280px,1fr))]">
-        {[0, 1, 2].map((i) => (
-          <Skeleton key={i} className="h-[220px] !rounded-xl" />
-        ))}
-      </div>
-    </main>
-  );
-}
-
 /**
  * Screenshots / demos only (mock mode): `?open=new-env|add-project|adjust-repos|project-settings|delete-env|settings|palette|close-confirm|conflict|external|ext-batch|external-conflict|git-graph|git` (`ggrepo=<repo>` picks the repository; `git` shows the commit tab, `gittab=log` the log; `gitfile=<path>` opens the diff of a file; `gittab=stash`, `gitdialog=conflicts|stash`, `mergefile=<path>`),
  * and `?svc=<repo>/<service>&tab=terminal|vars|settings&adv=1` shows a service page of the environment `env`.
@@ -106,8 +83,7 @@ function useDemoOpen(ready: boolean, hasView: boolean) {
       const tab = params.get("tab");
       const row = s.view?.environments.find((e) => e.id === s.selectedEnv)?.services.find((x) => `${x.repo}/${x.service}` === svc);
       if (row) {
-        s.openService(row.key, tab === "settings" ? "settings" : "terminal", params.get("adv") === "1");
-        if (tab === "vars") s.openVarsModal(row.key);
+        s.openService(row.key, tab === "settings" || tab === "vars" ? "settings" : "terminal", params.get("adv") === "1");
       }
     }
     if (what === "new-env") s.setNewEnv(true);
@@ -166,7 +142,7 @@ function useDemoOpen(ready: boolean, hasView: boolean) {
         conflict: {
           env: "682-login",
           restart: false,
-          conflicts: [{ worktree: "C:\\Users\\demo\\code\\web", env: t("主环境"), services: ["web/web"] }],
+          conflicts: [{ worktree: "C:\\Users\\demo\\code\\web", env: t("主目录"), services: ["web/web"] }],
         },
       });
     else if (what === "external-conflict")
@@ -179,17 +155,13 @@ function useDemoOpen(ready: boolean, hasView: boolean) {
 }
 
 export default function App() {
-  const { ready, fatal, projects, unreadable, projectId, view, selectedEnv, init, addProject, newEnv, addService, adjustRepos, paletteOpen, projectSettings, deleteEnv, settingsOpen, closeConfirm, conflict, extConflict, extBatch, externalPage, confirm, prompt, switchAsk, switchFail, newBranch, missingAsk, gitPage, logsPage, portFix, varsModalKey, sel, tabs } = useStore();
-  const setAddProject = useStore((s) => s.setAddProject);
-  const sidebarHidden = useStore((s) => s.sidebarHidden);
+  const { ready, fatal, projects, projectId, view, init, addService, adjustRepos, paletteOpen, projectSettings, deleteEnv, settingsOpen, closeConfirm, conflict, extConflict, extBatch, confirm, prompt, switchAsk, switchFail, newBranch, missingAsk, portFix, newEnv } = useStore();
   useTheme();
   useLanguage();
   useEffect(() => {
     void init();
   }, [init]);
   useDemoOpen(ready, !!view || projects.length === 0);
-  const none = projects.length + unreadable.length === 0;
-  const broken = unreadable.find((u) => u.id === projectId);
   useEffect(() => {
     if (ready) scheduleBackgroundCheck();
   }, [ready]);
@@ -217,7 +189,7 @@ export default function App() {
         else if (id === "updates") (st.setSettingsOpen(true, "about"), void useUpdate.getState().check());
         else if (id === "add-project") st.setAddProject(true);
         else if (!st.projectId || !st.projects.length) return;
-        else if (id === "nav-processes") st.openProcesses();
+        else if (id === "nav-processes") st.goHome();
         else if (id === "nav-logs") st.openLogs();
         else if (id === "nav-external") st.openExternal();
         else if (id === "nav-git") st.openGit("commit");
@@ -254,66 +226,11 @@ export default function App() {
       </>
     );
 
-  const env = view?.environments.find((e) => e.id === selectedEnv);
   const adjustEnv = adjustRepos ? view?.environments.find((e) => e.id === adjustRepos) : undefined;
-  // going to another page tries again after one that failed to draw
-  const where = [projectId, gitPage?.tab, gitPage?.path, externalPage, logsPage, env?.id, env && sel[env.id], env && tabs[(sel[env.id] ?? "").slice(2)]].join("|");
-  const page = (
-    <div className={`island flex min-w-0 flex-1 ${gitPage ? "" : "overflow-hidden rounded-[10px] bg-panel"}`}>
-      <ErrorBoundary area="page" resetKey={where}>
-        {gitPage ? (
-          <GitPage key={projectId ?? ""} />
-        ) : externalPage ? (
-          <ExternalPage />
-        ) : logsPage ? (
-          <LogsPage key={projectId ?? ""} />
-        ) : env ? (
-          <Main key={env.id} env={env} />
-        ) : view ? (
-          <main className="flex flex-1 items-center justify-center text-muted">{t("这个项目里还没有可用的环境（仓库路径可能失效了）。")}</main>
-        ) : broken ? (
-          <UnreadablePage p={broken} />
-        ) : (
-          <EnvSkeleton />
-        )}
-      </ErrorBoundary>
-    </div>
-  );
-  const empty = (
-    <div className="island flex min-w-0 flex-1 overflow-hidden rounded-[10px] bg-panel">
-      <EmptyState onCreate={() => setAddProject(true)} />
-    </div>
-  );
   return (
-    <div className={`flex h-full bg-app ${isMac ? "flex-row" : "flex-col"}`} data-testid="app-shell">
-      {isMac ? (
-        // macOS (like Codex): the sidebar runs the full height on the window's glass, flush with its edges; the page column
-        // (toolbar on top) fills the rest. The traffic lights and the one sidebar toggle stay put in the corner (MacChrome).
-        <>
-          {!none && <SidebarDock />}
-          <div className="mac-content flex min-w-0 flex-1 flex-col" data-canvas={gitPage ? "" : undefined} data-flush={none || sidebarHidden ? "" : undefined}>
-            <TitleBar />
-            <div className="mac-page flex min-h-0 flex-1">{none ? empty : page}</div>
-          </div>
-          <MacChrome />
-        </>
-      ) : (
-        <>
-          <TitleBar />
-          <div className="flex min-h-0 flex-1 gap-1 px-1 pb-1">
-            {none ? (
-              empty
-            ) : (
-              <>
-                <SidebarDock />
-                {page}
-              </>
-            )}
-          </div>
-        </>
-      )}
+    <div className="relative h-full" data-testid="app-shell">
+      <Shell />
 
-      {addProject && <AddProject onClose={() => setAddProject(false)} />}
       {newEnv && projectId && <NewEnvDialog />}
       {addService && <AddServiceDialog />}
       {adjustEnv && <AdjustRepos key={adjustEnv.id} env={adjustEnv} />}
@@ -328,7 +245,6 @@ export default function App() {
           initialChoice={typeof portFix === "string" ? undefined : portFix.choice}
         />
       )}
-      {varsModalKey && <EffectiveVarsModal svcKey={varsModalKey} />}
       {closeConfirm && <CloseConfirm summary={closeConfirm} />}
       {conflict && <ConflictDialog env={conflict.env} conflicts={conflict.conflicts} restart={conflict.restart} />}
       {extConflict && <ExtConflictDialog env={extConflict.env} blocks={extConflict.blocks} />}

@@ -40,7 +40,7 @@ export function useShortcuts() {
       if (palette) return go(() => st.setPaletteOpen(!st.paletteOpen));
       if (digit) {
         const env = st.view?.environments[Number(e.key) - 1];
-        return env ? go(() => st.toggleEnvFilter(env.id)) : undefined;
+        return env ? go(() => st.openEnv(env.id)) : undefined;
       }
       // the Git branch commands (not from a terminal: the shell's keys): Ctrl+T update project, Ctrl+Shift+K push
       if (!inTerm && st.projectId && st.projects.length && !e.shiftKey && k === "t") {
@@ -75,10 +75,9 @@ export function useShortcuts() {
         if (k === "r") return go(() => void st.restartEnv(env));
         return;
       }
+      if (k === "b") return go(() => st.setSidebarHidden(!st.sidebarHidden));
       if (e.key === ",") return go(() => st.setSettingsOpen(true));
-      if (k === "n" && st.projectId && st.projects.length) return go(() => st.setNewEnv(true));
-      // like VS Code: fold the sidebar away
-      if (k === "b" && st.projectId && st.projects.length) return go(() => st.setSidebarHidden(!st.sidebarHidden));
+      if (k === "n") return go(() => (st.home || !st.projectId ? st.setAddProject(true) : st.setNewEnv(true)));
     };
     window.addEventListener("keydown", h);
     return () => window.removeEventListener("keydown", h);

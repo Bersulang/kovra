@@ -228,7 +228,7 @@ mod tests {
         vec![PlanFacts {
             project_id: "p".into(),
             envs: vec![
-                env("main", "主环境", true, &both),
+                env("main", "主目录", true, &both),
                 env("dev", "dev", false, &both),
                 env("test", "test", false, &both),
                 env("a", "a", false, &["frontend/web"]),
@@ -321,7 +321,7 @@ mod tests {
         c.listeners = vec![listen(10, 8001), listen(20, 5200)];
         c.conns = vec![conn(20, 50003, 8001)];
         let l = &c.run(5)[FE_A];
-        assert_eq!(l[0].target_env_name.as_deref(), Some("主环境"));
+        assert_eq!(l[0].target_env_name.as_deref(), Some("主目录"));
         assert!(l[0].borrowed);
         assert!(!l[0].wrong_env);
     }

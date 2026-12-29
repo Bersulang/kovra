@@ -40,7 +40,6 @@ export const enGit1 = {
   "上游分支已经被删除": "The upstream branch was deleted",
   "上游已删除": "upstream gone",
   "在 {span} 中": "In {span}",
-  "↑↓ 选择 · Enter 签出 · → 菜单 · Alt+S 收藏 · Esc 关闭": "↑↓ select · Enter checkout · → menu · Alt+S favorite · Esc close",
   "{name} 的操作": "Actions for {name}",
 
   // GitChanges
@@ -132,12 +131,9 @@ export const enGit1 = {
   "有冲突：先解决冲突并标记为已解决": "Conflicted: resolve it and mark it as resolved first",
   "暂存+更改": "Staged + changed",
   "冲突": "Conflict",
-  "共 {n} 个文件{p1}": (v) => `${plural(v.n, "file")}${v.p1}`,
-  "，{n} 个有冲突": ", {n} conflicted",
   "已勾选 {includedCount}": "{includedCount} checked",
   "调整列表宽度": "Resize the list",
   "选择一个文件查看差异": "Select a file to see its diff",
-  "单击左边的文件。勾选差异里的某几块，可以只提交一部分。": "Click a file on the left. Check single hunks of the diff to commit only part of it.",
 
   // GitCommit
   "git config --global user.name \"你的名字\"": "git config --global user.name \"Your Name\"",

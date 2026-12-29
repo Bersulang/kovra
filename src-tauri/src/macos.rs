@@ -130,7 +130,7 @@ const VIEW_ITEMS: &[Item] = &[
 const NAV_ITEMS: &[Item] = &[
     ("nav-processes", "进程", "Processes", None, None, None, false),
     ("nav-logs", "日志", "Logs", None, None, None, false),
-    ("nav-external", "外部进程", "External Processes", None, None, None, false),
+    ("nav-external", "端口", "Ports", None, None, None, false),
     ("nav-git", "Git", "Git", None, None, None, false),
 ];
 const ENV_ITEMS: &[Item] = &[
@@ -145,7 +145,7 @@ fn all_items() -> impl Iterator<Item = &'static Item> {
 
 const EXTRA_ITEMS: &[Item] = &[
     ("settings", "设置…", "Settings…", Some("CmdOrCtrl+,"), Some(","), Some("Comma"), false),
-    ("new-env", "新建环境…", "New Environment…", Some("CmdOrCtrl+N"), Some("n"), Some("KeyN"), false),
+    ("new-env", "新建工作树…", "New Worktree…", Some("CmdOrCtrl+N"), Some("n"), Some("KeyN"), false),
     ("add-project", "添加项目…", "Add Project…", None, None, None, false),
     ("about", "关于 Kovra", "About Kovra", None, None, None, false),
     ("updates", "检查更新…", "Check for Updates…", None, None, None, false),
@@ -226,7 +226,7 @@ pub fn build_menu(app: &AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
 
     let env_items = items(app, ENV_ITEMS)?;
     let env_refs: Vec<&dyn IsMenuItem<tauri::Wry>> = env_items.iter().map(|i| i as &dyn IsMenuItem<tauri::Wry>).collect();
-    let env = Submenu::with_items(app, tr("环境", "Environment"), true, &env_refs)?;
+    let env = Submenu::with_items(app, tr("运行", "Run"), true, &env_refs)?;
 
     let window = Submenu::with_items(
         app,

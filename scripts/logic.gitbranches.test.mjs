@@ -57,47 +57,20 @@ test("highlight cuts a name into runs and flags the matching ones", () => {
   assert.deepEqual(highlight("abcabc", "bc").map((r) => r.hit), [false, true, false, true]);
 });
 
-test("rows: recent, local with stars first and folders by prefix, remote per remote", () => {
+test("rows: the current branch and the recent ones, then the others, each once and with its whole name", () => {
   const rows = buildRows(info(), opts());
-  assert.deepEqual(labels(rows), [
-    "group:最近",
-    " *main",
-    " feature/a",
-    "group:本地",
-    " *main",
-    " dev",
-    "folder:feature/",
-    "  a",
-    "  b",
-    "folder:fix/",
-    "  x",
-    " solo",
-    "group:远程",
-    "group:origin",
-    "  main",
-    "folder:feature/",
-    "   c",
-    "folder:release/",
-    "   1",
-  ]);
-  const g = rows.filter((r) => r.kind === "group");
-  assert.deepEqual(g.map((r) => [r.key, r.count, r.open]), [["recent", 2, true], ["local", 6, true], ["remote", 3, true], ["remote:origin", 3, true]]);
-  const folder = rows.find((r) => r.kind === "folder" && r.key === "local/feature");
-  assert.equal(folder.count, 2);
-  assert.equal(rows.find((r) => r.kind === "branch" && r.key === "local:feature/b").label, "b");
+  assert.deepEqual(labels(rows), ["group:最近", " dev", " *main", " feature/a", "group:本地", " feature/b", " fix/x", " solo", "group:远程", " main", " feature/c", " release/1"]);
+  assert.deepEqual(rows.filter((r) => r.kind === "group").map((r) => [r.key, r.count, r.open]), [["recent", 3, true], ["local", 3, true], ["remote", 3, true]]);
+  const two = info({ remotes: ["origin", "fork"], remote: [...info().remote, { ...remote("fork/x"), remote: "fork", short: "x" }] });
+  assert.deepEqual(labels(buildRows(two, opts())).filter((l) => l.startsWith("group:")), ["group:最近", "group:本地", "group:远程", "group:origin", "group:fork"], "several remotes are named");
 });
 
 test("rows: folding hides what is inside; a search ignores the folds and shows every branch once", () => {
-  const rows = buildRows(info(), opts({ collapsed: new Set(["local/feature", "remote"]) }));
-  const l = labels(rows);
-  assert.ok(!l.includes("  a") && l.includes("folder:feature/") && !l.includes("group:origin"));
-  assert.equal(rows.find((r) => r.kind === "folder" && r.key === "local/feature").open, false);
-  assert.equal(rows.find((r) => r.kind === "group" && r.key === "remote").open, false);
-  const found = buildRows(info(), opts({ query: "feature", collapsed: new Set(["local/feature", "local"]) }));
-  assert.deepEqual(labels(found), ["group:本地", "folder:feature/", "  a", "  b", "group:远程", "group:origin", "folder:feature/", "   c"]);
+  const l = labels(buildRows(info(), opts({ collapsed: new Set(["local", "remote"]) })));
+  assert.deepEqual(l, ["group:最近", " dev", " *main", " feature/a", "group:本地", "group:远程"]);
+  const found = buildRows(info(), opts({ query: "feature", collapsed: new Set(["local"]) }));
+  assert.deepEqual(labels(found), ["group:本地", " feature/a", " feature/b", "group:远程", " feature/c"]);
   assert.ok(found.every((r) => r.kind !== "group" || r.open), "groups are open while searching");
-  // the recent group is left out of a search: a branch is listed once
-  assert.equal(found.filter((r) => r.kind === "branch" && r.entry.b.name === "feature/a").length, 1);
 });
 
 test("rows: no hit says so; stars of remote branches are by their full name", () => {
@@ -106,16 +79,16 @@ test("rows: no hit says so; stars of remote branches are by their full name", ()
   const rows = buildRows(info(), opts({ stars: new Set(["remote:origin/release/1"]) }));
   const r = rows.find((x) => x.kind === "branch" && x.entry.kind === "remote" && x.entry.b.name === "origin/release/1");
   assert.equal(r.starred, true);
-  assert.equal(r.label, "release/1", "a starred branch is pinned above the folders of its group, with its whole name");
+  assert.equal(r.label, "release/1", "with its whole name");
   assert.equal(starKeyOf(r.entry), "remote:origin/release/1");
   // an empty list of remotes is built from the branches
-  assert.ok(labels(buildRows(info({ remotes: [] }), opts())).includes("group:origin"));
+  assert.ok(labels(buildRows(info({ remotes: [] }), opts())).includes(" release/1"));
 });
 
 test("rows: a recent branch that no longer exists is not listed", () => {
   const rows = buildRows(info({ recent: ["gone", "main", "feature/b"] }), opts());
-  assert.deepEqual(rows.filter((r) => r.kind === "branch" && r.recent).map((r) => r.entry.b.name), ["main", "feature/b"]);
-  assert.deepEqual(labels(buildRows(info({ recent: [] }), opts())).slice(0, 1), ["group:本地"], "no recent branches, no group");
+  assert.deepEqual(rows.filter((r) => r.kind === "branch" && r.recent).map((r) => r.entry.b.name), ["dev", "main", "feature/b"]);
+  assert.deepEqual(labels(buildRows(info({ recent: [] }), opts())).slice(0, 1), ["group:最近"], "the current branch is always there");
 });
 
 const ctx = { cur: "dev", detached: false };
@@ -181,9 +154,11 @@ test("stars: main, master and develop at first, then what was saved", () => {
 
 test("folded groups and the update method are remembered", () => {
   const s = memory();
+  assert.deepEqual([...loadFolded(s)], ["remote"], "the remote ones are folded until asked for");
+  saveFolded(s, new Set(["local", "remote"]));
+  assert.deepEqual([...loadFolded(s)].sort(), ["local", "remote"]);
+  saveFolded(s, new Set());
   assert.equal(loadFolded(s).size, 0);
-  saveFolded(s, new Set(["local/feature", "remote"]));
-  assert.deepEqual([...loadFolded(s)].sort(), ["local/feature", "remote"]);
   assert.equal(loadMethod(s, "k"), null);
   saveMethod(s, "k", "rebase");
   assert.equal(loadMethod(s, "k"), "rebase");

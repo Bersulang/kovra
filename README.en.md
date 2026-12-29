@@ -4,56 +4,52 @@
 
 # Kovra
 
-**A local process manager for parallel development**
+**A manager for your local dev services**
 
-One git worktree, one environment: ports kept apart, services wired to each other, every process and log in a single window.
+Start, stop and read the services of your main directory and of every git worktree in one window. Ports are kept apart, so several branches can run at once.
 
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 [![Platform: Windows | macOS](https://img.shields.io/badge/platform-Windows%20%7C%20macOS-0078D4.svg)](https://github.com/Bersulang/kovra/releases)
-[![Version](https://img.shields.io/badge/version-1.0.0-green.svg)](CHANGELOG.md)
 [![Built with Tauri](https://img.shields.io/badge/built%20with-Tauri%202-FFC131.svg)](https://tauri.app)
 
 [简体中文](README.md) | **English** · [Website](https://kovra.link/en/) · [Docs](https://kovra.link/en/docs/) · [Download](https://kovra.link/en/download/) · [Changelog](https://kovra.link/en/changelog/)
 
 </div>
 
-![Process overview](docs/screenshots/overview-all.png)
+![Main directory: port, uptime, memory and CPU of every service](docs/screenshots/overview-en.png)
 
 ## Why Kovra
 
-Working on several branches at once usually means a pile of terminals: ports colliding, no clear idea which window belongs to which branch, and processes left running in the background after an editor closes.
+Two branches at once used to mean a pile of terminals and ports that collide. Now AI coding tools make worktrees for you by the dozen, and every finished one has to be run and looked at: which folder, which port, is the `.env` there, are the dependencies installed. The same steps every time.
 
-Kovra makes "one branch = one git worktree = one environment" a first-class idea. Services in each environment get ports that never clash, and the addresses they use to reach each other are set through environment variables at launch. All processes and logs live in one window, and stray processes Kovra did not start can be found, killed or adopted. It runs the dev commands you already use, so hot reload and debugging work as usual, and no Dockerfile is needed.
+Kovra does them in one window. The main directory and the worktrees each have a page with one row per service, and a click starts it. Ports, local configuration, dependencies and the addresses between services are taken care of. It runs the dev commands you already use, so hot reload and debugging work as usual, and no Dockerfile is needed.
 
 ## Features
 
-- **One worktree, one environment**: services from several branches run side by side. An environment remembers which directory each repository uses, so switching branches never reshuffles it or loses its running state.
-- **Ports kept apart**: the main environment uses the project's default ports; other environments search for free ones from the default, in steps of 10, and keep them. You can also pin a port by hand.
-- **Services wired together**: Kovra scans `.env*`, `vite.config.*`, `application*.yml` and similar files to find which variable points at which service, then sets it to the real address in the same environment. It only sets environment variables and never edits your files.
-- **Every service is a terminal**: a real terminal with colours, progress bars and interactive prompts, where you can type commands any time.
-- **Process overview and unified logs**: one table of processes across environments with status, port, CPU and memory; output merged by time, filterable by level, with jump-to-error, and written to disk for later.
-- **External processes**: find related processes started outside Kovra (for example leftovers after a terminal closed), then kill or adopt them.
-- **An IDEA-like Git tool**: partial commits, branch graph and log, diff and three-way merge, interactive rebase, stash and shelve, remote management.
-- **New environment in one step**: creates the worktree and branch, copies git-ignored local config such as `.env`, and rolls everything back if any step fails.
-- **27 launchers across 8 language ecosystems**: Java, Python, JS / TS, Go, .NET, Ruby, PHP and Rust. Read-only repo scanning picks the command and port; anything else uses a custom command with `{{port}}`. Full list in the [docs](https://kovra.link/en/docs/).
-- **No leftovers**: if Kovra exits, crashes or is force-killed, every process it started ends with it (a job object on Windows, a watchdog that ends the process groups on macOS).
-- **A native Mac app**: a glass window, traffic lights, the system menu bar and ⌘ shortcuts, for Apple silicon and Intel.
-- **Also**: Chinese and English UI, light and dark themes, start at login, minimise to tray (the menu bar on macOS).
+- **A page for the main directory, a page for the worktrees**: name, port, uptime, and how memory and CPU went, in one row. Worktrees made by Codex or Claude Code show up by themselves.
+- **Several branches at once**: the services of every worktree get free ports. One with its port in the code runs from a worktree too; Kovra asks before it stops the other copy.
+- **The port you see is the real one**: when a program ignores the port it was given, Kovra finds the one it listens on and shows that.
+- **A click opens the output**: requests, errors and warnings apart, stack traces that unfold and open the file. Next to it are a real terminal and the scripts of `package.json`.
+- **Services wired together**: Kovra scans `.env*`, `vite.config.*`, `application*.yml` and similar files to find which variable points at which service, and sets it to the real address in the same worktree. It only sets environment variables and never edits your files.
+- **It knows the others too**: services started by a terminal, an editor or an AI tool are listed with who started them. Stop them, or let Kovra run them instead.
+- **Git**: commit by file or by single change, branches and history, diff and three-way merge, interactive rebase, stash and shelve.
+- **A new worktree in one step**: the worktree and its branch, the local configuration you ticked, and missing dependencies installed before the first start. If a step fails, everything is put back.
+- **27 launchers across 8 language ecosystems**: Java, Python, JS / TS, Go, .NET, Ruby, PHP and Rust. Read-only scanning finds the command and the port; or write your own with `{{port}}`. Full list in the [docs](https://kovra.link/en/docs/).
+- **No leftovers**: if Kovra exits, crashes or is force-killed, every process it started ends with it.
+- **Also**: Chinese and English, light and dark, updates that download by themselves, Windows and macOS (Apple silicon and Intel).
 
 <table>
   <tr>
-    <td width="50%"><img src="docs/screenshots/svc-running.png" alt="Service page" /><br/><sub>Service page: status, branch, port and start/stop in one header row</sub></td>
-    <td width="50%"><img src="docs/screenshots/logs-page.png" alt="Logs" /><br/><sub>Logs: output of all processes merged, filtered by level</sub></td>
+    <td width="50%"><img src="docs/screenshots/worktrees-en.png" alt="Worktrees" /><br/><sub>Worktrees: the services in each, one click to start</sub></td>
+    <td width="50%"><img src="docs/screenshots/output-en.png" alt="Output" /><br/><sub>Output: requests, errors and warnings apart</sub></td>
   </tr>
   <tr>
-    <td><img src="docs/screenshots/new-env.png" alt="New environment" /><br/><sub>New environment: tick the repos to change, borrow the rest from main</sub></td>
-    <td><img src="docs/screenshots/ext-page.png" alt="External processes" /><br/><sub>External processes: find, kill or adopt</sub></td>
-  </tr>
-  <tr>
-    <td><img src="docs/screenshots/palette.png" alt="Command palette" /><br/><sub>Command palette <code>Ctrl+K</code></sub></td>
-    <td><img src="docs/screenshots/svc-running-dark.png" alt="Dark theme" /><br/><sub>Light and dark themes; the terminal follows</sub></td>
+    <td><img src="docs/screenshots/changes-en.png" alt="Changes" /><br/><sub>Changes: the bar at the left goes into the commit, a click leaves it out</sub></td>
+    <td><img src="docs/screenshots/settings-en.png" alt="Service settings" /><br/><sub>Service settings: command, port, variables, saved as you go</sub></td>
   </tr>
 </table>
+
+<img src="docs/screenshots/overview-dark-en.png" alt="Dark theme" />
 
 ## Download and install
 
@@ -72,21 +68,21 @@ Kovra runs on **Windows 10 / 11 (x64)** and **macOS 12 or later** (one universal
 2. The app is not notarized by Apple yet, so the first launch says the developer cannot be verified: open System Settings → Privacy & Security and click "Open Anyway" near the bottom. Or run `xattr -dr com.apple.quarantine /Applications/Kovra.app` once in Terminal.
 3. To uninstall, quit Kovra and move it from Applications to the Trash. If you turned on start at login, turn it off first in Settings → General (or delete `~/Library/LaunchAgents/dev.kovra.app.plist`). The data folder `~/.kovra` stays; delete it yourself when you no longer need it.
 
-Kovra checks GitHub Releases for new versions (turn it off in Settings → General) and updates in place, keeping your data and settings.
+Kovra checks GitHub Releases for new versions (turn it off in Settings → General) and downloads them in the background. "Restart to update" appears at the bottom left; nothing is installed until you click it. Data and settings are kept.
 
 ## Quick start
 
-1. **Add a project**: press `Ctrl+K` (`⌘K` on macOS; the same for the other shortcuts) for the command palette, choose "Add project", and pick one or more repository folders (or a parent folder and tick the repos inside). If everything is recognised, you are done.
-2. **Meet the main environment**: the main directories of your repos form it. Use it as usual; nothing to configure.
-3. **Create an environment**: `Ctrl+N`, name it, tick the repos to change, and pick the base branch.
-4. **Start**: click Start on a service page, or select an environment and press `Ctrl+Shift+S` to start all of it.
-5. **Read the logs**: see one service's terminal on its page, or all of them merged on the Logs page.
+1. **Add a project**: click "+" next to Projects and pick one or more repository folders (or a parent folder and tick the repositories in it).
+2. **Start**: open Main directory and click ▷ at the right of a row, or Start all at the top.
+3. **Read the output**: click the row. `Esc` goes back.
+4. **Try a worktree**: open Worktrees and click ▷ on the row you want. If there is none yet, click New worktree (`Ctrl+N`, `⌘N` on macOS).
+5. **Find things**: `Ctrl+K` (`⌘K`) searches services, worktrees and actions.
 
 More in the [user docs](https://kovra.link/en/docs/).
 
 ## AI coding agents
 
-The `kovra` command line lets agents see and control the services Kovra runs: `kovra status` for status, ports and URLs, `kovra restart <service> --wait` to apply a change and wait until ready, `kovra logs <service> --errors` for the errors of the current run. Run in a worktree's folder, it sees that environment.
+The `kovra` command line lets agents see and control the services Kovra runs: `kovra status` for status, ports and URLs, `kovra restart <service> --wait` to apply a change and wait until ready, `kovra logs <service> --errors` for the errors of the current run. Run in a worktree's folder, it sees that worktree.
 
 The same is available as an MCP server, for example `claude mcp add --scope user kovra -- kovra mcp`. On Windows the installer adds `kovra` to PATH; the macOS build doesn't include the command line yet.
 
@@ -96,17 +92,17 @@ Codex, Cursor and a text for `AGENTS.md` are in [AI Coding Agents](https://kovra
 
 **Is Kovra free?** Yes, open source under the MIT License.
 
-**Does it modify my repository?** Detection only reads files. Creating an environment uses `git worktree` for a new worktree and branch and copies the local config files you tick; ports and service addresses are passed only as environment variables.
+**Does it modify my repository?** Detection only reads files. Creating a worktree uses `git worktree` for the folder and branch and copies the local config files you tick; ports and service addresses are passed only as environment variables.
 
 **How is it different from Docker Compose?** Kovra runs your native dev commands (`npm run dev`, `uvicorn`, `mvn spring-boot:run`, ...) directly, with no Dockerfile. It addresses running several branches at once, and it does not start or stop databases or other infrastructure.
 
-**My stack is not detected.** Choose "Custom command" in the service settings and put `{{port}}` where the port goes; Kovra substitutes each environment's own port at launch.
+**My stack is not detected.** Choose "Write a command" as the start command in the service settings and put `{{port}}` where the port goes; each worktree gets its own port at launch.
 
 **Where is my data?** In `~/.kovra` by default (override with the `KOVRA_HOME` environment variable): settings, project files (plain, editable YAML) and service logs. Copy the folder to back up or move it.
 
 **Does it run on macOS or Linux?** Windows and macOS are both released. There is no Linux build yet.
 
-**A port is already in use.** Kovra checks that a port is free before starting. Kill the process holding it from the overview, or switch the service to another port. More in [FAQ and troubleshooting](https://kovra.link/en/docs/faq/).
+**A port is already in use.** Kovra checks that a port is free before starting. It says who holds it; end that process and start, or start on another port. More in [FAQ and troubleshooting](https://kovra.link/en/docs/faq/).
 
 ## Build from source
 

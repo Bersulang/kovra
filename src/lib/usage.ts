@@ -35,6 +35,8 @@ export const usage = {
     const from = now - WINDOW_MS;
     return all[0] && all[0].t >= from ? all : all.filter((s) => s.t >= from);
   },
+  /** What was reported last, however long ago: a reading that does not change is not reported again. */
+  held: (key: string): Sample[] => hist.get(key) ?? [],
   record(key: string, cpu: number | null | undefined, mem: number | null | undefined, t = Date.now()) {
     if (cpu == null && mem == null) return;
     const list = hist.get(key) ?? [];
@@ -65,12 +67,3 @@ export interface Summary {
   /** the first reading of the window (memory: how much it grew) */
   first: number | null;
 }
-
-export function summarize(samples: Sample[], pick: (s: Sample) => number | null): Summary {
-  const v = samples.map(pick).filter((x): x is number => x != null);
-  if (!v.length) return { now: null, peak: null, avg: null, first: null };
-  return { now: v[v.length - 1], peak: Math.max(...v), avg: v.reduce((a, b) => a + b, 0) / v.length, first: v[0] };
-}
-
-/** "2.3%" / "14%": one decimal below 10. */
-export const fmtPct = (n: number) => `${n >= 10 ? Math.round(n) : n.toFixed(1)}%`;

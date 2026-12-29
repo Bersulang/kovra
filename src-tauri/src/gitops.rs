@@ -65,7 +65,7 @@ pub fn cancel_op(id: &str) -> bool {
     true
 }
 
-fn kill_tree(pid: u32) {
+pub fn kill_tree(pid: u32) {
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;

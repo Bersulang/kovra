@@ -262,7 +262,7 @@ export function AddServiceDialog() {
               </Button>
               <span className="inline-flex min-w-0 items-center gap-1 text-[12px] text-muted">
                 <span className="truncate">{t("可以多选，也可以选包含多个仓库的上级文件夹")}</span>
-                <InfoTip text={t("自动识别每个仓库的启动方式。新仓库只加到主环境，其它环境需要时在「调整仓库目录」里加。")} />
+                <InfoTip text={t("自动识别每个仓库的启动方式。新仓库只加到主目录，其它工作树需要时在「调整仓库目录」里加。")} />
               </span>
             </div>
 
@@ -357,7 +357,7 @@ export function AddServiceDialog() {
               <div className="space-y-3 rounded-lg border border-line bg-subtle px-3.5 py-3" data-testid="as-advanced-pane">
                 <div>
                   <label htmlFor="as-cmd" className="mb-1.5 flex items-center gap-1 text-[13px] ">
-                    {t("命令")} <InfoTip text={t("命令里写 {{port}}，Kovra 会换成各环境的端口，多个环境就能同时运行；不写则只在主环境运行。")} />
+                    {t("命令")} <InfoTip text={t("命令里写 {{port}}，Kovra 会换成各工作树的端口，多个工作树就能同时运行；不写则只在主目录运行。")} />
                   </label>
                   <TextInput id="as-cmd" placeholder={t("例如 node worker.js")} className="font-mono" value={form.cmd} invalid={tried && !!errors.cmd} onChange={(e) => setF({ cmd: e.target.value })} />
                   <FieldError>{tried ? errors.cmd : undefined}</FieldError>

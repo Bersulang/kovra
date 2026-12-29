@@ -1,3 +1,4 @@
+import { useLooks } from "../lib/look";
 import { Bot, Check, Copy, Database, Download, RefreshCw, ExternalLink, FolderOpen, GitBranch, Globe, Info, MessageCircle, SlidersHorizontal, SquareTerminal, Star, X } from "lucide-react";
 import { useEffect, useState, type ReactNode } from "react";
 import { api } from "../lib/api";
@@ -59,9 +60,9 @@ export function SettingsDialog() {
   return (
     <Modal title={t("设置")} width={860} onClose={close} bare>
       <div className="settings-shell flex h-[580px] max-h-[calc(100vh-48px)] min-h-0">
-        <aside className="flex w-[200px] shrink-0 flex-col border-r border-line bg-side px-2.5 pb-3 pt-4 max-[760px]:w-[150px]">
+        <aside className="flex w-[200px] shrink-0 flex-col bg-side px-2.5 pb-3 pt-4 max-[760px]:w-[150px]">
           <h2 className="m-0 px-2.5 pb-3 text-[15px] font-semibold tracking-[-0.01em]">{t("设置")}</h2>
-          <nav role="tablist" aria-label={t("设置分区")} aria-orientation="vertical" onKeyDown={onNavKey} className="flex flex-col gap-px">
+          <nav role="tablist" aria-label={t("设置分区")} aria-orientation="vertical" data-glide="pill" onKeyDown={onNavKey} className="flex flex-col gap-px">
             {TABS.map((it) => (
               <button
                 key={it.id}
@@ -72,8 +73,9 @@ export function SettingsDialog() {
                 aria-controls="settings-panel"
                 tabIndex={tab === it.id ? 0 : -1}
                 data-settings-tab={it.id}
+                data-on={tab === it.id || undefined}
                 onClick={() => setTab(it.id)}
-                className={`flex h-8 items-center gap-2.5 rounded-md px-2.5 text-left text-[13px] outline-none transition-colors focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-[var(--focus)] ${tab === it.id ? "bg-sel font-medium text-fg" : "text-muted hover:bg-hover hover:text-fg"}`}
+                className={`gi flex h-8 items-center gap-2.5 rounded-lg px-2.5 text-left text-[13px] outline-none focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-[var(--focus)] ${tab === it.id ? "font-semibold text-fg" : "text-muted hover:bg-hover hover:text-fg"}`}
               >
                 <span className={`shrink-0 ${tab === it.id ? "text-fg" : ""}`}>{it.icon}</span>
                 <span className="truncate">{it.label}</span>
@@ -88,12 +90,12 @@ export function SettingsDialog() {
 
         <section className="flex min-w-0 flex-1 flex-col bg-[var(--set-canvas)]">
           <header className="flex h-[56px] shrink-0 items-center gap-2 pl-8 pr-3">
-            <h3 className="m-0 text-[16px] font-semibold tracking-[-0.01em]">{current.label}</h3>
+            <h3 className="m-0 text-[20px] font-semibold tracking-[-0.015em]">{current.label}</h3>
             <button type="button" aria-label={t("关闭")} data-tip={t("关闭")} onClick={close} className="ml-auto grid h-8 w-8 place-items-center rounded-md text-muted hover:bg-hover hover:text-fg">
               <X size={16} />
             </button>
           </header>
-          <div id="settings-panel" role="tabpanel" aria-labelledby={`settings-tab-${tab}`} className="min-h-0 flex-1 overflow-y-auto px-8 pb-8 pt-1" data-testid={`settings-${tab}`}>
+          <div id="settings-panel" role="tabpanel" aria-labelledby={`settings-tab-${tab}`} key={tab} className="page-in min-h-0 flex-1 overflow-y-auto px-8 pb-8 pt-1" data-testid={`settings-${tab}`}>
             {tab === "general" && <General />}
             {tab === "terminal" && <Terminal />}
             {tab === "git" && <GitSection />}
@@ -126,7 +128,7 @@ function Group({ title, action, note, children, testid, flush }: { title?: React
           {action && <div className="ml-auto flex items-center">{action}</div>}
         </div>
       )}
-      {flush ? children : <div className="divide-y divide-line overflow-hidden rounded-[10px] border border-line bg-[var(--set-card)]">{children}</div>}
+      {flush ? children : <div className="divide-y divide-line overflow-hidden rounded-xl bg-[var(--set-card)]">{children}</div>}
       {note && <div className="mt-2 px-1 text-[12px] text-muted">{note}</div>}
     </section>
   );
@@ -155,7 +157,7 @@ function Row({ label, desc, htmlFor, children, testid }: { label: ReactNode; des
 function RadioRow({ checked, onSelect, title, desc }: { checked: boolean; onSelect: () => void; title: string; desc?: string }) {
   return (
     <button type="button" role="radio" aria-checked={checked} onClick={onSelect} className="flex w-full items-center gap-3 px-4 py-2.5 text-left outline-none transition-colors hover:bg-hover focus-visible:bg-hover">
-      <span className={`flex h-[18px] w-[18px] shrink-0 items-center justify-center rounded-full border transition-colors ${checked ? "border-accent bg-accent text-white" : "border-[var(--idle-bd)]"}`}>
+      <span className={`flex h-[18px] w-[18px] shrink-0 items-center justify-center rounded-full border transition-colors ${checked ? "border-accent bg-accent text-[var(--on-accent)]" : "border-[var(--idle-bd)]"}`}>
         {checked && <Check size={11} strokeWidth={3.2} />}
       </span>
       <span className="min-w-0 flex-1">
@@ -170,6 +172,7 @@ function General() {
   const settings = useStore((s) => s.settings)!;
   const notify = useStore((s) => s.notify);
   const commit = useCommit();
+  const looks = useLooks();
   const [auto, setAuto] = useState<Autostart | null>(null);
   const [busy, setBusy] = useState(false);
   useEffect(() => void api.getAutostart().then(setAuto).catch(() => setAuto({ supported: false, enabled: false, hidden: false, other_exe: null })), []);
@@ -191,6 +194,16 @@ function General() {
         <Row label={t("主题")}>
           <div className="w-[252px]">
             <Segmented value={settings.theme} onChange={(v) => void commit({ theme: v })} options={[{ value: "system", label: t("跟随系统") }, { value: "light", label: t("浅色") }, { value: "dark", label: t("深色") }]} />
+          </div>
+        </Row>
+        <Row label={t("主目录和工作树")} desc={t("连接图看服务怎么连在一起，列表一行一个服务")}>
+          <div className="w-[168px]" data-testid="set-home">
+            <Segmented value={looks.home} onChange={looks.setHome} options={[{ value: "map", label: t("连接图") }, { value: "list", label: t("列表") }]} />
+          </div>
+        </Row>
+        <Row label={t("输出的样子")} desc={t("平铺在原地展开详情，表格在右边显示详情")}>
+          <div className="w-[168px]" data-testid="set-out">
+            <Segmented value={looks.out} onChange={looks.setOut} options={[{ value: "flat", label: t("平铺") }, { value: "table", label: t("表格") }]} />
           </div>
         </Row>
         {/* each language is named in itself, so it can be found whatever the interface shows; until one is picked
@@ -224,8 +237,8 @@ function General() {
             <Toggle checked={auto.hidden} onChange={(v) => !busy && void setStart(true, v)} label={t("启动后只留在托盘")} />
           </Row>
         )}
-        <Row label={t("自动检查更新")} desc={t("启动后在后台检查，有新版本时提醒你")}>
-          <Toggle checked={settings.auto_check_updates} onChange={(v) => void commit({ auto_check_updates: v })} label={t("自动检查更新")} />
+        <Row label={t("自动更新")} desc={t("在后台检查并下载新版本，下载好后侧栏会出现“重启更新”")}>
+          <Toggle checked={settings.auto_check_updates} onChange={(v) => void commit({ auto_check_updates: v })} label={t("自动更新")} />
         </Row>
       </Group>
 
@@ -235,7 +248,7 @@ function General() {
             [
               ["ask", t("先询问我"), t("关闭窗口时弹出确认，可在对话框里记住选择")],
               ["minimize_to_tray", t("最小化到托盘"), t("窗口收起，服务继续在后台运行")],
-              ["stop_and_exit", t("直接退出"), t("停止所有环境的服务后退出")],
+              ["stop_and_exit", t("直接退出"), t("停止所有工作树的服务后退出")],
             ] as [CloseBehavior, string, string][]
           ).map(([v, title, d]) => (
             <RadioRow key={v} checked={settings.close_behavior === v} onSelect={() => void commit({ close_behavior: v })} title={title} desc={d} />
@@ -378,7 +391,7 @@ function AiTools() {
             <ExternalLink size={11} />
           </button>
         }
-        note={t("kovra status、kovra restart <服务> --wait、kovra logs <服务> --errors：在工作树目录里运行，看到的就是这个环境")}
+        note={t("kovra status、kovra restart <服务> --wait、kovra logs <服务> --errors：在工作树目录里运行，看到的就是这个工作树")}
       >
         <div className={fact} data-testid="ai-cli-path" data-installed={cli ? String(!!cli.path) : undefined}>
           <span className="font-mono text-muted">kovra</span>
@@ -517,6 +530,13 @@ function UpdateButton() {
       <Button variant="primary" onClick={() => void install()} data-testid="update-install">
         <Download size={14} />
         {t("更新到 v{version}", { version: ver })}
+      </Button>
+    );
+  else if (phase === "ready")
+    el = (
+      <Button variant="primary" onClick={() => void install()} data-testid="update-restart">
+        <RefreshCw size={14} />
+        {t("重启更新")}
       </Button>
     );
   else if (phase === "downloading")
@@ -739,66 +759,38 @@ function About({ info }: { info: AppInfo | null }) {
 }
 
 /**
- * A small terminal at `size`: the title bar, the prompt of the default shell, a run with its marker, a dev server's start-up
- * and an error line, in the terminal's own font, line height and colours (the same tokens as the real one).
+ * A small terminal at `size`: the prompt of the default shell and a `git diff`, as Windows Terminal shows it in its own settings (every
+ * developer knows it, and it has bold, colours, digits and brackets), in the terminal's own font, line height and colours.
  */
 function TermPreview({ size, shell }: { size: number; shell: string }) {
   const c = (n: number) => ({ color: `var(--ansi-${n})` });
-  const dim = { color: "var(--ansi-8)" };
   const bash = shell === "git-bash";
-  const Line = ({ children, style, className = "" }: { children: ReactNode; style?: React.CSSProperties; className?: string }) => (
-    <div className={`overflow-hidden text-ellipsis whitespace-pre pl-[22px] pr-3 ${className}`} style={style}>
+  const Line = ({ children, style }: { children: ReactNode; style?: React.CSSProperties }) => (
+    <div className="overflow-hidden text-ellipsis whitespace-pre px-4" style={style}>
       {children}
     </div>
   );
+  const cursor = <span className="inline-block h-[1.1em] w-[0.6em] translate-y-[0.18em] bg-current" />;
   return (
     <div className="overflow-hidden rounded-[10px] border border-line" data-testid="term-font-preview" data-size={size} aria-hidden>
-      <div className="flex h-7 items-center gap-1.5 border-b border-line bg-subtle px-2.5 text-[12px] text-muted">
-        <SquareTerminal size={13} className="shrink-0" />
-        <span>{bash ? "bash" : "pwsh"}</span>
-        <span className="text-faint">· web</span>
-        <span className="flex-1" />
-        <span className="font-mono text-faint">{size} px</span>
-      </div>
-      <div className="whitespace-pre py-2" style={{ background: "var(--term)", color: "var(--term-text)", fontFamily: TERM_FONT, fontSize: size, lineHeight: 1.25 }}>
-        {bash ? (
-          <>
-            <Line>
-              <span style={c(2)}>you@dev</span> <span style={c(5)}>UCRT64</span> <span style={c(3)}>~/code/web</span> <span style={c(6)}>(main)</span>
-            </Line>
-            <Line>$ npm run dev</Line>
-          </>
-        ) : (
+      <div className="whitespace-pre py-3" style={{ background: "var(--term)", color: "var(--term-text)", fontFamily: TERM_FONT, fontSize: size, lineHeight: 1.25 }}>
+        {bash && (
           <Line>
-            <span style={c(2)}>PS C:\code\web&gt;</span> npm run dev
+            <span style={c(2)}>user@host</span> <span style={c(5)}>MINGW64</span> <span style={c(3)}>~/app</span> <span style={c(6)}>(main)</span>
           </Line>
         )}
-        {/* the marker of a run, as the terminal draws it */}
-        <div className="relative mx-0 my-1 flex items-center pl-[22px] pr-3">
-          <span className="absolute left-[8px] h-[7px] w-[7px] rounded-full" style={{ background: "var(--ansi-2)" }} />
-          <span className="h-px flex-1 bg-[var(--line)]" />
-          <span className="ml-2 font-sans text-[11px] text-faint">14:51</span>
-        </div>
         <Line>
-          {"  "}
-          <span style={{ ...c(2), fontWeight: 700 }}>VITE</span> <span style={c(2)}>v5.4.2</span> <span style={dim}>ready in</span> <b>368</b> <span style={dim}>ms</span>
+          {bash ? "$" : <span>PS C:\app&gt;</span>} <span style={c(3)}>git</span> diff <span style={c(8)}>-w</span>
         </Line>
-        <Line> </Line>
+        <Line style={{ fontWeight: 700 }}>diff --git a/config.json b/config.json</Line>
+        <Line style={c(6)}>@@ -1,4 +1,4 @@</Line>
+        <Line> {"{"}</Line>
+        <Line>{'   "host": "0.0.0.0",'}</Line>
+        <Line style={c(1)}>{'-  "port": 3000'}</Line>
+        <Line style={c(2)}>{'+  "port": 8080'}</Line>
+        <Line> {"}"}</Line>
         <Line>
-          {"  "}
-          <span style={c(2)}>➜</span> <b>Local</b>:{"   "}
-          <span style={c(6)}>
-            http://localhost:<b>5173</b>/
-          </span>
-        </Line>
-        <Line style={dim}>
-          {"  "}➜ <b>Network</b>: use --host to expose
-        </Line>
-        <Line>
-          <span style={dim}>14:51:08</span> <span style={{ ...c(6), fontWeight: 700 }}>[vite]</span> <span style={c(2)}>hmr update</span> <span style={dim}>{t("/src/views/订单列表.vue")}</span>
-        </Line>
-        <Line className="py-px" style={{ background: "var(--bad-bg)" }}>
-          <span style={dim}>14:51:12</span> <span style={{ ...c(1), fontWeight: 700 }}>[vite]</span> <span style={c(1)}>{t("Internal server error: 找不到模块 \"@/api/pay\"")}</span>
+          {bash ? "$" : "PS C:\\app>"} {cursor}
         </Line>
       </div>
     </div>

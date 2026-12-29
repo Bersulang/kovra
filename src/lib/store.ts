@@ -3,6 +3,7 @@ import type { ReactNode } from "react";
 import { create } from "zustand";
 import { api, isTauri } from "./api";
 import { logStore } from "./logmodel";
+import { portHooks, realPorts, tookIt, type Follow } from "./ports";
 import * as termhub from "./termhub";
 import { samePath, sourceRows } from "./project";
 import { aggregateStatus, serviceLabel, shellShort } from "./status";
@@ -243,6 +244,8 @@ interface State {
   collapsed: Record<string, boolean>;
   /** the main area shows the merged log page */
   logsPage: boolean;
+  /** All projects are looked at (nothing of the open one is on screen). */
+  home: boolean;
   /** the port-conflict dialog of a process (service key, or key + preferred initial choice) */
   portFix: PortFixTarget | null;
   setPortFix: (target: PortFixTarget | null) => void;
@@ -252,9 +255,9 @@ interface State {
   setStatusFilter: (f: StatusFilter) => void;
   setGroupBy: (g: "env" | "none") => void;
   setCollapsed: (env: string, v: boolean) => void;
-  /** The process table (the home page). */
-  openProcesses: () => void;
-  openLogs: () => void;
+  openLogs: (mode?: "history") => void;
+  /** the logs page starts with what is on disk */
+  logsMode: "history" | null;
   /** the open tab of each service page */
   tabs: Record<string, ServiceTab>;
   /** service key -> the terminal its page shows: the id of an extra terminal, absent = the service's own */
@@ -269,9 +272,6 @@ interface State {
   unsaved: Record<string, Unsaved>;
   /** the settings tab is opened with the 高级 part unfolded */
   settingsAdv: boolean;
-  /** service key whose read-only effective env vars modal is open */
-  varsModalKey: string | null;
-  openVarsModal: (key: string | null) => void;
   paletteOpen: boolean;
   /** a repository whose branch drop-down should open (the command palette asks for it; the drop-down in the page answers) */
   branchRequest: string | null;
@@ -337,6 +337,17 @@ interface State {
   /** Open a service page of the open environment, on a tab. */
   openService: (key: string, tab?: ServiceTab, advanced?: boolean) => void;
   setTab: (key: string, tab: ServiceTab) => void;
+  /** Show a copy (the main directory or a worktree) of any project. */
+  openCopy: (project: string, env: string) => Promise<void>;
+  /** The list of a project's worktrees is shown, instead of one copy. */
+  trees: boolean;
+  openTrees: (project: string) => Promise<void>;
+  /** Go to a service of any project. */
+  peek: (key: string, tab?: ServiceTab) => Promise<void>;
+  /** The service that is shown in a copy: its own, or one of the main directory that it uses. */
+  pick: (env: string, key: string, tab?: ServiceTab) => void;
+  /** Run something that is about the project of `key`, opening it behind the page on screen when another one is open. */
+  withProject: (key: string, go: () => void) => Promise<void>;
   /** Show the service's own terminal ("") or one of its extra terminals on its page. */
   showTerm: (key: string, id: string) => void;
   setUnsaved: (who: string, work: Unsaved | null) => void;
@@ -359,6 +370,12 @@ interface State {
 
   setAddProject: (v: boolean) => void;
   setNewEnv: (v: boolean) => void;
+  goHome: () => void;
+  /** Close what covers the open project (a service, Git, the logs …). */
+  goProject: () => void;
+  /** Start / stop the main directory of any project, also one that is not open. */
+  startProject: (id: string) => Promise<void>;
+  stopProject: (id: string) => Promise<void>;
   setAddService: (v: boolean) => void;
   setProjectSettings: (v: boolean) => void;
   setDeleteEnv: (id: string | null) => void;
@@ -459,7 +476,7 @@ async function syncLogs(env: EnvironmentInfo | undefined) {
 function ensureSelection(env: EnvironmentInfo) {
   const st = useStore.getState();
   const pid = st.projectId;
-  const valid = (w: string | undefined | null) => !!w && w.startsWith("s:") && env.services.some((s) => s.key === w.slice(2));
+  const valid = (w: string | undefined | null) => !!w && w.startsWith("s:") && [...env.services, ...(st.view?.environments.flatMap((e) => e.services) ?? [])].some((s) => s.key === w.slice(2));
   const have = st.sel[env.id];
   if (valid(have)) return;
   // the home page is the process table: a service page that was open before the restart is not brought back
@@ -470,16 +487,16 @@ function ensureSelection(env: EnvironmentInfo) {
 
 
 /** A status event updates the row that shows the process. */
-function patchView(view: EnvironmentsView, ev: ServiceStatusEvent): EnvironmentsView {
+export function patchView(view: EnvironmentsView, ev: ServiceStatusEvent): EnvironmentsView {
   const { key, ...rt } = ev;
   // a row that an external process runs stays "external" through events that say nothing is running in Kovra (the shell was created, ...)
-  const patch = (s: ServiceInfo): ServiceInfo => (s.key === key ? { ...s, ...rt, status: s.status === "external" && !isActiveStatus(rt.status) ? "external" : rt.status } : s);
+  const patch = (s: ServiceInfo): ServiceInfo => (s.key === key ? { ...s, ...rt, listening_elsewhere: rt.listening_elsewhere, status: s.status === "external" && !isActiveStatus(rt.status) ? "external" : rt.status } : s);
   const environments = view.environments.map((e) => {
     if (!e.services.some((s) => s.key === key)) return e;
     const services = e.services.map(patch);
     return { ...e, services, status: aggregateStatus(services) };
   });
-  return { ...view, environments };
+  return realPorts({ ...view, environments });
 }
 
 const msg = (e: unknown) => String(e instanceof Error ? e.message : e);
@@ -490,34 +507,45 @@ const failing = new Map<string, string>();
 /** The terminals of services that are being asked for: a second request waits for the first one instead of opening another shell. */
 const ensuring = new Map<string, Promise<string | null>>();
 
-/** The last port followed per service key, so switching back to a previously used port still follows. */
-const followed = new Map<string, number>();
-
 /**
- * A service in fixed-port (single-instance) mode (`change_port: false`) listens on another port than its settings say:
- * its port becomes that one (other services connect to it there from their next start). A service whose port Kovra
- * assigns is left as it is; its page offers 「改用」 or 「设为固定端口」 instead.
+ * A program answers on another port than the one it was given (it is written into it, or its configuration says so): that port becomes the
+ * service's own. What cannot be saved (another worktree has the same one) is only shown.
  */
-async function followProgramPort(key: string, ports: number[]) {
-  const st = useStore.getState();
-  const s = st.view?.environments.flatMap((e) => e.services).find((x) => x.key === key);
-  const pid = st.projectId;
-  if (!s || !pid || s.port == null || ports.includes(s.port)) return;
-  const def = st.projects.find((p) => p.id === pid)?.repos.find((r) => r.name === s.repo)?.services[s.service];
-  if (!def || def.change_port !== false) return;
-  const port = ports[0];
-  if (followed.get(key) === port) return;
-  followed.set(key, port);
-  try {
-    await api.saveService(pid, s.repo, s.service, { ...def, port });
-    await st.reloadProjects();
-    await st.refresh();
-    const all = st.view?.environments.find((e) => e.services.some((x) => x.key === key))?.services ?? [s];
-    st.notify(t("{serviceLabel} 改在端口 {port} 上监听（固定端口），已跟着更新。连接它的服务重启后会用新地址", { serviceLabel: serviceLabel(s, all), port }));
-  } catch (e) {
-    st.notify(msg(e), "error");
+async function followPort({ key, asked, port, sure }: Follow) {
+  const [pid, env, short] = key.split("::");
+  const [repo, service] = short.split("/");
+  const st = useStore.getState;
+  const defOf = () => st().projects.find((p) => p.id === pid)?.repos.find((r) => r.name === repo)?.services[service];
+  // (one that opens its helpers first may open the port it was given a moment later)
+  if (!sure && defOf()?.change_port !== false) {
+    await new Promise((r) => setTimeout(r, 4000));
+    if (await api.lookupPort(asked).catch(() => null)) {
+      tookIt(key);
+      return st().refresh();
+    }
   }
+  const def = defOf();
+  if (!def) return;
+  const all = st().view?.environments.find((e) => e.id === env)?.services ?? [];
+  const row = all.find((s) => s.key === key);
+  try {
+    if (env === "main" || def.change_port === false) {
+      await api.saveService(pid, repo, service, { ...def, port });
+      if (row?.port_source === "user") await api.setServicePort(pid, env, short, null);
+    } else await api.setServicePort(pid, env, short, port);
+    await st().reloadProjects();
+    if (pid === st().projectId) await st().refresh();
+  } catch {
+    /* it is shown all the same */
+  }
+  st().notify(t("{name} 实际在端口 {port} 上，已经按它显示", { name: row ? serviceLabel(row, all) : service, port }));
 }
+portHooks.follow = (f) => void followPort(f);
+portHooks.said = (key, port) => {
+  const from = logStore.runStart(key);
+  const re = new RegExp(`(?:localhost|127\\.0\\.0\\.1|0\\.0\\.0\\.0|\\[::1?\\]|\\bport)\\W{1,3}${port}\\b`, "i");
+  return logStore.lines(key).some((l) => l.seq >= from && re.test(l.text));
+};
 
 /** The element that had the focus when the command palette opened; it gets the focus back when the palette closes. */
 let paletteReturn: HTMLElement | null = null;
@@ -592,7 +620,7 @@ export const useStore = create<State>((set, get) => {
   };
 
   /** Show a project from scratch (whatever was on screen is gone: `selectProject` asks about unsaved work). */
-  const openProject = async (id: string) => {
+  const openProject = async (id: string, home = false) => {
     const switching = get().projectId != null;
     lsSet("kovra.project", id);
     set((st) => ({
@@ -606,7 +634,10 @@ export const useStore = create<State>((set, get) => {
       portFix: null,
       unsaved: {},
       gitPage: null,
-      varsModalKey: null,
+      logsPage: false,
+      externalPage: false,
+      trees: false,
+      home,
     }));
     await get().refresh();
   };
@@ -657,7 +688,8 @@ export const useStore = create<State>((set, get) => {
       if (rows.some((r) => r && r.status !== "running")) seen = true;
       if (seen && rows.length && rows.every((r) => r?.status === "running")) {
         stop();
-        get().notify(text);
+        // (the picture of the project says it by itself)
+        if (get().home || document.hidden) get().notify(text);
       }
     };
     unsub = useStore.subscribe(check);
@@ -726,6 +758,8 @@ export const useStore = create<State>((set, get) => {
       if (!hit || hit.s.status !== "crashed") return;
       // (a page of Git, the logs or the external processes covers the service's own page: it does not say so then)
       if (shownPage() === `s:${key}`) return;
+      // the picture of the whole project shows it, too: the capsule is broken, the first line says so
+      if (!st.home && onServicePages() && !shownPage()) return;
       const last = logStore.lastError(key)?.text.trim();
       const blocked = hit.all.filter((d) => d.blocked_by === `${hit.s.repo}/${hit.s.service}`).map((d) => d.key);
       st.notify(t("{serviceLabel} 已崩溃", { serviceLabel: serviceLabel(hit.s, hit.all) }), "crash", { label: t("重启"), fn: () => void get().restartCrashed(key, blocked) }, { detail: last || hit.s.reason || undefined, life: 12_000 });
@@ -785,6 +819,7 @@ export const useStore = create<State>((set, get) => {
     groupBy: (lsGet("kovra.groupBy") as "env" | "none" | null) ?? "env",
     collapsed: {},
     logsPage: false,
+    home: true,
     tabs: {},
     termTab: {},
     termLabels: lsJson<Record<string, string>>("kovra.termLabels", {}),
@@ -812,8 +847,6 @@ export const useStore = create<State>((set, get) => {
     },
     unsaved: {},
     settingsAdv: false,
-    varsModalKey: null,
-    openVarsModal: (varsModalKey) => set({ varsModalKey }),
     paletteOpen: false,
     branchRequest: null,
     terms: [],
@@ -826,6 +859,7 @@ export const useStore = create<State>((set, get) => {
     newEnv: false,
     addService: false,
     projectSettings: false,
+    trees: false,
     deleteEnv: null,
     settingsOpen: false,
     settingsTab: "general",
@@ -843,6 +877,7 @@ export const useStore = create<State>((set, get) => {
     switchAsk: null,
     switchFail: null,
     newBranch: null,
+    logsMode: null,
     gitPage: null,
     gitLast: {},
     missingAsk: null,
@@ -863,7 +898,6 @@ export const useStore = create<State>((set, get) => {
               usage.startRun(ev.key);
             }
             usage.record(ev.key, ev.cpu_pct, ev.mem_bytes);
-            if (ev.listening_elsewhere?.length) void followProgramPort(ev.key, ev.listening_elsewhere);
             const old = get().svcTerms[ev.key];
             if (ev.term && ev.term !== old) set((st) => ({ svcTerms: { ...st.svcTerms, [ev.key]: ev.term! } }));
             if (v) set({ view: patchView(v, ev) });
@@ -975,7 +1009,8 @@ export const useStore = create<State>((set, get) => {
         );
         const all = [...projects, ...unreadable];
         const first = all.find((x) => x.id === params.get("project")) ?? all.find((x) => x.id === lsGet("kovra.project")) ?? all[0];
-        if (first) await openProject(first.id);
+        // all projects first; a single one is opened at once
+        if (first) await openProject(first.id, all.length > 1 && (!params.get("project") || !all.some((x) => x.id === params.get("project"))));
         set({ ready: true });
       } catch (e) {
         set({ fatal: msg(e), ready: true });
@@ -994,7 +1029,8 @@ export const useStore = create<State>((set, get) => {
         set({ projects: [...projects, ...kept], unreadable });
         if (cur && !broken && !projects.some((p) => p.id === cur)) {
           const next = projects[0] ?? unreadable[0];
-          if (next) await openProject(next.id);
+          // the open one is gone: back to all of them
+          if (next) await openProject(next.id, true);
           else set({ projectId: null, view: null, selectedEnv: null });
         } else if (repaired) await get().refresh();
       } catch (e) {
@@ -1004,6 +1040,10 @@ export const useStore = create<State>((set, get) => {
 
     async selectProject(id) {
       if (!(await mayLeave())) return false;
+      if (id === get().projectId && get().view) {
+        get().goProject();
+        return true;
+      }
       await openProject(id);
       return true;
     },
@@ -1039,7 +1079,7 @@ export const useStore = create<State>((set, get) => {
         const { projectId, view } = get();
         if (projectId) lsSet(`kovra.env.${projectId}`, id);
         // a filter that is on follows the environment that is chosen
-        set((st) => ({ selectedEnv: id, expandedEnv: id, externalPage: false, gitPage: null, logsPage: false, envFilter: st.envFilter ? id : null }));
+        set((st) => ({ selectedEnv: id, expandedEnv: id, trees: false, home: false, externalPage: false, gitPage: null, logsPage: false, envFilter: st.envFilter ? id : null }));
         const env = view?.environments.find((e) => e.id === id);
         void syncLogs(env).then(() => env && ensureSelection(env));
       });
@@ -1055,15 +1095,15 @@ export const useStore = create<State>((set, get) => {
       leave(onServicePages() && what === shownPage(), () => {
         const { selectedEnv, projectId } = get();
         if (!selectedEnv) return;
-        set((st) => ({ sel: { ...st.sel, [selectedEnv]: what }, externalPage: false, gitPage: null, logsPage: false }));
+        set((st) => ({ sel: { ...st.sel, [selectedEnv]: what }, trees: false, home: false, externalPage: false, gitPage: null, logsPage: false }));
         if (projectId) {
           if (what) lsSet(`kovra.sel.${projectId}.${selectedEnv}`, what);
           else lsRemove(`kovra.sel.${projectId}.${selectedEnv}`);
         }
       });
     },
-    openService(key, tab = "terminal", advanced = false) {
-      leave(shownPage() === `s:${key}` && tab === (get().tabs[key] ?? "terminal"), () => {
+    openService(key, tab = "logs", advanced = false) {
+      leave(shownPage() === `s:${key}` && tab === (get().tabs[key] ?? "logs"), () => {
         // the process table lists every environment: the service's own environment becomes the open one
         const owner = get().view?.environments.find((e) => e.services.some((s) => s.key === key));
         if (owner && owner.id !== get().selectedEnv) {
@@ -1075,8 +1115,41 @@ export const useStore = create<State>((set, get) => {
         set((st) => ({ tabs: { ...st.tabs, [key]: tab }, settingsAdv: advanced }));
       });
     },
+    async withProject(key, go) {
+      const id = key.split("::")[0];
+      if (get().projectId !== id || !get().view) {
+        if (!(await mayLeave())) return;
+        await openProject(id, get().home);
+      }
+      go();
+    },
+    async openCopy(project, env) {
+      if (get().projectId === project && get().view) return get().openEnv(env);
+      if (!(await mayLeave())) return;
+      lsSet(`kovra.env.${project}`, env);
+      const read = openProject(project);
+      set({ selectedEnv: env, expandedEnv: env });
+      await read;
+    },
+    async openTrees(project) {
+      if (get().projectId !== project || !get().view) {
+        if (!(await mayLeave())) return;
+        await openProject(project);
+        return set({ trees: true });
+      }
+      get().guard(() => set({ trees: true, home: false, externalPage: false, gitPage: null, logsPage: false }));
+    },
+    async peek(key, tab = "logs") {
+      const [, env] = key.split("::");
+      await get().withProject(key, () => get().pick(env, key, tab));
+    },
+    pick(env, key, tab) {
+      leave(!get().home && get().selectedEnv === env && get().sel[env] === `s:${key}` && (!tab || tab === (get().tabs[key] ?? "logs")), () =>
+        set((s) => ({ selectedEnv: env, expandedEnv: env, trees: false, home: false, sel: { ...s.sel, [env]: `s:${key}` }, tabs: tab ? { ...s.tabs, [key]: tab } : s.tabs, settingsAdv: false, externalPage: false, gitPage: null, logsPage: false })),
+      );
+    },
     setTab(key, tab) {
-      leave(tab === (get().tabs[key] ?? "terminal"), () => set((st) => ({ tabs: { ...st.tabs, [key]: tab } })));
+      leave(tab === (get().tabs[key] ?? "logs"), () => set((st) => ({ tabs: { ...st.tabs, [key]: tab } })));
     },
     showTerm(key, id) {
       get().guard(() =>
@@ -1120,7 +1193,7 @@ export const useStore = create<State>((set, get) => {
         if (on) get().selectEnv(id);
         // the table is what shows the filter: leave a service page, the Git page and the others
         const env = get().selectedEnv;
-        set((st) => ({ externalPage: false, gitPage: null, logsPage: false, sel: env ? { ...st.sel, [env]: "" } : st.sel }));
+        set((st) => ({ home: false, externalPage: false, gitPage: null, logsPage: false, sel: env ? { ...st.sel, [env]: "" } : st.sel }));
       });
     },
     setStatusFilter: (statusFilter) => set({ statusFilter }),
@@ -1129,13 +1202,7 @@ export const useStore = create<State>((set, get) => {
       set({ groupBy });
     },
     setCollapsed: (env, v) => set((st) => ({ collapsed: { ...st.collapsed, [env]: v } })),
-    openProcesses() {
-      get().guard(() => {
-        const env = get().selectedEnv;
-        set((st) => ({ externalPage: false, gitPage: null, logsPage: false, sel: env ? { ...st.sel, [env]: "" } : st.sel }));
-      });
-    },
-    openLogs: () => get().guard(() => set({ logsPage: true, externalPage: false, gitPage: null })),
+    openLogs: (mode) => get().guard(() => set({ logsMode: mode ?? null, home: false, logsPage: true, externalPage: false, gitPage: null })),
     setSidebarHidden(v) {
       lsSet("kovra.sidebar", v ? "0" : "1");
       set({ sidebarHidden: v, sidebarPeek: false });
@@ -1208,6 +1275,28 @@ export const useStore = create<State>((set, get) => {
 
     setAddProject: (addProject) => set({ addProject }),
     setNewEnv: (newEnv) => set({ newEnv }),
+      goHome: () => get().guard(() => set({ home: true, gitPage: null, externalPage: false, logsPage: false, newEnv: false })),
+    goProject() {
+      get().guard(() => {
+        const env = get().selectedEnv;
+        set((s) => ({ trees: false, home: false, externalPage: false, gitPage: null, logsPage: false, sel: env ? { ...s.sel, [env]: "" } : s.sel }));
+      });
+    },
+    async startProject(id) {
+      if (get().projectId !== id || !get().view) {
+        if (!(await mayLeave())) return;
+        await openProject(id, get().home);
+      }
+      const main = get().view?.environments.find((e) => e.is_main);
+      if (main) await get().startEnv(main.id);
+    },
+    async stopProject(id) {
+      if (get().projectId !== id || !get().view) {
+        if (!(await mayLeave())) return;
+        await openProject(id, get().home);
+      }
+      for (const e of get().view?.environments ?? []) if (e.services.some((s) => isActiveStatus(s.status))) await get().stopEnv(e.id);
+    },
     setAddService: (addService) => set({ addService }),
     setProjectSettings: (projectSettings) => set({ projectSettings }),
     setDeleteEnv: (deleteEnv) => set({ deleteEnv }),
@@ -1286,7 +1375,7 @@ export const useStore = create<State>((set, get) => {
       if (ok && started) toastWhenRunning(keys.filter((k) => !left.includes(k)), `${envName(c.env)} ${choice === "skip" ? t("其余服务已运行") : t("已全部运行")}`, false);
     },
     dismissExtConflict: () => set({ extConflict: null }),
-    openExternal: (req) => get().guard(() => set({ externalPage: true, gitPage: null, logsPage: false, extRequest: req ?? null })),
+    openExternal: (req) => get().guard(() => set({ home: false, externalPage: true, gitPage: null, logsPage: false, extRequest: req ?? null })),
     setExtRequest: (extRequest) => set({ extRequest }),
     setExtBatch: (extBatch) => set({ extBatch }),
     applyExternal: (items, quiet = false) => {
@@ -1369,24 +1458,44 @@ export const useStore = create<State>((set, get) => {
         "restarting",
       );
     },
-    startService: (key) =>
-      withLocalFiles(
-        key.split("::")[1],
-        key.split("::")[2]?.split("/")[0] ?? null,
-        async () => {
-          let held: ExternalBlock | null = null;
-          const ok = await busy([key], "starting", async () => {
-            held = (await api.startService(key)).blocked_by_external;
-          });
-          if (held) {
-            // nothing was started: the page of the service says who holds the port
-            set((st) => ({ blocked: { ...st.blocked, [key]: held! } }));
-            get().openService(key, "terminal");
-          } else if (ok) toastWhenRunning([key], t("{nameOfKey} 已启动", { nameOfKey: nameOfKey(key) }), false);
+    startService: async (key) => {
+      const go = () =>
+        withLocalFiles(
+          key.split("::")[1],
+          key.split("::")[2]?.split("/")[0] ?? null,
+          async () => {
+            let held: ExternalBlock | null = null;
+            const ok = await busy([key], "starting", async () => {
+              held = (await api.startService(key)).blocked_by_external;
+            });
+            if (held) {
+              // nothing was started: the page of the service says who holds the port
+              set((st) => ({ blocked: { ...st.blocked, [key]: held! } }));
+              get().openService(key, "terminal");
+            } else if (ok) toastWhenRunning([key], t("{nameOfKey} 已启动", { nameOfKey: nameOfKey(key) }), false);
+          },
+          [key],
+          "starting",
+        );
+      // a port that cannot be given is the same one in every directory: the copy that has it makes room first
+      const me = allRows().find((r) => r.s.key === key)?.s;
+      const other = me?.single
+        ? get()
+            .view?.environments.flatMap((e) => e.services.map((s) => ({ e, s })))
+            .find(({ s }) => s.key !== key && s.repo === me.repo && s.service === me.service && (isActiveStatus(s.status) || s.status === "external"))
+        : undefined;
+      if (!other) return go();
+      const { e, s } = other;
+      get().askConfirm({
+        title: t("先停掉{where}的 {name}？", { where: e.is_main ? t("主目录") : `“${e.name}”`, name: nameOfKey(key) }),
+        body: t("两份都用端口 {port}，一次只能跑一份。", { port: s.port ?? "" }),
+        confirmLabel: t("停掉并启动"),
+        onConfirm: async () => {
+          if (s.status === "external" && s.external) return get().takeOver(key, s.external);
+          if (await busy([s.key], "stopping", () => api.stopService(s.key))) await go();
         },
-        [key],
-        "starting",
-      ),
+      });
+    },
     stopService: async (key) => {
       const ok = await busy([key], "stopping", () => api.stopService(key));
       if (ok) get().notify(t("已停止 {nameOfKey}", { nameOfKey: nameOfKey(key) }));
@@ -1531,7 +1640,7 @@ export const useStore = create<State>((set, get) => {
       if (!target || !projectId) return;
       leaveGit(tab, target.path, () => {
         gitPlaces.set(target.path, { projectId, repo: target.repo });
-        set((st) => ({ gitPage: { tab, ...target }, gitLast: { ...st.gitLast, [projectId]: target }, externalPage: false, logsPage: false }));
+        set((st) => ({ home: false, gitPage: { tab, ...target }, gitLast: { ...st.gitLast, [projectId]: target }, externalPage: false, logsPage: false }));
         then?.();
       });
     },

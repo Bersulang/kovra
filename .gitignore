@@ -24,16 +24,6 @@ release/
 *.sln
 *.sw?
 
-# docs/ holds only the screenshots the READMEs show; `npm run screenshot` writes many more, which stay local
+# docs/ holds only the pictures the READMEs show (`npm run screenshot`)
 docs/*
 !docs/screenshots/
-docs/screenshots/*
-!docs/screenshots/add-project-parent.png
-!docs/screenshots/ext-page.png
-!docs/screenshots/logs-page.png
-!docs/screenshots/new-env.png
-!docs/screenshots/overview-all.png
-!docs/screenshots/palette.png
-!docs/screenshots/svc-running.png
-!docs/screenshots/svc-running-dark.png
-!docs/screenshots/toast-crash.png
