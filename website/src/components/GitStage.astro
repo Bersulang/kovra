@@ -52,21 +52,21 @@ const caps = isEn
         <p>
           {
             isEn
-              ? "Familiar IntelliJ IDEA workflows and terminology. When you switch branches, services in that environment stop cleanly and restart on the new branch."
-              : "用语和操作对齐 IntelliJ IDEA。切分支时，这个环境的服务会先停下，再按新分支启动。"
+              ? "Familiar IntelliJ IDEA workflows and terminology. When you switch branches, the services of that worktree stop first and start again on the new branch."
+              : "用语和操作对齐 IntelliJ IDEA。切分支时，这个工作树的服务会先停下，再按新分支启动。"
           }
         </p>
         <ul class="caps">{caps.map((c) => <li>{c}</li>)}</ul>
       </div>
       <div class="panel" data-git-panel>
         <div class="p-head">
-          <span class="on">{isEn ? "Log" : "日志"}</span><span>{isEn ? "Commit" : "提交"}</span><span>{isEn ? "Stash & Shelve" : "储藏与搁置"}</span>
+          <span>{isEn ? "Changes" : "更改"}</span><span class="on">{isEn ? "History" : "历史"}</span><span>{isEn ? "Stash" : "储藏"}</span>
           <span class="mono branch">feature/686-search</span>
         </div>
         <div class="p-body">
           <svg viewBox={`0 0 100 ${rows.length * H}`} width="100" height={rows.length * H} aria-hidden="true" class="graph">
             {paths.map(([d, c]) => <path d={d} stroke={c} pathLength="1" data-git-line />)}
-            {rows.map(([l], i) => <circle cx={X[l]} cy={cy(i)} r={i === 0 ? 7 : 5.5} fill={i === 0 ? "#141518" : colors[l]} stroke={colors[l]} stroke-width="2.5" />)}
+            {rows.map(([l], i) => <circle cx={X[l]} cy={cy(i)} r={i === 0 ? 7 : 5.5} fill={i === 0 ? "#212121" : colors[l]} stroke={colors[l]} stroke-width="2.5" />)}
           </svg>
           <div class="rows">
             {
@@ -83,11 +83,11 @@ const caps = isEn
             }
           </div>
           <div class="menu">
-            <div>{isEn ? "Checkout Revision" : "签出修订版"}</div>
-            <div>{isEn ? "New Branch from Here…" : "从这里新建分支…"}</div>
+            <div>{isEn ? "Checkout Revision" : "签出修订"}</div>
+            <div>{isEn ? "New Branch…" : "新建分支…"}</div>
             <div class="sep" />
-            <div class="hi">{isEn ? "Interactively Rebase from Here…" : "从这里开始交互式变基…"}</div>
-            <div>{isEn ? "Cherry-Pick" : "优选 (Cherry-pick)"}</div>
+            <div class="hi">{isEn ? "Interactively Rebase from Here…" : "从这里进行交互式变基…"}</div>
+            <div>{isEn ? "Cherry-Pick" : "优选"}</div>
             <div>{isEn ? "Revert Commit" : "还原提交"}</div>
             <div class="sep" />
             <div>{isEn ? "Reset Current Branch to Here…" : "将当前分支重置到这里…"}</div>
@@ -113,7 +113,7 @@ const caps = isEn
     position: relative;
     height: 100%;
     border-radius: 34px;
-    background: radial-gradient(80% 60% at 70% 30%, #1b1d24, #0c0d10 70%);
+    background: radial-gradient(80% 60% at 70% 30%, #1c1c1c, #0d0d0d 70%);
     color: #f4f4f5;
     overflow: hidden;
     display: grid;
@@ -154,7 +154,7 @@ const caps = isEn
   .panel {
     position: relative;
     border-radius: 20px;
-    background: #141518;
+    background: #212121;
     box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.09), 0 60px 120px -40px rgba(0, 0, 0, 0.9);
     font-size: 13.5px;
     will-change: transform;
@@ -170,7 +170,11 @@ const caps = isEn
     border-bottom: 1px solid rgba(255, 255, 255, 0.07);
   }
   .p-head .on {
-    color: #fff;
+    padding: 4px 12px;
+    margin: 0 -8px;
+    border-radius: 9px;
+    background: rgba(255, 255, 255, 0.1);
+    color: #ececec;
   }
   .branch {
     margin-left: auto;
@@ -199,7 +203,7 @@ const caps = isEn
     color: #e4e4e7;
   }
   .row.sel {
-    background: rgba(47, 107, 255, 0.2);
+    background: rgba(255, 255, 255, 0.09);
   }
   .msg {
     display: flex;
@@ -241,7 +245,7 @@ const caps = isEn
     width: 230px;
     padding: 6px;
     border-radius: 12px;
-    background: #23242a;
+    background: #2a2a2a;
     box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.1), 0 24px 60px rgba(0, 0, 0, 0.6);
     font-size: 13px;
   }
@@ -252,7 +256,7 @@ const caps = isEn
   }
   .menu .hi {
     color: #fff;
-    background: #2f6bff;
+    background: rgba(255, 255, 255, 0.12);
   }
   .menu .sep {
     height: 1px;

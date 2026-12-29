@@ -1,0 +1,53 @@
+---
+// The 进程 page: every running service as a tile, as large as the memory it takes.
+import { curve, memory } from "../app/lib";
+import { getLocale } from "../../i18n";
+const isEn = getLocale(Astro.url) === "en";
+const main = isEn ? "Main directory" : "主目录";
+const sep = isEn ? ", " : "，";
+type T = { n: string; at: string; port: number; mb: number; x: number; y: number; w: number; h: number; level: number; from: number; seed: number };
+// the places of the tiles, laid out by memory (712 x 500)
+const tiles: T[] = [
+  { n: "web", at: main, port: 3000, mb: 480, x: 0, y: 0, w: 366, h: 230, level: 0.62, from: 0, seed: 3 },
+  { n: "web", at: "pay-page", port: 3010, mb: 449, x: 374, y: 0, w: 338, h: 230, level: 0.58, from: 0.42, seed: 13 },
+  { n: "image-api", at: main, port: 8001, mb: 386, x: 0, y: 238, w: 246, h: 262, level: 0.6, from: 0, seed: 11 },
+  { n: "image-api", at: "pay-page", port: 8011, mb: 267, x: 254, y: 238, w: 196, h: 262, level: 0.48, from: 0.42, seed: 17 },
+  { n: "web", at: "682-login", port: 3020, mb: 261, x: 458, y: 238, w: 254, h: 152, level: 0.46, from: 0.5, seed: 5 },
+  { n: "auth", at: main, port: 8000, mb: 164, x: 458, y: 398, w: 254, h: 102, level: 0.4, from: 0, seed: 7 },
+];
+---
+
+<div class="app-ui a-win pr" data-win="processes">
+  <header>{isEn ? "Processes" : "进程"}</header>
+  <div class="tot num"><span class="on"><b data-total>2.0 GB</b>{isEn ? "Memory" : "内存"}</span><span><b data-pct>14%</b>CPU</span></div>
+  <div class="map">
+    <svg width="0" height="0" aria-hidden="true"><defs><linearGradient id="pr-g" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#10a37f" stop-opacity="0.32" /><stop offset="1" stop-color="#10a37f" stop-opacity="0.03" /></linearGradient></defs></svg>
+    {tiles.map((t, i) => {
+      const c = curve(memory(t.seed, t.level, t.from > 0), t.w, t.h, t.from);
+      return (
+        <div class="tile" data-a style={`--i:${i};left:${(t.x / 712) * 100}%;top:${t.y}px;width:${(t.w / 712) * 100}%;height:${t.h}px`}>
+          <svg viewBox={`0 0 ${t.w} ${t.h}`} preserveAspectRatio="none" class="ch"><path d={c.area} fill="url(#pr-g)" /><path d={c.line} class="l" vector-effect="non-scaling-stroke" /></svg>
+          <div class="tx"><b>{t.n}</b><b class="num" data-mb={t.mb}>{t.mb} MB</b></div>
+          <small class="num">{["Shop", t.at, t.port].join(sep)}</small>
+        </div>
+      );
+    })}
+  </div>
+</div>
+
+<style>
+  .pr { padding: 0 16px 16px; }
+  header { height: 48px; padding: 14px 6px 0; font-size: 15px; font-weight: 600; }
+  .tot { display: flex; gap: 6px; margin-bottom: 14px; }
+  .tot span { padding: 10px 14px; border-radius: 10px; font-size: 13px; color: var(--text2); }
+  .tot .on { background: #ececec; }
+  .tot b { display: block; margin-bottom: 4px; font-size: 24px; line-height: 30px; font-weight: 600; color: var(--text); }
+  .map { position: relative; height: 500px; }
+  .tile { position: absolute; border-radius: 16px; background: var(--tile); overflow: hidden; }
+  .ch { position: absolute; inset: 0; width: 100%; height: 100%; }
+  .l { fill: none; stroke: var(--on); stroke-width: 1.6; }
+  .tx { position: relative; display: flex; justify-content: space-between; gap: 8px; padding: 13px 15px 0; font-size: 14.5px; }
+  .tx b { font-weight: 600; white-space: nowrap; }
+  small { position: relative; display: block; padding: 1px 15px 0; font-size: 12.5px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  @media (max-width: 1000px) { .pr { min-width: 640px; } }
+</style>

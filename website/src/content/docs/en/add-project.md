@@ -23,7 +23,7 @@ Kovra only reads files in your repositories to determine how to start them and n
 
 <div class="callout">
 
-In a **Custom Command**, use `{{port}}` as a placeholder for the port assigned to the service in each environment. If your command doesn't take a port argument, set the **Port environment variable** to the variable your program reads instead. See [Ports & Service Links](/en/docs/ports-and-links/) for details.
+In a **Custom Command**, write `{{port}}` where the port goes. Kovra fills in the port of the main directory or of each worktree at launch, so several copies can run at once. See [Ports & Service Links](/en/docs/ports-and-links/) for details.
 
 </div>
 
@@ -34,4 +34,8 @@ Before starting a service, Kovra runs lightweight setup steps to avoid immediate
 - If `node_modules` is missing, Kovra installs dependencies using the package manager detected from the lockfile (see [Supported Stacks](/en/docs/stacks/)).
 - If a Python project is missing a virtual environment and has `uv.lock` or `poetry.lock`, Kovra runs the corresponding sync command.
 
-You can disable this behavior in project settings.
+You can turn this off in the project settings (**Install dependencies before a start**), which you open from the menu of the project.
+
+## Adding services later
+
+Choose **Add Service** in the menu of the project: add another repository, or another service in one you already have. The start command comes from the detected services, the `package.json` scripts and the Python entry files, or you write your own.

@@ -1,11 +1,22 @@
 ---
-title: Logs & Terminal
-description: Services run in real terminals—learn how to type commands, open extra terminals, search output, and filter combined logs by level.
+title: Output & Terminal
+description: How to read the output of a service, show only requests or errors, type into its terminal, run scripts, and where the log files are.
 group: Guides
 order: 4
 ---
 
-## Every service is a terminal
+## Output
+
+Click a line in the main directory or in the worktrees to open the service. The first tab is **Output**:
+
+- When there are requests, errors or warnings, their number appears beside the tabs. Click it to see only those;
+- A request opens to its details and can be copied as cURL;
+- An error opens to its stack trace, and from there to the file;
+- `Ctrl+F` searches the output.
+
+The output of previous runs is under **Earlier output** in the ⋯ menu. To read the output of several services in the order of time, open **Log** from the command palette (`Ctrl+K`).
+
+## Terminal
 
 Each service runs inside a real terminal. Colors, progress bars, emoji, and interactive prompts work just like in a regular terminal, and you can type directly into it at any time.
 
@@ -14,21 +25,15 @@ You can also open additional terminals alongside a service—for example, to run
 - Press `` Ctrl+Shift+` `` on a service page to open an extra terminal.
 - Press `Ctrl+Shift+W` to close the current extra terminal.
 
-Press `Ctrl+F` to search within the active terminal.
+## Scripts
 
-## Logs page
-
-The **Logs** page merges output from all processes in chronological order:
-
-- Filter by log level;
-- Error lines are highlighted in red;
-- Jump to the previous or next error.
+The **Scripts** tab lists what the repository can run, such as `test` and `build` in `package.json`. Click **Run** and it runs once in the folder of this worktree; at the end you see whether it worked and how long it took.
 
 ## Log files
 
 Every service writes its logs to disk:
 
-- **Location**: `~/.kovra/logs/<project>/<env>/<repo>__<service>.log` (see [Data Directory](/en/docs/data-dir/));
+- **Location**: `~/.kovra/logs/<project>/<main or worktree id>/<repo>__<service>.log` (see [Data Directory](/en/docs/data-dir/));
 - A new log file is created on each start;
 - The 3 most recent runs are archived so you can inspect previous runs.
 

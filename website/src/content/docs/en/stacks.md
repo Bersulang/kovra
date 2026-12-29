@@ -5,7 +5,7 @@ group: Reference
 order: 1
 ---
 
-When you add a project, Kovra inspects the files in each repository to detect the launcher and assemble the start command. The tables below list all built-in launchers. `{{port}}` represents the port assigned to the service in that environment.
+When you add a project, Kovra inspects the files in each repository to detect the launcher and assemble the start command. The tables below list all built-in launchers. `{{port}}` stands for the port given to the service; the main directory and every worktree have their own.
 
 ## Java
 
@@ -87,6 +87,6 @@ You can choose which `package.json` script to run from the dropdown in service s
 
 **Multi-module Maven / Gradle & monorepos**: When the repository root is not a runnable app itself, Kovra scans subdirectories for runnable submodules or subprojects and registers each as a service.
 
-**Custom command**: Use this for stacks without a built-in launcher. Selecting it reveals the command input field. Use `{{port}}` in the command or specify a port environment variable.
+**Custom command**: Use this for stacks without a built-in launcher. Selecting it reveals the command input field. Use `{{port}}` in the command where the port goes.
 
 **Detection is strictly read-only**—Kovra never writes to your repositories during scanning.

@@ -21,8 +21,8 @@ xattr -dr com.apple.quarantine /Applications/Kovra.app
 
 Before starting a service, Kovra checks whether the port is actually free and notifies you if it's occupied. To resolve it:
 
-- Find the process holding the port in **Overview** and terminate it; or
-- Change the service to a different port on its service page (see [Ports & Service Links](/en/docs/ports-and-links/)).
+- Find the process under **Ports and other programs** and end it or take it over; or
+- Give the service another port in its service settings (see [Ports & Service Links](/en/docs/ports-and-links/)).
 
 ## Service never becomes ready and is marked as crashed
 
@@ -44,7 +44,7 @@ If your app is slow to start or does not listen on a port, check the log output 
 
 ## Kovra says a project file can't be read after I edited it
 
-The file has a syntax error, or it wasn't saved as UTF-8. Only that project is affected; the others keep working. The project menu marks it. Select it to see the reason and open the file. Once you save a corrected file, the project comes back by itself. Kovra never writes to a file it can't read.
+The file has a syntax error, or it wasn't saved as UTF-8. Only that project is affected; the others keep working. It is marked on the left. Select it to see the reason and open the file. Once you save a corrected file, the project comes back by itself. Kovra never writes to a file it can't read.
 
 If `settings.json` is damaged, Kovra goes on with the default settings and keeps the old contents as `settings.damaged.json` in the data directory. If only one value is invalid, only that setting falls back to its default.
 
@@ -57,9 +57,9 @@ If `settings.json` is damaged, Kovra goes on with the default settings and keeps
 
 PowerShell 5 strips bare `--` before script wrappers like `npm.ps1`. Kovra automatically quotes it as `'--'` when launching services. When running commands yourself in PowerShell 5, quote it the same way—for example, `npm run dev '--' --host`.
 
-## External processes list is empty or missing processes
+## The list of other programs is empty or misses some
 
-External process detection is heuristic. Processes running as Administrator or owned by another user do not expose their command lines, so they only appear if they are listening on a service port. See [External Processes](/en/docs/external-processes/).
+Finding them is best effort. Processes running as Administrator or owned by another user do not expose their command lines, so they only appear if they are listening on a service port. See [Ports & Other Programs](/en/docs/external-processes/).
 
 ## Does Kovra work on macOS?
 
@@ -92,9 +92,7 @@ npm run dev                # Frontend only, using built-in demo data
 
 ## What Kovra does not do
 
-- AI tool integrations
 - Built-in reverse proxy
 - Starting or stopping infrastructure like databases
 - Automatic restart after crashes
 - Health checks
-- A CLI version

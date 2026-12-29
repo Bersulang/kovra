@@ -16,7 +16,7 @@ repos:
     services:
       web:
         launcher: vite                  # 启动方式；custom 时才有 cmd
-        port: 3000                      # 默认端口（主环境用它）
+        port: 3000                      # 默认端口（主目录用它）
         port_env: VITE_DEV_PORT         # 程序读取端口的环境变量
         script: dev:local               # 可选：运行 package.json 的哪个脚本
         links:                          # 服务之间的连接：这个变量指向哪个服务
@@ -24,18 +24,18 @@ repos:
   - name: auth
     path: C:/code/auth
     services:
-      api: { launcher: custom, cmd: "python run.py", port: 8000 }   # 没有 port_env：端口写死，只能运行一份
-envs:                                   # 每个环境用哪个目录
+      api: { launcher: custom, cmd: "python run.py", port: 8000 }   # 没有 port_env：端口写死，同时只能跑一份
+envs:                                   # 工作树：每一个用哪些目录
   - id: 682-login
     name: 登录改版
     hidden: false
     auto: true                          # 自动归组得到的；手动调整后变为 false
-    members: { web: C:/code/web_682, api: null, auth: null }   # null = 借用主环境
-ports:                                  # 其它环境里自己的服务的端口，按工作树记住
+    members: { web: C:/code/web_682, api: null, auth: null }   # null = 不在这个工作树里
+ports:                                  # 工作树里的服务的端口，按目录记住
   c:/code/web_682: { web/web: 3010 }
 settings:
-  dir_pattern: "{repo}_{env}"           # 新建环境时工作树目录的命名规则
-  branch_pattern: "feature/{env}"       # 新建环境时分支的命名规则
+  dir_pattern: "{repo}_{env}"           # 新建工作树时目录的命名规则
+  branch_pattern: "feature/{env}"       # 新建工作树时分支的命名规则
   copy_files: [".env", ".env.*", "application-local.*", "config.local.*", "local.settings.json"]
   auto_prepare: true
 ```
@@ -47,22 +47,22 @@ settings:
 | `repos` | 项目的仓库列表。每个仓库有 `name`、`path`（主目录）和 `services`。 |
 | `services` | 仓库里的服务，名字作键。 |
 | `launcher` | 启动方式，见 [支持的技术栈](/docs/stacks/)。选 `custom` 时使用 `cmd`。 |
-| `cmd` | 自定义启动命令。命令里的 `{{port}}` 会替换成这个环境的端口。 |
-| `port` | 默认端口，主环境使用它。 |
-| `port_env` | 程序读取端口的环境变量。有它的服务可以多份运行；没有它且端口写死的，只能运行一份。 |
+| `cmd` | 自定义启动命令。命令里的 `{{port}}` 会替换成主目录或工作树各自的端口。 |
+| `port` | 默认端口，主目录使用它。 |
+| `port_env` | 程序读取端口的环境变量。有它的服务可以多份运行；没有它且端口写死的，同时只能跑一份。 |
 | `script` | 运行 `package.json` 里的哪个脚本。 |
 | `links` | 服务之间的连接，见下文。 |
-| `envs` | 每个环境用哪个目录。`members` 中为 `null` 的仓库借用主环境。 |
-| `envs[].leftovers` | 删除环境时没能删掉的目录，由 Kovra 维护，删干净后自动消失。 |
-| `ports` | 其它环境里服务的端口，按工作树目录记住。 |
-| `settings` | 新建环境的命名规则、要复制的本地配置文件、是否自动准备。 |
+| `envs` | 每个工作树用哪些目录。`members` 中为 `null` 的仓库不在这个工作树里。 |
+| `envs[].leftovers` | 删除工作树时没能删掉的目录，由 Kovra 维护，删干净后自动消失。 |
+| `ports` | 工作树里服务的端口，按目录记住。 |
+| `settings` | 新建工作树的命名规则、要复制的本地配置文件、是否自动准备。 |
 
 服务还可以设置：
 
 - `profile`：Spring 的 profile；
 - `env`：额外的环境变量；
 - `wait_for`：启动前等待另一个服务，默认不等待；
-- `change_port: false`：强制只能运行一份；
+- `change_port: false`：强制同时只跑一份；
 - `ready_log`：就绪时日志中要匹配的内容，只能写在这个文件里。
 
 ## 连接 links

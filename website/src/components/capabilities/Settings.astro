@@ -1,0 +1,54 @@
+---
+// The settings of one service: its start command, its port, and what else it needs. Below, what a changed file does.
+import { ic } from "../app/lib";
+import { getLocale } from "../../i18n";
+const isEn = getLocale(Astro.url) === "en";
+const L = (zh: string, en: string) => (isEn ? en : zh);
+const lines = [["10:12:03", "python run.py"], ["10:12:03", "Started server process [41207]"], ["10:12:04", "Waiting for application startup."], ["10:12:05", "Application startup complete."], ["10:12:05", "Uvicorn running on http://0.0.0.0:8001"]];
+---
+
+<div class="app-ui a-win st" data-win="settings">
+  <header><b>image-api</b><i class="a-dot" data-dot /><small data-up>{L("运行了 2 小时", "running for 2 h")}</small><small>localhost:8001</small></header>
+  <div class="out">
+    {lines.map(([t, x], i) => <div data-a style={`--i:${i}`}><small class="num">{t}</small><span class="mono">{x}</span></div>)}
+    <div data-late><small class="num">11:18:40</small><span class="mono">[Kovra] {L(".env 已变动，重启服务", ".env changed, restarting")}</span></div>
+    <div data-late><small class="num">11:18:42</small><span class="mono">Uvicorn running on http://0.0.0.0:8001</span></div>
+  </div>
+  <div class="sh" data-a style="--i:3">
+    <h4>{L("image-api 的设置", "Settings of image-api")}<span class="a-ico" set:html={ic("x")} /></h4>
+    <div class="two"><label>{L("启动命令", "Start command")}<span class="f mono">python run.py<Fragment set:html={ic("down", 14)} /></span></label><label>{L("端口", "Port")}<span class="f mono">8001</span></label></div>
+    <div class="sw"><span>{L("配置文件变了自动重启", "Restart when configuration files change")}</span><i data-switch /></div>
+    <div class="file"><span class="f mono">.env, .env.*</span></div>
+    <label class="env">{L("环境变量", "Environment variables")}<span class="two v"><span class="f mono">LOG_LEVEL</span><span class="f mono">debug</span></span></label>
+  </div>
+</div>
+
+<style>
+  .st { height: 520px; }
+  header { display: flex; align-items: center; gap: 10px; height: 52px; padding: 0 22px; font-size: 15px; }
+  header .a-dot { margin-left: 10px; }
+  header small + small { margin-left: 8px; }
+  b { font-weight: 600; }
+  small { font-size: 13px; color: var(--muted); }
+  .out { padding: 8px 22px; }
+  .out div { display: flex; align-items: center; gap: 22px; height: 35px; white-space: nowrap; }
+  .out .mono { font-size: 13px; }
+  [data-late] { opacity: 0; transform: translateY(8px); }
+  [data-late].show { opacity: 1; transform: none; transition: opacity 0.4s ease, transform 0.5s var(--ease); }
+  .sh { position: absolute; right: 18px; top: 62px; width: min(430px, calc(100% - 36px)); padding: 8px 20px 22px; border-radius: 18px; background: var(--panel); box-shadow: var(--shadow-3); }
+  h4 { display: flex; align-items: center; justify-content: space-between; height: 46px; margin: 0 -8px 8px 0; font-size: 16px; font-weight: 600; }
+  label { display: block; font-size: 13.5px; }
+  .two { display: grid; grid-template-columns: minmax(0, 1fr) 96px; gap: 10px; }
+  .two.v { grid-template-columns: 2fr 3fr; }
+  .f { display: flex; align-items: center; justify-content: space-between; height: 36px; margin-top: 7px; padding: 0 11px; border-radius: 9px; box-shadow: inset 0 0 0 1px var(--line2); font-size: 13px; }
+  .sw { display: flex; align-items: center; justify-content: space-between; margin: 22px 0 0; font-size: 13.5px; }
+  .sw i { position: relative; width: 36px; height: 20px; border-radius: 20px; background: #8f8f8f; transition: background 0.3s; }
+  .sw i::after { content: ""; position: absolute; left: 2px; top: 2px; width: 16px; height: 16px; border-radius: 50%; background: #fff; transition: transform 0.35s var(--ease); }
+  .sw i.on { background: var(--accent); }
+  .sw i.on::after { transform: translateX(16px); }
+  .file { height: 0; opacity: 0; overflow: hidden; transition: height 0.45s var(--ease), opacity 0.3s; }
+  .on .file { height: 45px; opacity: 1; }
+  .file .f { margin-top: 9px; }
+  .env { margin-top: 22px; }
+  @media (max-width: 1000px) { .st { min-width: 640px; } }
+</style>

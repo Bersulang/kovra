@@ -22,17 +22,17 @@ In Kovra, Settings → AI tools shows where the command line is installed, wheth
 
 | Command | What it does |
 |---|---|
-| `kovra status` | The services of the current environment: status, ports, URLs |
-| `kovra projects` (or `kovra ls`) | All projects with their environments and worktrees, and the reason for each project file that can't be read |
-| `kovra start [service] [--wait]` | Start the environment or one service. With `--wait`, wait until ready |
-| `kovra stop [service]` | Stop the environment or one service, and return once they are down |
-| `kovra restart [service] [--wait]` | Restart the environment or one service. With `--wait`, wait until ready |
+| `kovra status` | The services of the current worktree: status, ports, URLs |
+| `kovra projects` (or `kovra ls`) | All projects with their main directory and worktrees, and the reason for each project file that can't be read |
+| `kovra start [service] [--wait]` | Start all services or one. With `--wait`, wait until ready |
+| `kovra stop [service]` | Stop all services or one, and return once they are down |
+| `kovra restart [service] [--wait]` | Restart all services or one. With `--wait`, wait until ready |
 | `kovra wait [service]` | Wait until the services are ready. A crash or the timeout is an error |
 | `kovra logs [service]` | The service's log of its current run |
 | `kovra env [service]` | The service's command, directory, port, URL and variables |
 | `kovra mcp` | Run as an MCP server (stdin/stdout) |
 
-Without a service, a command acts on the whole environment. `logs` and `env` look at one service: you can leave it out when the environment has only one, and with several the error lists them.
+Without a service, a command acts on all services of the worktree (or main directory). `logs` and `env` look at one service: you can leave it out when there is only one, and with several the error lists them.
 
 A service is `repo/service`, the service name, or the repo name.
 
@@ -47,19 +47,19 @@ Options of `logs`:
 Every command also takes:
 
 - `--json`: print JSON, for programs;
-- `-p, --project <id or name>`: the project (its main environment unless `-e` is given);
-- `-e, --env <id or name>`: the environment;
-- `--cwd <dir>`: find the environment from this directory.
+- `-p, --project <id or name>`: the project (its main directory unless `-e` is given);
+- `-e, --env <id or name>`: the worktree, or `main` for the main directory;
+- `--cwd <dir>`: find the worktree from this directory.
 
 `kovra --help` and `kovra help <command>` have the details.
 
-## How the environment is found
+## How the worktree is found
 
-Without `-p` and `-e`, `kovra` finds the environment from the current directory: the environment whose worktree contains it. With nested worktrees, the deepest one wins. A folder reached through a symbolic link or junction is found too.
+Without `-p` and `-e`, `kovra` goes by the current directory: the worktree that contains it, or the main directory inside the repository itself. With nested folders, the deepest one wins. A folder reached through a symbolic link or junction is found too.
 
-A hidden environment can't be used this way: inside its worktree, `kovra` fails and names the environment. Show it again in the project settings, or name another environment with `-p` and `-e`.
+A hidden worktree can't be used this way: inside it, `kovra` fails and names it. Show it again in the project settings, or name another one with `-p` and `-e`.
 
-So `kovra status` in a worktree's folder shows that worktree's environment. When the current directory is in no environment, `kovra` says so and lists the projects.
+So `kovra status` in a worktree's folder shows the services of that worktree. When the current directory belongs to no project, `kovra` says so and lists the projects.
 
 ## Exit codes
 
@@ -67,7 +67,7 @@ So `kovra status` in a worktree's folder shows that worktree's environment. When
 |---|---|
 | `0` | Success |
 | `1` | Failure: a service crashed, a start was refused, or it is not running |
-| `2` | Usage error, or a project, environment or service was not found |
+| `2` | Usage error, or a project, worktree or service was not found |
 | `3` | Kovra is not running |
 | `4` | The wait timed out |
 

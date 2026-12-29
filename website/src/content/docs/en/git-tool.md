@@ -9,7 +9,7 @@ Kovra includes an IntelliJ IDEA–style Git tool, so you don't need to open a se
 
 ## Capabilities
 
-- **Partial commits**: Commit only selected changes within a file.
+- **Partial commits**: Commit only selected changes within a file. The bar to the left of a change means it will be committed; click it to leave the change out.
 - **Branch graph & log**: Inspect commit history, branches, and tags.
 - **Diff & three-way merge**: Compare versions and resolve merge conflicts.
 - **Interactive rebase**: Reorder, squash, or edit commits.
@@ -18,8 +18,8 @@ Kovra includes an IntelliJ IDEA–style Git tool, so you don't need to open a se
 
 ## Opening Git
 
-- Press `Alt+0` to open the Git **Commit** tab.
-- Press `Alt+9` to open the Git **Log** tab.
+- Choose **Code changes** in the ⋯ menu of a service or a worktree.
+- Press `Alt+0` for **Changes** and `Alt+9` for **History**.
 - Open the command palette (`Ctrl+K`) and type `Git:` to access all Git commands, such as `Git: Branches…`, `Git: Push…`, `Git: Merge…`, and `Git: Rebase…`.
 
 ## Switching branches
@@ -28,7 +28,7 @@ Use the branch dropdown in the header to switch branches:
 
 - Branches already checked out in another directory appear grayed out and cannot be checked out again.
 - Selecting a remote branch automatically creates a local tracking branch with the same name.
-- If services are running in the environment, Kovra stops them first, completes the switch, and restarts them to match their previous state.
+- If services of this worktree are running, Kovra stops them first, completes the switch, and restarts them to match their previous state.
 
 ## Common Git shortcuts
 

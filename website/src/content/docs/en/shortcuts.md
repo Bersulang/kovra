@@ -1,6 +1,6 @@
 ---
 title: Keyboard Shortcuts
-description: All common keyboard shortcuts in Kovra, grouped by global, environments & services, terminal, and Git.
+description: All common keyboard shortcuts in Kovra, grouped by global, services, terminal, and Git.
 group: Guides
 order: 7
 ---
@@ -15,18 +15,20 @@ On macOS, `Ctrl` in these tables is `⌘` and `Alt` is `⌥`: `Ctrl+Shift+S` is 
 |---|---|
 | `Ctrl+K` | Open or close the command palette |
 | `Ctrl+,` | Open Settings |
-| `Ctrl+N` | Create a new environment |
+| `Ctrl+N` | New worktree; on the Processes page, add a project |
 | `Ctrl+B` | Toggle sidebar |
-| `Ctrl+1` … `Ctrl+9` | Focus environment 1 through 9; press again to show all |
+| `Ctrl+1` … `Ctrl+9` | Open the main directory (`Ctrl+1`) and the first eight worktrees |
 | `Esc` | Close the topmost menu or dialog |
 
-## Environments & Services
+## Services
+
+These act on the main directory or worktree that is open.
 
 | Shortcut | Action |
 |---|---|
-| `Ctrl+Shift+S` | Start all services in the selected environment |
-| `Ctrl+Shift+X` | Stop all services in the selected environment |
-| `Ctrl+Shift+R` | Restart all services in the selected environment |
+| `Ctrl+Shift+S` | Start all services |
+| `Ctrl+Shift+X` | Stop all services |
+| `Ctrl+Shift+R` | Restart all services |
 
 ## Terminal
 
@@ -41,8 +43,8 @@ On macOS, `Ctrl` in these tables is `⌘` and `Alt` is `⌥`: `Ctrl+Shift+S` is 
 
 | Shortcut | Action |
 |---|---|
-| `Alt+0` | Open the Git **Commit** tab |
-| `Alt+9` | Open the Git **Log** tab |
+| `Alt+0` | Open the Git **Changes** page |
+| `Alt+9` | Open the Git **History** page |
 | `Ctrl+T` | Update project |
 | `Ctrl+Shift+K` | Push |
 | ``Ctrl+Shift+` `` | Open branches popup |
@@ -51,8 +53,8 @@ On macOS, `Ctrl` in these tables is `⌘` and `Alt` is `⌥`: `Ctrl+Shift+S` is 
 | `Ctrl+D` | Show diff |
 | `Ctrl+Alt+Z` | Rollback changes in selected files |
 | `Ctrl+Alt+N` | Create new branch (in branches popup) |
-| `Ctrl+G` | Go to hash, branch, or tag (in Log) |
-| `Ctrl+C` | Copy selected commit hash (in Log) |
+| `Ctrl+G` | Go to hash, branch, or tag (in History) |
+| `Ctrl+C` | Copy selected commit hash (in History) |
 | `Ctrl+W` | Close current Git tab |
 | `Ctrl+S` | Save (in file editor) |
 | `F7` / `Shift+F7` | Next / previous change or conflict |

@@ -54,7 +54,8 @@ const apply = () => {
   bar.style.setProperty("--isl-o", String(p));
   bar.style.setProperty("--cap-o", String(1 - p));
   // the logo stays centred on the page while the sides differ in width; once it is an island it just sits between them
-  mark.style.transform = `translateX(${lerp((m.rightW - m.capW) / 2, 0, p)}px)`;
+  // (on a phone there is nothing on its left, and it stands there itself)
+  mark.style.transform = m.capW ? `translateX(${lerp((m.rightW - m.capW) / 2, 0, p)}px)` : "";
   word.style.width = `${lerp(m.wordW, 0, p)}px`;
   word.style.marginLeft = `${lerp(9, 0, p)}px`;
   word.style.opacity = String(clamp(1 - p * 1.6));
