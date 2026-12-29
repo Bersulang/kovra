@@ -5,7 +5,7 @@
 
 use crate::detect::{detect_services, subdirs};
 use crate::launchers;
-use crate::paths::{native_path, norm_path};
+use crate::paths::{dir_key, native_path};
 use serde::Serialize;
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
@@ -31,12 +31,22 @@ const MOST: usize = 9;
 /// A folder with more repositories than this is where somebody keeps everything, not one project.
 const TOGETHER: usize = 5;
 
+/// Which folder a path is, however it is written: on macOS `~/code` and `~/Code` are one folder, and `/var` is a link.
+fn folder(p: &Path) -> String {
+    #[cfg(unix)]
+    if let Ok(m) = std::fs::metadata(p) {
+        use std::os::unix::fs::MetadataExt;
+        return format!("{}:{}", m.dev(), m.ino());
+    }
+    dir_key(&p.to_string_lossy())
+}
+
 /// Where to look: the usual places under the home folder (and on the other drives), and next to the projects Kovra has.
 pub fn roots(home: &Path, known: &[String], drives: &[PathBuf]) -> Vec<PathBuf> {
     let mut out: Vec<PathBuf> = vec![];
     let mut seen = HashSet::new();
     let mut add = |p: PathBuf| {
-        if p.is_dir() && seen.insert(norm_path(&p.to_string_lossy())) {
+        if p.is_dir() && seen.insert(folder(&p)) {
             out.push(p);
         }
     };
@@ -75,18 +85,18 @@ fn name_of(p: &Path) -> String {
 
 /// The projects under `roots` that are not among `known`, the latest first. Stops looking at `until`.
 pub fn find(roots: &[PathBuf], known: &[String], windows: bool, until: Instant) -> Vec<Nearby> {
-    let known: HashSet<String> = known.iter().map(|k| norm_path(k)).collect();
+    let known: HashSet<String> = known.iter().map(|k| folder(Path::new(k))).collect();
     let is_repo = |d: &Path| d.join(".git").is_dir();
     let mut seen = HashSet::new();
     // (its name, its repositories, when it was worked on last)
     let mut groups: Vec<(String, Vec<PathBuf>, u64)> = vec![];
     let mut group = |name: String, repos: Vec<PathBuf>| {
-        let fresh: Vec<PathBuf> = repos.into_iter().filter(|r| { let n = norm_path(&r.to_string_lossy()); !known.contains(&n) && seen.insert(n) }).collect();
+        let fresh: Vec<PathBuf> = repos.into_iter().filter(|r| { let n = folder(r); !known.contains(&n) && seen.insert(n) }).collect();
         if let Some(last) = fresh.iter().map(|r| touched(r)).max() {
             groups.push((name, fresh, last));
         }
     };
-    let skip: HashSet<String> = roots.iter().map(|r| norm_path(&r.to_string_lossy())).collect();
+    let skip: HashSet<String> = roots.iter().map(|r| folder(r)).collect();
     'all: for root in roots {
         for (_, sub) in subdirs(root) {
             if Instant::now() > until {
@@ -96,11 +106,11 @@ pub fn find(roots: &[PathBuf], known: &[String], windows: bool, until: Instant) 
                 group(name_of(&sub), vec![sub]);
                 continue;
             }
-            if skip.contains(&norm_path(&sub.to_string_lossy())) {
+            if skip.contains(&folder(&sub)) {
                 continue;
             }
             let inside: Vec<PathBuf> = subdirs(&sub).into_iter().map(|(_, p)| p).filter(|p| is_repo(p)).collect();
-            let some_known = inside.iter().any(|p| known.contains(&norm_path(&p.to_string_lossy())));
+            let some_known = inside.iter().any(|p| known.contains(&folder(p)));
             if (2..=TOGETHER).contains(&inside.len()) && !some_known {
                 group(name_of(&sub), inside);
             } else {
