@@ -5,6 +5,19 @@ export const enChangelog = {
   "改进": "Improved",
   "修复": "Fixed",
 
+  // 2.0.0
+  "全新的窗口": "A new window",
+  "全新的窗口：左侧是项目，每个项目下面是「主目录」和「工作树」；每个服务一行，写着端口、运行了多久，并画出内存和 CPU 的走势": "A new window: projects on the left, each with its Main directory and Worktrees; one line per service with its port, how long it has been running, and its memory and CPU drawn over time",
+  "「工作树」一页列出每一个工作树里的服务，点一下就启动；Claude Code、Codex 建的工作树也会自动出现": "The Worktrees page lists the services of every worktree, one click starts them; worktrees made by Claude Code and Codex appear by themselves",
+  "「进程」一页：所有项目里正在跑的服务，每个一块，块越大占的内存或 CPU 越多，点开看曲线": "The Processes page: every running service of every project is a tile, larger the more memory or CPU it uses; click one for its curve",
+  "点一个服务就看到输出：请求、报错和警告可以分开看，报错能展开堆栈；旁边是终端，还能运行 package.json 里的脚本": "Click a service to see its output: requests, errors and warnings can be read separately, errors open to their stack; the terminal is next to it, and the scripts of package.json can be run",
+  "新版本自动在后台下载，下载好后左下角出现「重启更新」，点了才会安装": "New versions are downloaded in the background; “Restart to update” appears at the bottom left and installs only when you click it",
+  "端口只在一个地方设置，显示的就是服务真正在用的端口，不管它写在代码里还是由 Kovra 分配": "The port is set in one place, and what you see is the port the service really uses, whether it is written in the code or given by Kovra",
+  "端口写死在代码里的服务也能在工作树里启动；另一份正在运行时，会先问要不要停掉它": "Services with a fixed port in their code can be started in a worktree too; when the other copy is running, Kovra asks whether to stop it first",
+  "服务设置和项目设置重做：启动命令、端口、环境变量、要带上的本地文件，改完自动保存": "Service and project settings redone: start command, port, environment variables and the local files to take along, saved as you change them",
+  "不是 Kovra 启动的服务照常列在原来的位置，写明是谁启动的，可以停掉，或者换成由 Kovra 运行": "Services that Kovra did not start are listed in their usual place with the name of what started them; stop them, or let Kovra run them",
+  "Git 页面重新排版：左边选要提交的文件，右边是全部改动，点改动旁边的竖条就能把它留下不提交": "The Git page has a new layout: choose the files to commit on the left, read all changes on the right, and click the bar next to a change to leave it out",
+
   // 1.3.0
   "自动重启和请求去向": "Automatic restarts and where requests go",
   "配置文件变动时自动重启服务：在服务设置里打开，.env 等文件的内容真的变了才会重启": "Restart a service when its configuration files change: turn it on in the service's settings; it restarts only when the content of .env and the like really changed",
