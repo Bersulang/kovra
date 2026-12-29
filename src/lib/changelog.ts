@@ -29,6 +29,23 @@ export const SHOWN_RELEASES = 3;
 
 export const RELEASES: Release[] = [
   {
+    version: "2.0.0",
+    date: "2026-12-29",
+    title: "全新的窗口",
+    changes: [
+      { kind: "new", text: "全新的窗口：左侧是项目，每个项目下面是「主目录」和「工作树」；每个服务一行，写着端口、运行了多久，并画出内存和 CPU 的走势" },
+      { kind: "new", text: "「工作树」一页列出每一个工作树里的服务，点一下就启动；Claude Code、Codex 建的工作树也会自动出现" },
+      { kind: "new", text: "「进程」一页：所有项目里正在跑的服务，每个一块，块越大占的内存或 CPU 越多，点开看曲线" },
+      { kind: "new", text: "点一个服务就看到输出：请求、报错和警告可以分开看，报错能展开堆栈；旁边是终端，还能运行 package.json 里的脚本" },
+      { kind: "new", text: "新版本自动在后台下载，下载好后左下角出现「重启更新」，点了才会安装" },
+      { kind: "improved", text: "端口只在一个地方设置，显示的就是服务真正在用的端口，不管它写在代码里还是由 Kovra 分配" },
+      { kind: "improved", text: "端口写死在代码里的服务也能在工作树里启动；另一份正在运行时，会先问要不要停掉它" },
+      { kind: "improved", text: "服务设置和项目设置重做：启动命令、端口、环境变量、要带上的本地文件，改完自动保存" },
+      { kind: "improved", text: "不是 Kovra 启动的服务照常列在原来的位置，写明是谁启动的，可以停掉，或者换成由 Kovra 运行" },
+      { kind: "improved", text: "Git 页面重新排版：左边选要提交的文件，右边是全部改动，点改动旁边的竖条就能把它留下不提交" },
+    ],
+  },
+  {
     version: "1.3.0",
     date: "2026-12-25",
     title: "自动重启和请求去向",
