@@ -243,7 +243,7 @@ export function MissingFilesDialog({ ask }: { ask: MissingAsk }) {
       <div className="space-y-3 px-5 py-4">
         <div className="flex items-start gap-2 rounded-xl border border-[var(--warn-bd)] bg-[var(--warn-bg)] px-3.5 py-3 text-[13px] text-warn">
           <TriangleAlert size={16} className="mt-0.5 shrink-0" />
-          <div className="leading-5">{tr("环境 {b} 的工作树缺少主目录里的 {total} 个本地配置文件（被 git 忽略，不会自动带入），直接启动可能失败。", { b: <b className="font-mono">{env?.name ?? ask.env}</b>, total })}</div>
+          <div className="leading-5">{tr("工作树 {b} 缺少主目录里的 {total} 个本地配置文件（被 git 忽略，不会自动带入），直接启动可能失败。", { b: <b className="font-mono">{env?.name ?? ask.env}</b>, total })}</div>
         </div>
         <ul className="m-0 list-none space-y-2 p-0" data-testid="missing-list">
           {ask.items.map((i) => (

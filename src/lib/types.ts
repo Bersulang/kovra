@@ -165,7 +165,14 @@ export interface ServiceInfo extends ServiceRuntime {
   category: LauncherCategory | null;
   branch: string | null;
   worktree: string;
+  /** the port it answers on, or will (ports.ts): what the program does wins over what Kovra planned */
   port: number | null;
+  /** the planned port where it differs (only for ports.ts) */
+  planned_port?: number;
+  /** another port was chosen while it runs: used from the next start */
+  next_port?: number;
+  /** the port this run was given and did not take */
+  asked_port?: number;
   port_source: PortSource;
   url: string | null;
   wait_for: string[];
@@ -230,13 +237,6 @@ export interface OutboundLink {
   hardcoded: HardcodedTarget | null;
 }
 
-export interface SingleOmitted {
-  /** repo/service */
-  service: string;
-  single: SingleReason;
-  single_basis: string | null;
-}
-
 export interface MemberInfo {
   repo: string;
   /** worktree assigned to the environment; null = the repository is not in this environment */
@@ -244,8 +244,6 @@ export interface MemberInfo {
   branch: string | null;
   /** its worktree was deleted, but files in this folder could not be removed; deleting the environment again tries once more */
   leftover?: string | null;
-  /** single-instance services of this worktree: they only run in the main environment and are not listed here */
-  single_omitted: SingleOmitted[];
   /** Kovra is switching the branch of this directory right now */
   switching: boolean;
 }
@@ -550,6 +548,44 @@ export interface CommandChoice {
   def: ServiceDef;
 }
 
+/** A project on this computer that is not in Kovra yet (src-tauri/src/nearby.rs). */
+export interface Nearby {
+  name: string;
+  /** its repositories */
+  paths: string[];
+  /** what it is made with ("Vite", "Python") */
+  kinds: string[];
+  services: number;
+  /** what each of them is called */
+  parts: string[];
+  touched_ms: number;
+}
+
+/** Something that is done once: tests, a build, a migration (src-tauri/src/tasks.rs). */
+export interface TaskDef {
+  /** `<repo>:<name>` */
+  id: string;
+  repo: string;
+  name: string;
+  cmd: string;
+  cwd: string;
+  /** the file it was read from; "" = what everybody uses in this language */
+  from: string;
+}
+export interface TaskStatus {
+  key: string;
+  project_id: string;
+  env: string;
+  id: string;
+  name: string;
+  cmd: string;
+  state: "running" | "done" | "failed" | "stopped";
+  exit_code: number | null;
+  started_at_ms: number;
+  ended_at_ms: number | null;
+  from_seq: number;
+}
+
 export interface RepoInspection {
   name: string;
   path: string;
@@ -577,7 +613,7 @@ export interface ServiceOptions {
 export interface RepoChoice {
   repo: string;
   selectable: boolean;
-  /** "只能运行一份：<basis>" when every service of the repository is single-instance (it can be ticked, but its services do not run in the new environment) */
+  /** "只能运行一份：<basis>" when every service of the repository is single-instance (it can be ticked, but its services run in one place at a time) */
   reason: string | null;
   single: SingleReason | null;
   basis: string | null;
@@ -1317,6 +1353,7 @@ export interface GitTagOutcome {
 
 export interface EventMap {
   "git-changed": { path: string };
+  "task-status": TaskStatus;
   "git-progress": { op_id: string; line: string };
   "term-output": TermOutputEvent;
   "term-exit": TermExitEvent;

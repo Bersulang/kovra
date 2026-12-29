@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Test fixture for the e2e run (scripts/e2e.mjs) and the Rust smoke test (src-tauri/tests/smoke.rs): generates three git
+// Test fixture for the Rust smoke test (src-tauri/tests/smoke.rs): generates three git
 // repositories (frontend, backend, auth) whose "services" are small node programs, arranged to cover the Kovra model:
 //
 //   frontend  (vite style)   main dir on `main`, worktrees: frontend_682 (feature/682-login),
@@ -7,11 +7,11 @@
 //   backend   (node server)  main dir on `main`, worktree backend_682 (feature/682-login);
 //                            reads IMAGE_API_PORT (default 8001)
 //   auth      (fixed port)   main dir on `main`, worktree auth_682 (feature/682-login);
-//                            the port is written into the program, so it can only run once
+//                            the port is written into the program, so one copy runs at a time
 //
 // That gives: environment `682-login` with its own frontend and backend (the frontend forwards to
 // the environment's own backend), environment `pay-page` with its own frontend and the main
-// environment's backend, and auth borrowed everywhere ("只能运行一份").
+// environment's backend, and auth with the same port everywhere.
 //
 // The frontend lists a local dependency (`vite` as a folder inside the repository), so that
 // the pre-start installation has something to do without touching the network; the frontend also has a

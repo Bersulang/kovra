@@ -10,13 +10,6 @@ export const SERVICE_STATUS_LABEL: Record<ServiceStatus, string> = labels({
   external: "外部运行中",
 });
 
-export const ENV_STATUS_LABEL: Record<EnvStatus, string> = labels({
-  stopped: "全部停止§状态",
-  partial: "部分运行",
-  running: "全部运行",
-  crashed: "有异常",
-});
-
 export const isActive = (s: ServiceStatus) => s === "starting" || s === "running";
 
 /** Same rule as the Rust side (`aggregate_status`). Only the environment's own services count. */
@@ -33,14 +26,14 @@ export function serviceLabel(s: ServiceInfo, all: ServiceInfo[]): string {
   return displayName(s, all);
 }
 
-export const SINGLE_LABEL = () => t("共用主环境");
+export const SINGLE_LABEL = () => t("一次只能跑一份");
 
-/** The three parts of the explanation shown wherever the "共用主环境" tag appears. */
+/** The three parts of the explanation shown wherever the "只有主目录里那一份" tag appears. */
 export function singleExplain(r: SingleReason, basis?: string | null): { basis: string; consequence: string; fix: string } {
   return {
-    basis: basis?.trim() || (r === "port_fixed" ? t("端口固定，无法从外部切换端口") : t("已设为「固定端口（单实例）」")),
-    consequence: t("所有环境共用主环境里的这一份，其他环境不会重复启动"),
-    fix: r === "port_fixed" ? t("可在启动命令里写 {{port}}，或在项目配置文件中指定 port_env 以支持多环境并行") : t("在服务设置里改为「自动分配端口」即可支持多环境并行"),
+    basis: basis?.trim() || (r === "port_fixed" ? t("端口固定，无法从外部切换端口") : t("端口由程序自己决定")),
+    consequence: t("几个目录里的都用这个端口，一次只能跑一份"),
+    fix: r === "port_fixed" ? t("可在启动命令里写 {{port}}，或在项目配置文件中指定 port_env 以支持多个工作树并行") : t("在服务设置里填一个端口，工作树就能同时运行"),
   };
 }
 

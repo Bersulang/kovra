@@ -34,19 +34,31 @@ interface Prefs {
   listWidth: number;
   /** syntax highlighting of the viewers (Settings → Git) */
   syntax: boolean;
+  /** long lines go on in the next line */
+  wrap: boolean;
+  /** the words that changed inside a line are marked */
+  words: boolean;
+  /** everything of the file, not only around the changes */
+  whole: boolean;
+  /** lines that only bring something in are left out */
+  noImports: boolean;
 }
 
-const DEFAULT_PREFS: Prefs = { flat: false, diffMode: "side", ignoreWs: false, showIgnored: false, listWidth: 340, syntax: true };
+const DEFAULT_PREFS: Prefs = { flat: false, diffMode: "unified", ignoreWs: false, showIgnored: false, listWidth: 304, syntax: true, wrap: true, words: true, whole: false, noImports: false };
 
 function loadPrefs(): Prefs {
   try {
     const v = JSON.parse(ls()?.getItem(PREFS_KEY) ?? "{}");
     return {
       flat: typeof v.flat === "boolean" ? v.flat : DEFAULT_PREFS.flat,
-      diffMode: v.diffMode === "unified" ? "unified" : "side",
+      diffMode: v.diffMode === "side" ? "side" : "unified",
       ignoreWs: v.ignoreWs === true,
       showIgnored: v.showIgnored === true,
       syntax: v.syntax !== false,
+      wrap: v.wrap !== false,
+      words: v.words !== false,
+      whole: v.whole === true,
+      noImports: v.noImports === true,
       listWidth: typeof v.listWidth === "number" ? Math.min(640, Math.max(260, v.listWidth)) : DEFAULT_PREFS.listWidth,
     };
   } catch {
@@ -257,9 +269,9 @@ export const useGitUi = create<GitUi>((set, get) => ({
   focusMessage: () => set((s) => ({ focusTick: s.focusTick + 1 })),
   setPrefs(p) {
     set(p);
-    const { flat, diffMode, ignoreWs, showIgnored, listWidth, syntax } = get();
+    const { flat, diffMode, ignoreWs, showIgnored, listWidth, syntax, wrap, words, whole, noImports } = get();
     try {
-      ls()?.setItem(PREFS_KEY, JSON.stringify({ flat, diffMode, ignoreWs, showIgnored, listWidth, syntax }));
+      ls()?.setItem(PREFS_KEY, JSON.stringify({ flat, diffMode, ignoreWs, showIgnored, listWidth, syntax, wrap, words, whole, noImports }));
     } catch {
       /* not remembered */
     }

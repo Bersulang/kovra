@@ -53,7 +53,7 @@ export function LocalChangesBar({ path, status }: { path: string; status: GitSta
       ? t("本地更改收在储藏“{message}”（{hash}）里，{op}结束后可以恢复", { message: here!.message, hash: here!.sha.slice(0, 7), op: opName(op) })
       : t("本地更改没有放回工作区，它们在储藏“{message}”（{hash}）里", { message: here!.message, hash: here!.sha.slice(0, 7) });
   return (
-    <div role="status" data-testid="git-kept-bar" data-sha={here?.sha} className="flex min-h-[34px] shrink-0 flex-wrap items-center gap-x-3 gap-y-1 border-b border-line bg-panel2 px-5 py-1 text-[13px] max-[1000px]:px-4">
+    <div role="status" data-testid="git-kept-bar" data-sha={here?.sha} className="flex min-h-[34px] shrink-0 flex-wrap items-center gap-x-3 gap-y-1 mx-5 mb-1 rounded-lg bg-panel2 px-3 py-1 text-[13px] max-[1000px]:px-4">
       <Archive size={14} className="shrink-0 text-muted" aria-hidden />
       <span className="min-w-0 flex-1 [overflow-wrap:anywhere]">{text}</span>
       {here && !op && pid && (
@@ -106,7 +106,7 @@ export function GitStateBar({ path, status }: { path: string; status: GitStatus 
   if (!op && !conflicts) return null;
   if (!op)
     return (
-      <div role="status" aria-live="polite" data-testid="git-state-bar" data-op="stash" data-conflicts={conflicts} className="flex min-h-[38px] shrink-0 flex-wrap items-center gap-x-3 gap-y-1 border-b border-[var(--err-bd)] bg-[var(--err-bg)] px-5 py-1.5 text-[13px] text-err max-[1000px]:px-4">
+      <div role="status" aria-live="polite" data-testid="git-state-bar" data-op="stash" data-conflicts={conflicts} className="flex min-h-[38px] shrink-0 flex-wrap items-center gap-x-3 gap-y-1 mx-5 mb-1 rounded-lg bg-[var(--err-bg)] px-3 py-1.5 text-[13px] text-err max-[1000px]:px-4">
         <Layers size={15} className="shrink-0" aria-hidden />
         <span className="min-w-0 flex-1  [overflow-wrap:anywhere]" data-testid="git-state-text">
           {stashConflictText(conflicts)}
@@ -148,7 +148,7 @@ export function GitStateBar({ path, status }: { path: string; status: GitStatus 
       data-op={op}
       data-stop={stop?.kind}
       data-conflicts={conflicts}
-      className={`flex min-h-[38px] shrink-0 flex-wrap items-center gap-x-3 gap-y-1 border-b px-5 py-1.5 text-[13px] max-[1000px]:px-4 ${conflicts ? "border-[var(--err-bd)] bg-[var(--err-bg)] text-err" : "border-[var(--warn-bd)] bg-[var(--warn-bg)] text-warn"}`}
+      className={`flex min-h-[38px] shrink-0 flex-wrap items-center gap-x-3 gap-y-1 mx-5 mb-1 rounded-lg px-3 py-1.5 text-[13px] ${conflicts ? "bg-[var(--err-bg)] text-err" : "bg-[var(--warn-bg)] text-warn"}`}
     >
       <Icon size={15} className="shrink-0" aria-hidden />
       <span className="min-w-0 flex-1  [overflow-wrap:anywhere]" data-testid="git-state-text">

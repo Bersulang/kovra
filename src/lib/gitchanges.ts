@@ -4,11 +4,12 @@
 import type { GitStatusEntry } from "./types";
 import { labels, t } from "./i18n.ts";
 
-export type Group = "changes" | "untracked" | "ignored";
+export type Group = "changes" | "untracked" | "held" | "ignored";
 
 export const GROUPS: { id: Group; label: string }[] = [
-  { id: "changes", get label() { return t("更改"); } },
+  { id: "changes", get label() { return t("这次提交"); } },
   { id: "untracked", get label() { return t("未跟踪的文件"); } },
+  { id: "held", get label() { return t("先不提交"); } },
   { id: "ignored", get label() { return t("已忽略的文件"); } },
 ];
 
@@ -103,10 +104,10 @@ function allFiles(n: Node): GitStatusEntry[] {
  * The rows of the list: a row per group, then (per group) the directories and files, or a flat list. A directory that only holds one
  * directory is joined with it (`src/views/order`). `collapsed` holds the keys of the rows that are folded.
  */
-export function buildList(entries: GitStatusEntry[], opts: { flat: boolean; collapsed: ReadonlySet<string> }): ListRow[] {
+export function buildList(entries: GitStatusEntry[], opts: { flat: boolean; collapsed: ReadonlySet<string>; held?: ReadonlySet<string> }): ListRow[] {
   const rows: ListRow[] = [];
   for (const g of GROUPS) {
-    const files = entries.filter((e) => groupOf(e) === g.id);
+    const files = entries.filter((e) => (e.kind !== "conflicted" && opts.held?.has(e.path) ? "held" : groupOf(e)) === g.id);
     if (!files.length) continue;
     const key = `g:${g.id}`;
     const collapsed = opts.collapsed.has(key);

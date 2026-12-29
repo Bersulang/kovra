@@ -720,7 +720,7 @@ export function GitGraphView({ repo, path, head: statusHead }: { repo: string; p
       >
         {/* toolbar */}
         <div className="flex shrink-0 items-center gap-2 border-b border-line bg-panel2 px-4 py-2 max-[1000px]:gap-1.5 max-[1000px]:px-3" data-testid="gg-toolbar">
-          <div role="radiogroup" aria-label={t("范围")} className="inline-flex shrink-0 rounded-lg bg-[var(--idle-bg)] p-0.5">
+          <div role="radiogroup" aria-label={t("范围")} data-glide="card" className="inline-flex shrink-0 rounded-lg bg-[var(--idle-bg)] p-0.5">
             {(["all", "head"] as const).map((v) => {
               const on = v === "all" ? scopeAll : scopeHead;
               return (
@@ -732,7 +732,8 @@ export function GitGraphView({ repo, path, head: statusHead }: { repo: string; p
                   data-testid={`gg-scope-${v}`}
                   data-tip={v === "all" ? t("所有本地分支、远程分支和标签") : t("只看当前签出位置（HEAD）能到达的提交")}
                   onClick={() => setFilter({ ...filter, branches: v === "all" ? [] : ["HEAD"] })}
-                  className={`h-6 rounded-md px-2.5 text-[12px] transition-colors max-[1000px]:px-2 ${on ? "bg-panel  shadow-sm" : "text-muted hover:text-fg"}`}
+                  data-on={on || undefined}
+                  className={`gi h-6 rounded-md px-2.5 text-[12px] max-[1000px]:px-2 ${on ? "text-fg" : "text-muted hover:text-fg"}`}
                 >
                   {v === "all" ? t("所有分支") : t("当前分支")}
                 </button>

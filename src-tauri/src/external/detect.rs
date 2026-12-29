@@ -424,6 +424,15 @@ pub fn detect(input: &ScanInput) -> Detection {
         // misattributed to Project A when both share a common port (e.g. 3000/5173/8000).
         let project = own_dir.map(|d| d.0).or_else(|| hits.first().map(|h| h.0));
         let Some(project) = project else { continue };
+        // copies of a service whose port cannot be changed share it: the process is the one of the directory it runs in
+        let place = own_dir.filter(|d| d.0 == project).map(|(pi, di)| input.projects[pi].dirs[di].worktree.as_deref());
+        let here = |s: &SvcCtx| place.is_some_and(|w| w.map_or(s.env == "main", |w| s.env_name == w));
+        let same = |a: &SvcCtx, b: &SvcCtx| a.service == b.service && a.port == b.port;
+        let all = hits.clone();
+        hits.retain(|(pi, s)| {
+            let copies: Vec<&SvcCtx> = all.iter().filter(|(p, o)| p == pi && same(o, s)).map(|(_, o)| *o).collect();
+            copies.len() < 2 || copies.iter().find(|o| here(o)).or(copies.iter().find(|o| o.env == "main")).unwrap_or(&copies[0]).key == s.key
+        });
         let services: Vec<ExtService> = hits
             .iter()
             .filter(|(pi, _)| *pi == project)
@@ -560,7 +569,7 @@ mod tests {
                 DirCtx { repo: "web".into(), path: r"C:\code\web_682".into(), worktree: Some("682".into()) },
             ],
             services: vec![
-                SvcCtx { key: "demo::main::api/api".into(), env: "main".into(), env_name: "主环境".into(), repo: "api".into(), service: "api/api".into(), port: 8001 },
+                SvcCtx { key: "demo::main::api/api".into(), env: "main".into(), env_name: "主目录".into(), repo: "api".into(), service: "api/api".into(), port: 8001 },
                 SvcCtx { key: "demo::682::web/dev".into(), env: "682".into(), env_name: "682".into(), repo: "web".into(), service: "web/dev".into(), port: 5183 },
             ],
         }
@@ -583,6 +592,25 @@ mod tests {
     /// explorer, a VS Code with a terminal shell, and the table every test starts from.
     fn base() -> Vec<ProcRec> {
         vec![p(ME, 1, "kovra.exe", 9000), p(1, 0, "explorer.exe", 9999), p(10, 1, "Code.exe", 8000), p(11, 10, "Code.exe", 7900), p(12, 11, "pwsh.exe", 7800)]
+    }
+
+    #[test]
+    fn copies_that_share_a_port_are_told_apart_by_the_directory() {
+        let mut pr = proj();
+        pr.services.push(SvcCtx { key: "demo::main::web/dev".into(), env: "main".into(), env_name: "主目录".into(), repo: "web".into(), service: "web/dev".into(), port: 5183 });
+        let of = |cwd: Option<&str>| {
+            let mut t = base();
+            t.push(match cwd {
+                Some(c) => with(p(20, 12, "node.exe", 500), c, "node server.js"),
+                None => p(20, 12, "node.exe", 500),
+            });
+            let listeners = [Listen { pid: 20, port: 5183 }];
+            let d = detect(&ScanInput { procs: &t, listeners: &listeners, projects: std::slice::from_ref(&pr), own_roots: &[ME], my_session: Some(1), origins: &HashMap::new() });
+            d.items[0].services.iter().map(|s| s.key.clone()).collect::<Vec<_>>()
+        };
+        assert_eq!(of(Some(r"C:\code\web")), ["demo::main::web/dev"]);
+        assert_eq!(of(Some(r"C:\code\web_682")), ["demo::682::web/dev"]);
+        assert_eq!(of(None), ["demo::main::web/dev"], "nothing says where it runs");
     }
 
     #[test]

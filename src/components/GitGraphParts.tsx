@@ -77,7 +77,7 @@ export function Pill({ pill, color }: { pill: RefPill; color: number }) {
       {pill.kind === "tag" && <Tag size={10} className="shrink-0" aria-hidden />}
       <span className="gpill-label">{pill.label}</span>
       {envs.length > 0 && (
-        <span className="gpill-env" data-tip={t("环境 {p0} 的工作树在这个分支上", { p0: envs.join(sep()) })} data-testid="gg-env">
+        <span className="gpill-env" data-tip={t("工作树 {p0} 在这个分支上", { p0: envs.join(sep()) })} data-testid="gg-env">
           <Layers size={9} className="shrink-0" aria-hidden />
           <span className="min-w-0 truncate">{envText(envs)}</span>
         </span>

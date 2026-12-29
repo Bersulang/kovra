@@ -13,7 +13,7 @@ import { contextProps, useMenu } from "./Menu";
 import type { MenuItem } from "./Menu";
 import { sep, t, tr } from "../lib/i18n";
 
-const HEADER = "flex min-h-[56px] shrink-0 flex-nowrap items-center gap-3 border-b border-line bg-panel px-5 py-2.5 max-[1000px]:px-4";
+const HEADER = "flex min-h-16 shrink-0 flex-nowrap items-center gap-3 bg-panel pl-6 pr-5 pb-1 pt-2 max-[1000px]:px-4";
 
 const TAG = { port: "bg-[var(--warn-bg)] text-warn", ghost: "bg-[var(--err-bg)] text-err", mute: "border border-line2 text-faint" } as const;
 
@@ -95,10 +95,10 @@ export function ExternalPage() {
   };
 
   return (
-    <section aria-label={t("外部进程")} data-testid="external-page" className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-panel">
+    <section aria-label={t("外部进程")} data-testid="external-page" className="page-in flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-panel">
       <header className={HEADER}>
-        <h1 className="m-0 shrink-0 text-[15px] font-semibold">{t("外部进程")}</h1>
-        <span className="chip min-w-0 truncate max-[1000px]:hidden">{t("不是 Kovra 启动、但和这个项目有关的进程")}</span>
+        <h1 className="m-0 shrink-0 text-[20px] font-semibold leading-7 tracking-[-0.015em]">{t("外部进程")}</h1>
+        <span className="min-w-0 truncate pt-1 text-[12px] text-faint max-[1000px]:hidden">{t("不是 Kovra 启动、但和这个项目有关的进程")}</span>
         <span className="min-w-0 flex-1" />
         <Button
           variant="icon"
@@ -117,22 +117,23 @@ export function ExternalPage() {
           <Button className="!h-[30px] shrink-0 !text-err" data-testid="kill-ghosts" onClick={() => setExtBatch(ghosts)}>{tr("结束所有幽灵进程 ({ghostsCount})", { ghostsCount: ghosts.length })}</Button>
         )}
       </header>
-      <div className="flex min-h-0 flex-1 flex-col gap-3.5 overflow-y-auto px-6 py-[18px] max-[1000px]:px-4">
+      <div className="flex min-h-0 flex-1 flex-col gap-3.5 overflow-y-auto px-6 pb-5 pt-1 max-[1000px]:px-4">
         <div className="flex flex-wrap items-center gap-2">
-          <label className="flex h-[30px] w-[260px] max-w-full items-center gap-2 rounded-md border border-line2 bg-panel px-2.5 text-faint focus-within:border-pine">
+          <label className="flex h-8 w-[260px] max-w-full items-center gap-2 rounded-lg border border-transparent bg-hover px-2.5 text-faint transition-colors hover:bg-sel focus-within:border-line2 focus-within:bg-panel">
             <Search size={14} className="shrink-0" />
             <input value={query} onChange={(e) => setQuery(e.target.value)} placeholder={t("端口、PID、名称或命令")} aria-label={t("搜索外部进程")} data-testid="ext-search" className="min-w-0 flex-1 border-0 bg-transparent text-[13px] text-fg outline-none placeholder:text-faint focus-visible:outline-none" />
           </label>
-          <div role="radiogroup" aria-label={t("筛选")} className="flex overflow-hidden rounded-md border border-line2 bg-panel" data-testid="ext-filters">
-            {EXT_FILTERS.map((f, i) => (
+          <div role="radiogroup" aria-label={t("筛选")} data-glide="pill" className="flex gap-0.5" data-testid="ext-filters">
+            {EXT_FILTERS.map((f) => (
               <button
                 key={f.id}
                 type="button"
                 role="radio"
                 aria-checked={filter === f.id}
+                data-on={filter === f.id || undefined}
                 data-filter={f.id}
                 onClick={() => setFilter(f.id)}
-                className={`h-[28px] px-[11px] text-[13px] ${i ? "border-l border-line2" : ""} ${filter === f.id ? "bg-sel text-fg" : "text-muted hover:bg-hover"}`}
+                className={`gi h-8 rounded-lg px-3 text-[13px] ${filter === f.id ? "text-fg" : "text-muted hover:bg-hover hover:text-fg"}`}
               >
                 {f.label} <span className="text-faint">{counts[f.id]}</span>
               </button>
@@ -149,8 +150,8 @@ export function ExternalPage() {
           )}
         </div>
 
-        <div ref={list} role="list" aria-label={t("外部进程")} data-testid="ext-list" className="shrink-0 overflow-hidden rounded-lg border border-line bg-panel">
-          <div className="ext-grid h-8 border-b border-line px-3.5 text-[12px] text-faint">
+        <div ref={list} role="list" aria-label={t("外部进程")} data-testid="ext-list" className="shrink-0 overflow-hidden bg-panel">
+          <div className="ext-grid h-8 px-3.5 text-[12px] text-faint">
             <input type="checkbox" aria-label={t("全选")} checked={allPicked} onChange={() => setPicked(allPicked ? new Set() : new Set(shown.map(extKey)))} />
             <span>{t("进程")}</span>
             <span className="ext-dir">{t("目录")}</span>
@@ -180,7 +181,7 @@ export function ExternalPage() {
                   if (e.target === e.currentTarget && e.key === "Enter") setOpen((o) => toggle(o, k));
                   else contextProps(menu.open, () => procMenu(p)).onKeyDown(e);
                 }}
-                className="ext-grid cursor-pointer border-t border-line px-3.5 py-2.5 outline-none first-of-type:border-t-0 hover:bg-hover focus-visible:bg-hover"
+                className="ext-grid cursor-pointer rounded-lg px-3.5 py-3 outline-none transition-colors duration-[var(--dur-1)] hover:bg-hover focus-visible:bg-hover"
               >
                 <input type="checkbox" aria-label={t("选择 {name} {pid}", { name: p.name, pid: p.pid })} checked={picked.has(k)} onClick={(e) => e.stopPropagation()} onChange={() => setPicked((s) => toggle(s, k))} />
                 <div className="min-w-0">

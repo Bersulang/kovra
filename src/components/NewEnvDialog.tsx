@@ -11,7 +11,7 @@ import { branchOptions, FieldError, InfoTip, Modal, Select, TextInput } from "./
 import { sentences, sep, t } from "../lib/i18n";
 
 /**
- * 新建环境: a name, which repositories get their own worktree (the rest are not in the
+ * 新建工作树: a name, which repositories get their own worktree (the rest are not in the
  * environment), and the base branch of each. Creates worktrees and branches, copies local files.
  */
 export function NewEnvDialog() {
@@ -80,7 +80,7 @@ export function NewEnvDialog() {
       await refresh();
       useStore.getState().setEnvFilter(id);
       selectEnv(id);
-      notify(t("已新建环境“{p0}”", { p0: name.trim() }));
+      notify(t("已新建工作树“{p0}”", { p0: name.trim() }));
       for (const w of warnings) notify(w, "error");
       setNewEnv(false);
     } catch (e) {
@@ -92,7 +92,7 @@ export function NewEnvDialog() {
 
   return (
     <Modal
-      title={t("新建环境")}
+      title={t("新建工作树")}
       width={660}
       onClose={close}
       footer={
@@ -110,7 +110,7 @@ export function NewEnvDialog() {
       <div className="space-y-4 px-5 py-4">
         <div>
           <label htmlFor="env-name" className="mb-1.5 block text-[13px] ">
-            {t("环境名")}
+            {t("工作树名")}
           </label>
           <TextInput id="env-name" autoFocus placeholder={t("例如 feat-login")} value={name} invalid={tried && !!nameError} onChange={(e) => setName(e.target.value)} />
           {tried && <FieldError>{nameError}</FieldError>}
@@ -118,8 +118,8 @@ export function NewEnvDialog() {
 
         <div>
           <div className="mb-1.5 flex items-baseline justify-between">
-            <span className="text-[13px] ">{single ? t("基于哪个分支创建") : t("这个环境要改哪些仓库")}</span>
-            {!single && <span className="inline-flex items-center gap-1 text-[12px] text-muted">{t("没勾选的不在这个环境里")} <InfoTip text={t("只为勾选的仓库建工作树；没勾选的不在这个环境里，也不会启动。")} /></span>}
+            <span className="text-[13px] ">{single ? t("基于哪个分支创建") : t("这个工作树要改哪些仓库")}</span>
+            {!single && <span className="inline-flex items-center gap-1 text-[12px] text-muted">{t("没勾选的不在这个工作树里")} <InfoTip text={t("只为勾选的仓库各拉一份；没勾选的继续用主目录里的，也不会另外启动。")} /></span>}
           </div>
           {!form && !error && <div className="rounded-xl border border-line px-3.5 py-3 text-[13px] text-muted">{t("正在读取仓库…")}</div>}
           {form && (
@@ -141,12 +141,12 @@ export function NewEnvDialog() {
                       {r.reason && on && (
                         <div data-testid="single-reason" className="flex items-center gap-1 text-[12px] text-warn">
                           <span className="min-w-0" title={r.reason}>
-                            {t("它的服务当前为固定端口，所有环境共用主环境这一份，不会在这个环境里运行（工作树可以改代码）")}
+                            {t("它的端口是固定的，和主目录的一次只能跑一份")}
                           </span>
                           {r.single && <InfoTip text={sentences([r.reason, singleExplain(r.single, r.basis).fix])} />}
                         </div>
                       )}
-                      {!on && <div className="text-[12px] text-muted">{t("不在这个环境里")}</div>}
+                      {!on && <div className="text-[12px] text-muted">{t("不在这个工作树里")}</div>}
                     </div>
                     {on && (
                       <div className="flex shrink-0 items-center gap-2">
@@ -191,7 +191,7 @@ export function NewEnvDialog() {
               })}
             </ul>
             <p className="m-0 mt-1.5 flex items-center gap-1.5 text-muted">
-              <span className="min-w-0 truncate">{absentNames.length > 0 ? t("不在这个环境里：{p0}", { p0: absentNames.join(sep()) }) : t("每个仓库都建自己的工作树")}</span>
+              <span className="min-w-0 truncate">{absentNames.length > 0 ? t("不在这个工作树里：{p0}", { p0: absentNames.join(sep()) }) : t("每个仓库都建自己的工作树")}</span>
               
             </p>
           </div>

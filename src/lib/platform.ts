@@ -16,7 +16,6 @@ export const isMac = platformInfo().isMac;
 export type Glass = "vibrancy" | "sim" | "none";
 
 let glass: Glass = "none";
-export const glassKind = () => glass;
 
 /** Set the attributes synchronously (before the first paint), then ask the window what glass it really has. */
 export function initPlatform() {

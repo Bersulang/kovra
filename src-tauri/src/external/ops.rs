@@ -67,6 +67,11 @@ pub struct TakeOverResult {
     pub ended: Vec<KillItem>,
 }
 
+/// Does this process stand in the way of `short` on `port`? Also when it is another copy of the service (one with a port of its own cannot be).
+fn holds(p: &ExternalProc, short: &str, port: Option<u16>) -> bool {
+    p.services.iter().any(|s| s.service == short && Some(s.port) == port)
+}
+
 impl Supervisor {
     /// The processes that are Kovra's own: it, the shells of its terminals (everything below them is theirs), and whatever is in
     /// a terminal's job although the process tree has lost it (Git Bash: a script runs in a new process whose parent has ended).
@@ -215,11 +220,17 @@ impl Supervisor {
         let items = self.scan_with(Some(ctx_from_plan(project, plan))).await?;
         let mut out = vec![];
         for (key, short, port) in wanted {
-            if let Some(p) = items.iter().find(|p| p.project_id == project.id && p.services.iter().any(|s| s.key == key)) {
+            if let Some(p) = items.iter().find(|p| p.project_id == project.id && holds(p, &short, Some(port))) {
                 out.push(ExternalBlock { key, service: short, port, process: p.clone() });
             }
         }
         Ok(out)
+    }
+
+    /// Does Kovra run the same service from another directory, on the port that both have?
+    fn other_copy_runs(&self, plan: &ProjectPlan, key: &str) -> bool {
+        let Some((_, s)) = plan.owner_of(key) else { return false };
+        s.single.is_some() && plan.envs.iter().flat_map(|e| &e.services).any(|o| o.key != s.key && o.short() == s.short() && o.port == s.port && self.key_is_active(&o.key))
     }
 
     /// Wait for the ports to come free after their processes were ended. `Err` names who still holds one.
@@ -285,7 +296,7 @@ impl Supervisor {
     /// `ticket`: see [`Self::start_service_since`].
     pub(crate) async fn start_env_since(&self, project_id: &str, env: &str, force: bool, choice: Option<ExternalChoice>, ticket: u64) -> Result<StartEnvResult, String> {
         let (project, _s, plan) = self.plan(project_id).await?;
-        let e = plan.find_env(env).ok_or_else(|| trf!("环境 {env} 不存在", "Environment {env} does not exist"))?;
+        let e = plan.find_env(env).ok_or_else(|| trf!("工作树 {env} 不存在", "Worktree {env} does not exist"))?;
         let conflicts = self.find_conflicts(project_id, e);
         let mut roots: Vec<String> = vec![];
         for s in &e.services {
@@ -293,7 +304,12 @@ impl Supervisor {
                 roots.push(s.key.clone());
             }
         }
-        let blocks = self.external_blocks(&project, &plan, &roots).await?;
+        // (of a service whose port cannot be changed one copy runs: another one that does is left alone, and is used from here too)
+        roots.retain(|k| !self.other_copy_runs(&plan, k));
+        let mut blocks = self.external_blocks(&project, &plan, &roots).await?;
+        let theirs: Vec<String> = blocks.iter().filter(|b| !b.process.services.iter().any(|s| s.key == b.key)).map(|b| b.key.clone()).collect();
+        roots.retain(|k| !theirs.contains(k));
+        blocks.retain(|b| !theirs.contains(&b.key));
         if (!conflicts.is_empty() && !force) || (!blocks.is_empty() && choice.is_none()) {
             return Ok(StartEnvResult { started: false, conflicts, external: blocks });
         }
@@ -330,7 +346,7 @@ impl Supervisor {
         let ticket = self.ticket();
         let (project, _s, plan) = self.plan(project_id).await?;
         let (key, port) = {
-            let e = plan.find_env(env).ok_or_else(|| trf!("环境 {env} 不存在", "Environment {env} does not exist"))?;
+            let e = plan.find_env(env).ok_or_else(|| trf!("工作树 {env} 不存在", "Worktree {env} does not exist"))?;
             let s = e.find_service(service).ok_or_else(|| trf!("服务 {service} 不存在", "Service {service} does not exist"))?;
             (s.key.clone(), s.port)
         };
@@ -338,7 +354,7 @@ impl Supervisor {
             return Err(trf!("{service} 已经在 Kovra 里运行了", "{service} is already running in Kovra"));
         }
         let items = self.scan_with(Some(ctx_from_plan(&project, &plan))).await?;
-        let listed = items.into_iter().find(|p| p.pid == pid && p.created_at == created_at && p.services.iter().any(|s| s.key == key));
+        let listed = items.into_iter().find(|p| p.pid == pid && p.created_at == created_at && holds(p, service, port));
         let Some(process) = listed else {
             return Err(trf!("这个进程已经不占用 {service} 的端口了，请刷新后再试", "This process no longer holds the port of {service}; refresh and try again"));
         };

@@ -45,7 +45,7 @@ export function AdjustRepos({ env }: { env: EnvironmentInfo }) {
 
   const save = async () => {
     if (!projectId) return;
-    if (ownCount === 0) return setError(t("环境至少要有一个自己的工作树。不想要这个环境，请用“从列表中隐藏”或“删除环境”。"));
+    if (ownCount === 0) return setError(t("至少要留一个仓库。整个都不想要，请用“从列表中隐藏”或“删除工作树”。"));
     setBusy(true);
     setError(null);
     try {
@@ -77,7 +77,7 @@ export function AdjustRepos({ env }: { env: EnvironmentInfo }) {
     >
       <div className="space-y-3 px-5 py-4">
         <p className="m-0 flex items-center gap-1.5 text-[13px] text-muted">
-          {t("每个仓库用哪个目录运行")} <InfoTip text={t("选这个仓库在本环境用哪个工作树；不放进来的仓库不会随环境启动。")} />
+          {t("每个仓库用哪个目录运行")} <InfoTip text={t("选这个仓库用哪个目录；不放进来的仓库不会跟着启动。")} />
         </p>
         <ul className="m-0 list-none space-y-2.5 p-0">
           {env.members.map((m) => {
@@ -102,7 +102,7 @@ export function AdjustRepos({ env }: { env: EnvironmentInfo }) {
                         setPending((x) => ({ ...x, [m.repo]: norm(v) === norm(base) ? undefined : v }));
                       }}
                       options={[
-                        { value: "", label: t("不在这个环境里"), text: t("不在这个环境里") },
+                        { value: "", label: t("不在这个工作树里"), text: t("不在这个工作树里") },
                         ...list.map((w) => ({
                           value: w.path,
                           label: `${dirName(w.path)}${paren(w.branch ?? "detached")}${w.is_main_dir ? t(" · 主目录") : ""}`,
@@ -113,9 +113,6 @@ export function AdjustRepos({ env }: { env: EnvironmentInfo }) {
                     />
                   </div>
                 </div>
-                {m.worktree && m.single_omitted.length > 0 && p === undefined && (
-                  <p className="mb-0 mt-2 flex items-center gap-1.5 text-[12px] text-muted">{tr("{p0} 为固定端口，所有环境共用主环境里的这一份 {infoTip}", { p0: m.single_omitted.map((o) => o.service).join(sep()), infoTip: <InfoTip text={t("其他环境不会重复启动该服务，这里的工作树只用于修改代码。")} /> })}</p>
-                )}
                 {active && p !== undefined && (
                   <p className="mb-0 mt-2 flex items-center gap-1.5 text-[12px] text-warn">{tr("{triangleAlert}  {p1} 正在运行：保存后需要重启才会使用新的目录。", { triangleAlert: <TriangleAlert size={13} />, p1: services.filter((s) => isActive(s.status)).map((s) => s.service).join(sep()) })}</p>
                 )}

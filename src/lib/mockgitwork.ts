@@ -234,6 +234,15 @@ function seed(path: string): Work {
     f["src/views/Login.vue"] = { head: LOGIN_OLD, index: LOGIN_OLD, wt: LOGIN_NEW };
   } else if (/web_pay$/i.test(path)) {
     f["src/views/Pay.vue"] = { head: PAY_OLD, index: PAY_OLD, wt: PAY_NEW };
+    // (?scene=tour: something to look at)
+    if (new URLSearchParams(window.location.search).get("scene") === "tour") {
+      const total = L('import type { CartItem } from "./types";', "", "export function total(items: CartItem[]): number {", "  let sum = 0;", "  for (const item of items) sum += item.price * item.count;", "  return Math.round(sum * 100) / 100;", "}", "", "export function count(items: CartItem[]): number {", "  return items.reduce((n, item) => n + item.count, 0);", "}");
+      const now = L('import type { CartItem, Coupon } from "./types";', "", "export function total(items: CartItem[], coupon?: Coupon): number {", "  let cents = 0;", "  for (const item of items) cents += Math.round(item.price * 100) * item.count;", "  if (coupon) cents -= Math.min(coupon.cents, cents);", "  return cents / 100;", "}", "", "export function count(items: CartItem[]): number {", "  return items.reduce((n, item) => n + item.count, 0);", "}");
+      f["src/cart/total.ts"] = { head: total, index: total, wt: now };
+      const types = L("export interface CartItem {", "  id: string;", "  price: number;", "  count: number;", "}");
+      f["src/cart/types.ts"] = { head: types, index: types, wt: types + L("", "export interface Coupon {", "  code: string;", "  cents: number;", "}") };
+      return w;
+    }
     f["notes.md"] = { head: null, index: null, wt: "todo\n" };
   } else if (/image-api_pay$/i.test(path)) {
     f["app/pay.py"] = { head: "x = 1\n", index: "x = 1\n", wt: "x = 2\n" };

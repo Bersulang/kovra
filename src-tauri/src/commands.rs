@@ -19,6 +19,7 @@ pub struct AppState {
     pub store: Store,
     pub supervisor: Supervisor,
     pub terminals: std::sync::Arc<crate::terminals::TerminalManager>,
+    pub tasks: std::sync::Arc<crate::tasks::TaskManager>,
 }
 
 /// Forwards core events to the webview (`service-status`, `log-batch`, `envs-changed`), and turns a crash
@@ -201,6 +202,13 @@ pub async fn find_repos(path: String) -> CmdResult<Vec<RepoFound>> {
     blocking(move || detect::find_repos(&path)).await
 }
 
+/// The projects on this computer that are not in Kovra yet, the latest first.
+#[tauri::command]
+pub async fn nearby_projects(state: State<'_, AppState>) -> CmdResult<Vec<crate::nearby::Nearby>> {
+    let known: Vec<String> = state.store.list_projects()?.into_iter().flat_map(|p| p.repos).map(|r| r.path).collect();
+    blocking(move || Ok(crate::nearby::suggest(&known))).await
+}
+
 #[tauri::command]
 pub async fn inspect_repo(path: String) -> CmdResult<RepoInspection> {
     blocking(move || detect::inspect_repo(&path)).await
@@ -213,6 +221,56 @@ pub async fn command_choices(state: State<'_, AppState>, project_id: String, rep
     let r = p.repos.iter().find(|r| r.name == repo).ok_or_else(|| trf!("仓库 {repo} 不存在", "Repository {repo} does not exist"))?;
     let path = r.path.clone();
     blocking(move || Ok(detect::command_choices(std::path::Path::new(&path), cfg!(windows)))).await
+}
+
+/// What can be done once in the repositories of a project (tests, a build, a migration).
+#[tauri::command]
+pub async fn list_tasks(state: State<'_, AppState>, project_id: String) -> CmdResult<Vec<crate::tasks::TaskDef>> {
+    let p = state.store.get_project(&project_id)?;
+    blocking(move || Ok(p.repos.iter().flat_map(|r| crate::tasks::list(std::path::Path::new(&r.path), &r.name, cfg!(windows))).collect())).await
+}
+
+/// Run one of them in an environment: in its worktree of the repository (the main directory when it has none), with the variables
+/// its services of that repository get.
+#[tauri::command]
+pub async fn run_task(state: State<'_, AppState>, project_id: String, env: String, id: String) -> CmdResult<crate::events::TaskStatus> {
+    let view = state.supervisor.get_environments(&project_id).await?;
+    let repo = id.split(':').next().unwrap_or_default().to_string();
+    let of = |e: &crate::supervisor::EnvironmentInfo| e.members.iter().find(|m| m.repo == repo).and_then(|m| m.worktree.clone()).map(|w| (e.id.clone(), w));
+    let asked = view.environments.iter().find(|e| e.id == env).ok_or_else(|| trf!("工作树 {env} 不存在", "Worktree {env} does not exist"))?;
+    let (at, dir) = of(asked)
+        .or_else(|| view.environments.iter().find(|e| e.is_main).and_then(of))
+        .ok_or_else(|| trf!("仓库 {repo} 不存在", "Repository {repo} does not exist"))?;
+    let (root, name) = (dir.clone(), repo.clone());
+    let def = blocking(move || Ok(crate::tasks::list(std::path::Path::new(&root), &name, cfg!(windows)))).await?;
+    let def = def.into_iter().find(|t| t.id == id).ok_or_else(|| trf!("这个目录里没有 {id}", "There is no {id} in this directory"))?;
+    let vars = match state.supervisor.get_effective_config(&project_id, &at).await {
+        Ok(eff) => eff.iter().find(|s| s.repo == repo).map(crate::terminals::service_env).unwrap_or_default(),
+        Err(_) => vec![],
+    };
+    let req = crate::tasks::TaskRequest { project: project_id, env, def, cwd: dir.into(), vars };
+    state.tasks.start(req, tokio::runtime::Handle::current())
+}
+
+#[tauri::command]
+pub async fn stop_task(state: State<'_, AppState>, key: String) -> CmdResult<()> {
+    let tasks = state.tasks.clone();
+    blocking(move || {
+        tasks.stop(&key);
+        Ok(())
+    })
+    .await
+}
+
+/// The last run of everything that ran since Kovra started.
+#[tauri::command]
+pub fn task_runs(state: State<'_, AppState>) -> Vec<crate::events::TaskStatus> {
+    state.tasks.all()
+}
+
+#[tauri::command]
+pub fn task_logs(state: State<'_, AppState>, key: String) -> Vec<LogLine> {
+    state.tasks.logs(&key)
 }
 
 /// The whole list of launch presets (for the "启动方式" drop-down).
@@ -414,6 +472,12 @@ pub async fn restart_service(state: State<'_, AppState>, key: String) -> CmdResu
 
 // ---- external processes ----
 
+/// The runs of the services in the last two hours, with what they used (`since`: only what is newer).
+#[tauri::command]
+pub fn usage_history(state: State<'_, AppState>, since: Option<u64>) -> Vec<crate::history::ServiceHistory> {
+    state.supervisor.usage_history(since)
+}
+
 /// The processes Kovra did not start that belong to a project, as of the last scan.
 #[tauri::command]
 pub async fn list_external(state: State<'_, AppState>) -> CmdResult<Vec<ExternalProc>> {
@@ -607,7 +671,7 @@ pub async fn create_terminal(
 ) -> CmdResult<crate::terminals::TermInfo> {
     let eff = state.supervisor.get_effective_config(&project_id, &env).await?;
     state.supervisor.refuse_while_deleting(&crate::envs::service_key(&project_id, &env, &service))?;
-    let (cwd, vars) = crate::terminals::terminal_context(&eff, &service).ok_or_else(|| trf!("环境里没有服务 {service}", "No service {service} in the environment"))?;
+    let (cwd, vars) = crate::terminals::terminal_context(&eff, &service).ok_or_else(|| trf!("工作树里没有服务 {service}", "No service {service} in the worktree"))?;
     let shells = crate::shells::detect();
     let chosen = shell.or_else(|| state.store.load_settings().ok().and_then(|s| s.default_shell));
     let sh = crate::shells::pick(&shells, chosen.as_deref()).cloned().ok_or(tr!("没有找到可用的 shell", "No usable shell found"))?;

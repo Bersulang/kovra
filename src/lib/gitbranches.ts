@@ -15,7 +15,6 @@ export type BranchEntry = { kind: "local"; b: GitLocalBranch } | { kind: "remote
 
 export type PopRow =
   | { kind: "group"; key: string; label: string; count: number; open: boolean; depth: number }
-  | { kind: "folder"; key: string; label: string; depth: number; open: boolean; count: number }
   | { kind: "branch"; key: string; depth: number; entry: BranchEntry; label: string; starred: boolean; recent: boolean }
   | { kind: "empty"; key: string; text: string };
 
@@ -85,48 +84,18 @@ export function buildRows(info: GitBranches, o: RowOptions): PopRow[] {
     if (!isOpen) return;
     const { starred, rest } = starFirst(items, o.stars, starKey);
     const leaf = (i: Item, d: number, label: string, isStar: boolean) => rows.push({ kind: "branch", key: rowKey(i), depth: d, entry: i.entry, label, starred: isStar, recent });
-    for (const i of starred) leaf(i, depth + 1, i.name, true);
-    if (recent) {
-      for (const i of rest) leaf(i, depth + 1, i.name, false);
-      return;
-    }
-    // `feature/x` and `feature/y` under a folder `feature/`
-    const folders = new Map<string, Item[]>();
-    for (const i of rest) {
-      const at = i.name.indexOf("/");
-      if (at > 0 && at < i.name.length - 1) {
-        const f = i.name.slice(0, at);
-        (folders.get(f) ?? folders.set(f, []).get(f)!).push(i);
-      }
-    }
-    // folders and plain names in the order of their first branch
-    const order: { folder?: string; item?: Item; at: number }[] = [];
-    rest.forEach((i, idx) => {
-      const at = i.name.indexOf("/");
-      if (at > 0 && at < i.name.length - 1) {
-        const f = i.name.slice(0, at);
-        if (!order.some((x) => x.folder === f)) order.push({ folder: f, at: idx });
-      } else order.push({ item: i, at: idx });
-    });
-    for (const x of order) {
-      if (x.item) {
-        leaf(x.item, depth + 1, x.item.name, false);
-        continue;
-      }
-      const fkey = `${group}/${x.folder}`;
-      const list = folders.get(x.folder!)!;
-      const fopen = open(fkey);
-      rows.push({ kind: "folder", key: fkey, label: `${x.folder}/`, depth: depth + 1, open: fopen, count: list.length });
-      if (fopen) for (const i of list) leaf(i, depth + 2, i.name.slice(x.folder!.length + 1), false);
-    }
+    // (the one that is checked out comes first)
+    const now = items.find((i) => recent && i.entry.kind === "local" && i.entry.b.current);
+    for (const i of now ? [now] : []) leaf(i, depth + 1, i.name, starred.includes(i));
+    for (const i of [...starred, ...rest]) if (i !== now) leaf(i, depth + 1, i.name, starred.includes(i));
   };
 
-  const local: Item[] = info.local.filter((b) => keep(b.name)).map((b) => ({ entry: { kind: "local", b } as BranchEntry, name: b.name }));
   const byName = new Map(info.local.map((b) => [b.name, b]));
-  const recent: Item[] = info.recent.filter((n) => byName.has(n) && keep(n)).map((n) => ({ entry: { kind: "local", b: byName.get(n)! } as BranchEntry, name: n }));
-  // (a search lists every branch once, in its own group)
-  if (!q) section("recent", t("最近"), recent, 0, (i) => `local:${i.name}`, (i) => `recent:${i.name}`, true);
-  section("local", t("本地"), local, 0, (i) => `local:${i.name}`, (i) => `local:${i.name}`);
+  // every branch is listed once: the current one and those used lately, then the others
+  const lately = q ? [] : [...new Set([...info.local.filter((b) => b.current).map((b) => b.name), ...info.recent.filter((n) => byName.has(n))])];
+  const own = (b: GitLocalBranch): Item => ({ entry: { kind: "local", b }, name: b.name });
+  section("recent", t("最近"), lately.map((n) => own(byName.get(n)!)), 0, (i) => `local:${i.name}`, (i) => `recent:${i.name}`, true);
+  section("local", t("本地"), info.local.filter((b) => keep(b.name) && !lately.includes(b.name)).map(own), 0, (i) => `local:${i.name}`, (i) => `local:${i.name}`);
   const remotes = info.remotes.length ? info.remotes : [...new Set(info.remote.map((r) => r.remote))];
   const remoteItems = (rem: string): Item[] => info.remote.filter((r) => r.remote === rem && keep(r.name)).map((r) => ({ entry: { kind: "remote", b: r } as BranchEntry, name: r.short }));
   const total = remotes.reduce((n, r) => n + remoteItems(r).length, 0);
@@ -137,8 +106,9 @@ export function buildRows(info: GitBranches, o: RowOptions): PopRow[] {
       for (const rem of remotes) {
         const items = remoteItems(rem);
         if (!items.length) continue;
-        // (one sub-group per remote, with the star of `origin/x` kept per full name)
-        section(`remote:${rem}`, rem, items, 1, (i) => `remote:${(i.entry.b as GitRemoteBranch).name}`, (i) => `remote:${(i.entry.b as GitRemoteBranch).name}`);
+        // (a name above them only where there are several remotes; the star of `origin/x` is kept per full name)
+        if (remotes.length < 2) for (const x of [true, false]) items.filter((i) => o.stars.has(starKeyOf(i.entry)) === x).forEach((i) => rows.push({ kind: "branch", key: starKeyOf(i.entry), depth: 1, entry: i.entry, label: i.name, starred: x, recent: false }));
+        else section(`remote:${rem}`, rem, items, 1, (i) => `remote:${(i.entry.b as GitRemoteBranch).name}`, (i) => `remote:${(i.entry.b as GitRemoteBranch).name}`);
       }
     }
   }
@@ -247,7 +217,7 @@ export function saveStars(storage: Store, key: string, stars: Set<string>) {
 
 export function loadFolded(storage: Store): Set<string> {
   try {
-    const v = JSON.parse(storage?.getItem("kovra.git.folded") ?? "[]");
+    const v = JSON.parse(storage?.getItem("kovra.git.folded") ?? '["remote"]');
     return new Set(Array.isArray(v) ? v.filter((x): x is string => typeof x === "string") : []);
   } catch {
     return new Set();

@@ -10,7 +10,7 @@ export const ACTIONS: { id: GitRebaseAction; label: string; key: string; tip: st
   { id: "reword", get label() { return t("改写消息"); }, key: "R", get tip() { return t("保留，但编辑消息"); } },
   { id: "edit", get label() { return t("停下来编辑"); }, key: "E", get tip() { return t("变基停在这个提交，让你修改它（改文件、修正、再插入提交），然后继续"); } },
   { id: "squash", get label() { return t("压缩"); }, key: "S", get tip() { return t("合并进上一个提交，消息合在一起"); } },
-  { id: "fixup", get label() { return t("修复"); }, key: "F", get tip() { return t("合并进上一个提交，丢掉这个提交的消息"); } },
+  { id: "fixup", get label() { return t("修复§变基"); }, key: "F", get tip() { return t("合并进上一个提交，丢掉这个提交的消息"); } },
   { id: "drop", get label() { return t("删除§变基"); }, key: "D", get tip() { return t("删除这个提交（它的更改不再在分支上）"); } },
 ];
 

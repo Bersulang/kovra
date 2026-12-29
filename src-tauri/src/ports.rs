@@ -28,7 +28,7 @@ pub type Listener = Option<(u32, String)>;
 /// What the port of `service` in `env` may become. `in_use` tells whether something listens on a port right now and what it is
 /// (`None`: free); `self_up` is whether this service itself is up (then its own port is not "occupied by someone else").
 pub fn check_port(plan: &ProjectPlan, env: &str, service: &str, port: i64, in_use: &dyn Fn(u16) -> Option<Listener>, self_up: bool) -> PortCheck {
-    let Some(e) = plan.find_env(env) else { return PortCheck::err(trf!("环境 {env} 不存在", "Environment {env} does not exist")) };
+    let Some(e) = plan.find_env(env) else { return PortCheck::err(trf!("工作树 {env} 不存在", "Worktree {env} does not exist")) };
     let Some(s) = e.find_service(service) else { return PortCheck::err(trf!("服务 {service} 不存在", "Service {service} does not exist")) };
     if let Some(msg) = unsettable(s) {
         return PortCheck::err(msg);
@@ -106,7 +106,7 @@ fn linked_vars(plan: &ProjectPlan, target: &PlannedService) -> BTreeMap<String, 
 }
 
 fn plan_service<'a>(plan: &'a ProjectPlan, env: &str, service: &str) -> Result<(&'a EnvPlan, &'a PlannedService), String> {
-    let e = plan.find_env(env).ok_or_else(|| trf!("环境 {env} 不存在", "Environment {env} does not exist"))?;
+    let e = plan.find_env(env).ok_or_else(|| trf!("工作树 {env} 不存在", "Worktree {env} does not exist"))?;
     let s = e.find_service(service).ok_or_else(|| trf!("服务 {service} 不存在", "Service {service} does not exist"))?;
     Ok((e, s))
 }
@@ -241,7 +241,7 @@ mod tests {
     fn conflicts_name_the_environment_and_the_service() {
         let (_p, pl) = plan();
         let c = check_port(&pl, "aa", "web/dev", 5173, &|_| None, false);
-        assert_eq!(c.error.as_deref(), Some("已被 主环境 / dev 使用"));
+        assert_eq!(c.error.as_deref(), Some("已被 主目录 / dev 使用"));
         let c = check_port(&pl, "main", "web/dev", 5183, &|_| None, false);
         assert_eq!(c.error.as_deref(), Some("已被 aa / dev 使用"));
         assert!(check_port(&pl, "main", "web/dev", 5173, &|_| None, false).error.is_none(), "itself");

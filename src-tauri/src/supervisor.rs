@@ -96,8 +96,6 @@ pub struct MemberInfo {
     pub branch: Option<String>,
     /// The worktree was deleted, but files in its folder (this one) could not be removed: deleting the environment again tries once more.
     pub leftover: Option<String>,
-    /// "只能运行一份" services of this worktree: they only run in the main environment and are not listed here.
-    pub single_omitted: Vec<envs::SingleOmitted>,
     /// Kovra is switching the branch of this directory right now.
     pub switching: bool,
 }
@@ -258,6 +256,8 @@ pub(crate) struct Inner {
     pub(crate) ext_published: Mutex<Option<Vec<ExternalProc>>>,
     /// The configuration file watchers of the services ("配置文件变动时自动重启").
     pub(crate) cfg: crate::cfgwatch::CfgWatches,
+    /// What the services did in the last two hours.
+    pub(crate) history: Arc<crate::history::History>,
     /// Where the services' requests go (`outbound::ops`).
     pub(crate) outbound: crate::outbound::ops::Outbound,
 }
@@ -612,6 +612,8 @@ impl Supervisor {
     }
 
     pub fn with_ready_timeout(store: Store, sink: SharedSink, handle: Handle, ready_timeout: Duration) -> Self {
+        let history = Arc::new(crate::history::History::default());
+        let sink: SharedSink = Arc::new(crate::history::Recording::new(sink, history.clone()));
         let terms = Arc::new(TerminalManager::new(sink.clone()));
         Self {
             inner: Arc::new(Inner {
@@ -636,6 +638,7 @@ impl Supervisor {
                 ext_wake: tokio::sync::Notify::new(),
                 ext_published: Mutex::new(None),
                 cfg: Default::default(),
+                history,
                 outbound: Default::default(),
             }),
         }
@@ -712,7 +715,7 @@ impl Supervisor {
     pub(crate) fn refuse_while_deleting(&self, key: &str) -> Result<(), String> {
         let Some((p, env, _)) = envs::parse_key(key) else { return Ok(()) };
         if self.inner.moving.lock().unwrap().deleting.contains_key(&(p.to_string(), env.to_string())) {
-            return Err(trf!("环境 {env} 正在删除", "The environment {env} is being deleted"));
+            return Err(trf!("工作树 {env} 正在删除", "The worktree {env} is being deleted"));
         }
         Ok(())
     }
@@ -792,7 +795,6 @@ impl Supervisor {
                     worktree: m.worktree.clone(),
                     branch: m.branch.clone(),
                     leftover: m.leftover.clone(),
-                    single_omitted: m.single_omitted.clone(),
                     switching: m.worktree.as_deref().is_some_and(|w| switching.contains(&norm_path(w))),
                 })
                 .collect(),
@@ -816,7 +818,7 @@ impl Supervisor {
 
     pub async fn get_effective_config(&self, project_id: &str, env: &str) -> Result<Vec<EffectiveService>, String> {
         let (_p, _s, plan) = self.plan(project_id).await?;
-        let e = plan.find_env(env).ok_or_else(|| trf!("环境 {env} 不存在", "Environment {env} does not exist"))?;
+        let e = plan.find_env(env).ok_or_else(|| trf!("工作树 {env} 不存在", "Worktree {env} does not exist"))?;
         let ext = self.external_refs();
         let main = plan.main();
         let label_of = |short: &str| -> String {

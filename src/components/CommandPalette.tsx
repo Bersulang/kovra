@@ -1,22 +1,24 @@
 import { openMergeDialog, openPatchApply, openRebaseDialog, openShelve } from "../lib/gittoolactions";
-import { ArrowUpRight, Cpu, Download, FolderPlus, GitBranch, GitCommitHorizontal, GitGraph, Play, Plus, RotateCw, Settings as Cog, Square, SquareTerminal, FileText, CornerDownLeft, X } from "lucide-react";
-import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { ArrowUpRight, Boxes, Cpu, Download, FolderPlus, GitBranch, GitCommitHorizontal, GitGraph, Play, Plus, RotateCw, Settings as Cog, Square, SquareTerminal, FileText, CornerDownLeft, X } from "lucide-react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { portQuery } from "../lib/external";
 import { openPush, updateProject } from "../lib/gitactions";
 import { runSync, useGitUi } from "../lib/gitstore";
 import { openStash } from "../lib/gitstashactions";
 import { keys } from "../lib/format";
 import { isImeKey, useEscape } from "../lib/keys";
+import { EASE, still, useLeave, useScrimLeave } from "../lib/motion";
 import { loadRecent, pushRecent, rank, saveRecent } from "../lib/palette";
 import { sourceRows } from "../lib/project";
 import { displayName, envTone, isActive, serviceTone, type DotTone } from "../lib/status";
 import { takePaletteReturn, useStore } from "../lib/store";
 import { Dot } from "./Dot";
 import { openLogFile } from "./menus";
+import { useTasks } from "../lib/tasks";
 import { labels, lang, t } from "../lib/i18n";
 
-type Group = "proc" | "batch" | "jump" | "action";
-const GROUP_LABEL = labels({ proc: "进程", batch: "批量", jump: "跳转", action: "动作" });
+type Group = "project" | "proc" | "batch" | "jump" | "action";
+const GROUP_LABEL = labels({ project: "项目", proc: "服务", batch: "批量", jump: "前往", action: "操作" });
 
 interface Cmd {
   id: string;
@@ -31,12 +33,19 @@ interface Cmd {
   run: () => void;
 }
 
-const ORDER: Group[] = ["proc", "batch", "jump", "action"];
+const ORDER: Group[] = ["project", "proc", "jump", "batch", "action"];
 const ic = 13;
 
 /** Everything the palette can do right now, from what is on screen: services, environments and the few global actions. */
 function useCommands(): Cmd[] {
-  const { view, selectedEnv, sel, projectId, termTab, tabs, gitPage, logsPage, externalPage } = useStore();
+  /** the row whose sheet is open: what is run once runs there */
+  const sheetEnv = () => {
+    const s = useStore.getState();
+    const cur = s.selectedEnv ? (s.sel[s.selectedEnv] ?? "") : "";
+    return cur.startsWith("s:") ? s.selectedEnv : null;
+  };
+  const choices = useTasks((s) => s.choices);
+  const { projects, view, selectedEnv, sel, projectId, termTab, tabs, gitPage, logsPage, externalPage } = useStore();
   const st = useStore.getState;
   const out: Cmd[] = [];
   if (view && projectId) {
@@ -49,18 +58,7 @@ function useCommands(): Cmd[] {
     envs.forEach((e, i) => {
       const ctrlN = i < 9 ? keys("Ctrl", String(i + 1)) : undefined;
       const cur = e.id === selectedEnv;
-      out.push({
-        id: `env:open:${e.id}`,
-        group: "jump",
-        label: i < 9 ? t("只看环境 {p0}：{name}", { p0: i + 1, name: e.name }) : t("只看 {name}", { name: e.name }),
-        tone: envTone(e),
-        keys: ctrlN,
-        run: () => {
-          st().setEnvFilter(e.id);
-          st().selectEnv(e.id);
-          st().openProcesses();
-        },
-      });
+      out.push({ id: `env:open:${e.id}`, group: "jump", label: e.name, tone: envTone(e), keys: ctrlN, run: () => st().openEnv(e.id) });
       const anyIdle = e.services.some((s) => !isActive(s.status));
       const anyActive = e.services.some((s) => isActive(s.status));
       out.push({ id: `env:start:${e.id}`, group: "batch", label: t("全部启动 {name}", { name: e.name }), icon: <Play size={ic} />, keys: cur ? keys("Ctrl", "Shift", "S") : undefined, run: () => void st().startEnv(e.id) });
@@ -75,17 +73,15 @@ function useCommands(): Cmd[] {
           label: t("切换 {name} 中 {displayName} 的分支…", { name: e.name, displayName: displayName(svc, e.services) }),
           icon: <GitBranch size={ic} />,
           run: () => {
-            st().selectEnv(e.id);
-            st().openService(svc.key);
+            st().openEnv(e.id);
             st().setBranchRequest(r.repo);
           },
         });
       }
       for (const s of e.services) {
-        const name = `${e.name} / ${displayName(s, e.services)}`;
+        const name = e.is_main ? displayName(s, e.services) : `${e.name} / ${displayName(s, e.services)}`;
         const tone = serviceTone(s.status);
-        out.push({ id: `svc:logs:${e.id}:${s.key}`, group: "proc", label: t("打开 {name} 的日志", { name }), tone, run: () => (st().selectEnv(e.id), st().openService(s.key, "logs")) });
-        out.push({ id: `svc:open:${e.id}:${s.key}`, group: "proc", label: t("打开 {name}", { name }), tone, opens: `${e.id}
+        out.push({ id: `svc:open:${e.id}:${s.key}`, group: "proc", label: name, tone, opens: `${e.id}
 ${s.key}`, run: open(e.id, s.key) });
         if (s.status === "external" && s.external) {
           const ext = s.external;
@@ -97,12 +93,11 @@ ${s.key}`, run: open(e.id, s.key) });
         out.push({ id: `svc:restart:${s.key}`, group: "proc", label: t("重启 {name}", { name }), tone, run: () => void st().restartService(s.key) });
       }
     });
-    out.push({ id: "act:only-crashed", group: "jump", label: t("只看已崩溃的进程"), icon: <X size={ic} />, run: () => (st().setEnvFilter(null), st().openProcesses(), st().setStatusFilter("crashed")) });
-    out.push({ id: "act:all-procs", group: "jump", label: t("显示全部进程"), run: () => (st().setEnvFilter(null), st().setStatusFilter("all"), st().openProcesses()) });
-    out.push({ id: "act:logs", group: "jump", label: t("打开合并日志"), icon: <FileText size={ic} />, run: () => st().openLogs() });
-    out.push({ id: "act:new-env", group: "action", label: t("新建环境"), icon: <FolderPlus size={ic} />, keys: keys("Ctrl", "N"), run: () => st().setNewEnv(true) });
+    for (const task of choices[projectId] ?? []) out.push({ id: `task:${task.id}`, group: "action", label: t("运行 {name}", { name: `${task.repo} ${task.name}` }), icon: <Play size={ic} />, run: () => void useTasks.getState().run(task.id, sheetEnv() ?? envs[0]?.id ?? "") });
+    out.push({ id: "act:logs", group: "jump", label: t("日志"), icon: <FileText size={ic} />, run: () => st().openLogs() });
+    out.push({ id: "act:new-env", group: "action", label: t("新建工作树"), icon: <FolderPlus size={ic} />, keys: keys("Ctrl", "N"), run: () => st().setNewEnv(true) });
     out.push({ id: "act:add-service", group: "action", label: t("添加服务…"), icon: <Plus size={ic} />, run: () => st().setAddService(true) });
-    out.push({ id: "act:external", group: "action", label: t("打开外部进程"), icon: <Cpu size={ic} />, run: () => st().openExternal() });
+    out.push({ id: "act:external", group: "action", label: t("端口"), icon: <Cpu size={ic} />, run: () => st().openExternal() });
     out.push({
       id: "act:kill-port",
       group: "action",
@@ -168,6 +163,7 @@ ${s.key}`, run: open(e.id, s.key) });
       out.push({ id: `act:log:${service.key}`, group: "action", label: t("打开 {name} 的日志文件", { name }), icon: <FileText size={ic} />, run: () => void openLogFile(service) });
     }
   }
+  for (const p of projects) out.push({ id: `proj:${p.id}`, group: "project", label: p.name, icon: <Boxes size={ic} />, run: () => void st().selectProject(p.id) });
   out.push({ id: "act:add-project", group: "action", label: t("添加项目"), icon: <FolderPlus size={ic} />, run: () => st().setAddProject(true) });
   out.push({ id: "act:settings", group: "action", label: t("打开设置"), icon: <Cog size={ic} />, keys: keys("Ctrl", ","), run: () => st().setSettingsOpen(true) });
   return out;
@@ -184,6 +180,26 @@ export function CommandPalette() {
   const [before] = useState(() => ({ current: takePaletteReturn() ?? (document.activeElement as HTMLElement | null) }));
   const close = () => setPaletteOpen(false);
   useEscape(close);
+  // the search field of the title bar opens into the palette
+  const scrim = useRef<HTMLDivElement>(null);
+  const panel = useRef<HTMLDivElement>(null);
+  useLeave(panel, "palette", 60);
+  useScrimLeave(scrim, 59);
+  useLayoutEffect(() => {
+    const el = panel.current;
+    const from = document.querySelector('[data-testid="search"]')?.getBoundingClientRect();
+    if (!el || !from || still()) return;
+    const to = el.getBoundingClientRect();
+    const side = (x: number) => `${Math.max(0, x)}px`;
+    el.animate(
+      [
+        { opacity: 0.6, transform: `translateY(${from.top - to.top}px)`, clipPath: `inset(0 ${side(to.right - from.right)} ${side(to.height - from.height)} ${side(from.left - to.left)} round 17px)` },
+        { opacity: 1, offset: 0.35 },
+        { opacity: 1, transform: "none", clipPath: "inset(-90px -90px -90px -90px round 26px)" },
+      ],
+      { duration: 300, easing: EASE },
+    );
+  }, []);
 
   useEffect(() => {
     const prev = before.current;
@@ -202,13 +218,13 @@ export function CommandPalette() {
     if (q.trim()) return rank(all, q, recent).slice(0, 60);
     // nothing typed: what was used last, then the way into every environment and the actions
     const rec = recent.map((id) => byId.get(id)).filter((c): c is Cmd => !!c).slice(0, 5);
-    const rest = all.filter((c) => !rec.includes(c) && (c.group === "action" || c.id.startsWith("env:open:") || c.opens?.startsWith(`${envNow}
+    const rest = all.filter((c) => !rec.includes(c) && (c.group === "action" || c.group === "project" || c.id.startsWith("env:open:") || c.opens?.startsWith(`${envNow}
 `)));
     return [...rec, ...rest].slice(0, 40);
   }, [all, q, recent, envNow]);
 
   const recentSet = useMemo(() => new Set(q.trim() ? [] : recent.slice(0, 5)), [q, recent]);
-  // grouped: 最近 first (empty query), then 服务 / 环境 / 动作
+  // grouped: 最近 first (empty query), then 服务 / 工作树 / 动作
   const sections = useMemo(() => {
     const recentRows = shown.filter((c) => recentSet.has(c.id));
     const rows = shown.filter((c) => !recentSet.has(c.id));
@@ -238,13 +254,13 @@ export function CommandPalette() {
 
   let n = -1;
   return (
-    <div className="backdrop fixed inset-0 z-[60] bg-black/15 dark:bg-black/35" data-testid="palette-scrim" onMouseDown={(e) => e.target === e.currentTarget && close()}>
+    <div ref={scrim} className="backdrop fixed inset-0 z-[60] bg-[var(--scrim)]" data-testid="palette-scrim" onMouseDown={(e) => e.target === e.currentTarget && close()}>
       <div
         role="dialog"
         aria-modal="true"
         aria-label={t("命令面板")}
         data-testid="palette"
-        className="pop absolute left-1/2 top-[70px] w-[560px] max-w-[calc(100vw-32px)] -translate-x-1/2 overflow-hidden rounded-xl border border-line2 bg-panel shadow-[var(--pop-shadow)]"
+        ref={panel} className="absolute left-1/2 top-[70px] w-[560px] max-w-[calc(100vw-32px)] -translate-x-1/2 overflow-hidden rounded-2xl bg-raised shadow-[var(--pop-shadow)]"
       >
         <input
           autoFocus
@@ -260,13 +276,13 @@ export function CommandPalette() {
             else if (e.key === "ArrowUp") (e.preventDefault(), setAt((i) => Math.max(i - 1, 0)));
             else if (e.key === "Enter") (e.preventDefault(), run(flat[active]));
           }}
-          className="w-full border-0 border-b border-line bg-transparent px-4 py-3.5 text-[14px] text-fg outline-none placeholder:text-faint focus-visible:outline-none"
+          className="w-full border-0 border-b border-line bg-transparent px-5 py-4 text-[15px] text-fg outline-none placeholder:text-faint focus-visible:outline-none"
         />
-        <div ref={box} id="palette-list" role="listbox" aria-label={t("命令")} className="max-h-[min(420px,60vh)] overflow-y-auto pb-1.5">
+        <div ref={box} id="palette-list" role="listbox" aria-label={t("命令")} className="max-h-[min(420px,60vh)] overflow-y-auto px-2 pb-2">
           {flat.length === 0 && <div className="px-4 py-6 text-center text-[13px] text-faint">{t("没有匹配的命令")}</div>}
           {sections.map((sec) => (
             <div key={sec.name} role="group" aria-label={sec.name}>
-              <div className="px-4 pb-1 pt-2 text-[11px] text-faint">{sec.name}</div>
+              <div className="px-3 pb-1 pt-3 text-[11px] text-faint">{sec.name}</div>
               {sec.items.map((c) => {
                 const i = ++n;
                 const on = i === active;
@@ -280,7 +296,7 @@ export function CommandPalette() {
                     data-cmd={c.id}
                     onMouseMove={() => setAt(i)}
                     onClick={() => run(c)}
-                    className={`flex cursor-pointer items-center gap-2.5 px-4 py-[7px] ${on ? "bg-sel" : ""}`}
+                    className={`flex cursor-pointer items-center gap-2.5 rounded-lg px-3 py-2 ${on ? "bg-sel" : ""}`}
                   >
                     <span className="flex w-4 shrink-0 items-center justify-center text-muted">{c.tone ? <Dot tone={c.tone} /> : (c.icon ?? <SquareTerminal size={ic} />)}</span>
                     <span className="min-w-0 flex-1 truncate">{c.label}</span>

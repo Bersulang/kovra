@@ -22,7 +22,7 @@ pub fn should_notify(was_crashed: bool, status: ServiceStatus, foreground: bool)
 
 pub fn crash_text(short: &str, env_name: &str, rt: &ServiceRuntime) -> (String, String) {
     let title = trf!("{short} 已崩溃", "{short} crashed");
-    let mut body = trf!("环境 {env_name}", "Environment {env_name}");
+    let mut body = trf!("工作树 {env_name}", "Worktree {env_name}");
     if let Some(code) = rt.exit_code {
         body.push_str(&trf!(" · 退出码 {code}", " · exit code {code}"));
     }
@@ -126,8 +126,8 @@ mod tests {
         let rt = ServiceRuntime { exit_code: Some(1), reason: Some("ready timeout".into()), ..Default::default() };
         let (t, b) = crash_text("image-api/api", "682-login", &rt);
         assert_eq!(t, "image-api/api 已崩溃");
-        assert_eq!(b, "环境 682-login · 退出码 1 · ready timeout");
-        let (_, b) = crash_text("a/b", "主环境", &ServiceRuntime::default());
-        assert_eq!(b, "环境 主环境");
+        assert_eq!(b, "工作树 682-login · 退出码 1 · ready timeout");
+        let (_, b) = crash_text("a/b", "主目录", &ServiceRuntime::default());
+        assert_eq!(b, "工作树 主目录");
     }
 }

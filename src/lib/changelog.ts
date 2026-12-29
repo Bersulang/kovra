@@ -87,23 +87,6 @@ export const RELEASES: Release[] = [
 export const LATEST_CHANGE = RELEASES[0].version;
 const SEEN_KEY = "kovra.changelog.seen";
 
-/**
- * A version newer than the last one seen has arrived (the 「新」 dot). The very first run has seen everything (a new
- * user is not told what changed). Never throws: no storage means nothing to show.
- */
-export function changelogUnseen(): boolean {
-  try {
-    const seen = localStorage.getItem(SEEN_KEY);
-    if (seen === null) {
-      localStorage.setItem(SEEN_KEY, LATEST_CHANGE);
-      return false;
-    }
-    return seen !== LATEST_CHANGE;
-  } catch {
-    return false;
-  }
-}
-
 export function markChangelogSeen() {
   try {
     localStorage.setItem(SEEN_KEY, LATEST_CHANGE);

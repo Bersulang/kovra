@@ -56,10 +56,10 @@ export function RemoveServiceDialog({ repo, service, onClose }: { repo: string; 
       }
     >
       <div className="space-y-3 px-5 py-4 text-[13px] leading-6 text-fg/90" data-testid="remove-service-dialog">
-        <p className="m-0">{tr("将从所有环境中移除 {span}，不影响本地文件、工作树和分支。", { span: <span className="font-mono font-semibold">
+        <p className="m-0">{tr("将从所有工作树中移除 {span}，不影响本地文件、工作树和分支。", { span: <span className="font-mono font-semibold">
             {repo}/{service}
           </span> })}</p>
-        {running > 0 && <p className="m-0 text-warn">{tr("当前有 {running} 个环境正在运行该服务，移除前会自动停止。", { running })}</p>}
+        {running > 0 && <p className="m-0 text-warn">{tr("当前有 {running} 个工作树正在运行该服务，移除前会自动停止。", { running })}</p>}
         {last && (
           <label className="flex cursor-pointer items-start gap-2.5 rounded-xl border border-line bg-panel2 px-3.5 py-2.5" data-testid="remove-repo-too">
             <input type="checkbox" checked={alsoRepo} onChange={(e) => setAlsoRepo(e.target.checked)} className="mt-1 h-4 w-4 shrink-0 accent-[var(--accent)]" />

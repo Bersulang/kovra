@@ -486,7 +486,7 @@ mod env_tests;
 pub fn save_project_settings(store: &Store, project_id: &str, s: ProjectSettings) -> Result<(), String> {
     for (label, pat) in [(tr!("目录", "folder"), &s.dir_pattern), (tr!("分支", "branch"), &s.branch_pattern)] {
         if !pat.contains("{env}") {
-            return Err(trf!("{label}命名规则里需要包含 {{env}}，否则不同环境会重名", "The {label} naming pattern needs {{env}}, or environments would get the same names"));
+            return Err(trf!("{label}命名规则里需要包含 {{env}}，否则不同工作树会重名", "The {label} naming pattern needs {{env}}, or worktrees would get the same names"));
         }
     }
     wtops::worktree_dir("/x/y", &s.dir_pattern, "repo", "env")?;
@@ -608,7 +608,7 @@ pub struct WorktreeOption {
 }
 
 fn find_env<'a>(plan: &'a crate::envs::ProjectPlan, id: &str) -> Result<&'a EnvPlan, String> {
-    plan.find_env(id).ok_or_else(|| trf!("环境 {id} 不存在", "Environment {id} does not exist"))
+    plan.find_env(id).ok_or_else(|| trf!("工作树 {id} 不存在", "Worktree {id} does not exist"))
 }
 
 /// Make the environment explicit in the project file (so that manual changes stick) and return its index.
@@ -632,13 +632,13 @@ fn freeze(project: &mut Project, env: &EnvPlan) -> usize {
 fn check_new_name(plan: &envs::ProjectPlan, name: &str) -> Result<(), String> {
     let same = |n: &str| n.to_lowercase() == name.to_lowercase();
     if plan.envs.iter().any(|e| same(&e.name)) {
-        return Err(trf!("已经有名为“{name}”的环境", "An environment named “{name}” already exists"));
+        return Err(trf!("已经有名为“{name}”的工作树", "A worktree named “{name}” already exists"));
     }
     if plan.hidden.iter().any(|h| same(&h.name)) {
-        return Err(trf!("已经有名为“{name}”的环境，它被隐藏了。可以在项目设置里重新显示它，或者换一个名字。", "An environment named “{name}” already exists, but it is hidden. Show it again in the project settings, or pick another name."));
+        return Err(trf!("已经有名为“{name}”的工作树，它被隐藏了。可以在项目设置里重新显示它，或者换一个名字。", "A worktree named “{name}” already exists, but it is hidden. Show it again in the project settings, or pick another name."));
     }
     if same(MAIN_ENV) {
-        return Err(trf!("“{name}”指的是主环境，请换一个名字", "“{name}” means the main environment; pick another name"));
+        return Err(trf!("“{name}”指的是主目录，请换一个名字", "“{name}” means the main directory; pick another name"));
     }
     Ok(())
 }
@@ -725,7 +725,7 @@ impl Supervisor {
                 let _g = lock.lock().unwrap();
                 plan_sync(&me.inner, &id)?
             };
-            let main = plan.main().ok_or(tr!("项目没有主环境", "The project has no main environment"))?;
+            let main = plan.main().ok_or(tr!("项目没有主目录", "The project has no main directory"))?;
             let mut repos = vec![];
             for r in &project.repos {
                 let svcs: Vec<_> = main.services.iter().filter(|s| s.repo == r.name).collect();
@@ -785,7 +785,7 @@ impl Supervisor {
             let _g = plan_lock.lock().unwrap();
             plan_sync(&self.inner, id)?
         };
-        plan.main().ok_or(tr!("项目没有主环境", "The project has no main environment"))?;
+        plan.main().ok_or(tr!("项目没有主目录", "The project has no main directory"))?;
         check_new_name(&plan, &name)?;
 
         // validate everything before touching git
@@ -802,14 +802,14 @@ impl Supervisor {
                 return Err(trf!("分支名“{branch}”不合法", "The branch name “{branch}” is invalid"));
             }
             if git::branch_exists(&repo.path, &branch) {
-                return Err(trf!("{} 里已经有分支 {branch}，请换一个环境名", "{} already has a branch {branch}; pick another environment name", repo.name));
+                return Err(trf!("{} 里已经有分支 {branch}，请换一个工作树名", "{} already has a branch {branch}; pick another worktree name", repo.name));
             }
             let dir = match given(&nr.dir) {
                 Some(d) => wtops::worktree_dir(&repo.path, &d, &repo.name, &name).map_err(|_| trf!("目录名“{d}”不合法（只能是仓库旁边的一个文件夹名，不能含 ..）", "The folder name “{d}” is invalid (it must be a single folder next to the repository, without ..)"))?,
                 None => wtops::worktree_dir(&repo.path, &project.settings.dir_pattern, &repo.name, &name)?,
             };
             if dir.exists() {
-                return Err(trf!("目录 {} 已存在，请换一个环境名", "The folder {} already exists; pick another environment name", dir.display()));
+                return Err(trf!("目录 {} 已存在，请换一个工作树名", "The folder {} already exists; pick another worktree name", dir.display()));
             }
             reqs.push(wtops::CreateRequest { repo: repo.name.clone(), repo_path: repo.path.clone(), base, branch, dir });
         }
@@ -856,10 +856,10 @@ impl Supervisor {
     pub async fn rename_env(&self, project_id: &str, env: &str, name: &str) -> Result<(), String> {
         let name = name.trim().to_string();
         if name.is_empty() {
-            return Err(tr!("环境名不能为空", "The environment name can't be empty").into());
+            return Err(tr!("工作树名不能为空", "The worktree name can't be empty").into());
         }
         if name.chars().count() > 60 {
-            return Err(tr!("环境名最长 60 个字符", "The environment name can be at most 60 characters").into());
+            return Err(tr!("工作树名最长 60 个字符", "The worktree name can be at most 60 characters").into());
         }
         let _op = self.env_op(project_id).lock_owned().await;
         let me = self.clone();
@@ -870,7 +870,7 @@ impl Supervisor {
             let (_p, _s, plan) = plan_sync(&me.inner, &id)?;
             let e = find_env(&plan, &env)?;
             if e.is_main {
-                return Err(tr!("主环境不能重命名", "The main environment can't be renamed").to_string());
+                return Err(tr!("主目录不能重命名", "The main directory can't be renamed").to_string());
             }
             me.store().update_project(&id, |p| {
                 let i = freeze(p, e);
@@ -890,7 +890,7 @@ impl Supervisor {
         {
             let (_p, _s, plan) = self.plan(project_id).await?;
             if find_env(&plan, env)?.is_main {
-                return Err(tr!("主环境不能隐藏", "The main environment can't be hidden").into());
+                return Err(tr!("主目录不能隐藏", "The main directory can't be hidden").into());
             }
         }
         self.stop_env(project_id, env).await?;
@@ -923,7 +923,7 @@ impl Supervisor {
             let lock = me.inner.plan_lock(&id);
             let _g = lock.lock().unwrap();
             me.store().update_project(&id, |p| {
-                let r = p.envs.iter_mut().find(|r| r.id == env).ok_or_else(|| trf!("环境 {env} 不存在", "Environment {env} does not exist"))?;
+                let r = p.envs.iter_mut().find(|r| r.id == env).ok_or_else(|| trf!("工作树 {env} 不存在", "Worktree {env} does not exist"))?;
                 r.hidden = false;
                 Ok(())
             })
@@ -973,7 +973,7 @@ impl Supervisor {
             let (project, _s, plan) = plan_sync(&me.inner, &id)?;
             let e = find_env(&plan, &env)?;
             if e.is_main {
-                return Err(tr!("主环境固定使用各仓库的主目录", "The main environment always uses each repository's main folder").to_string());
+                return Err(tr!("主目录固定使用各仓库的主目录", "The main directory always uses each repository's main folder").to_string());
             }
             let r = project.repos.iter().find(|r| r.name == repo).ok_or_else(|| trf!("仓库 {repo} 不存在", "Repository {repo} does not exist"))?;
             let target = match worktree.as_deref().map(str::trim).filter(|w| !w.is_empty()) {
@@ -1006,7 +1006,7 @@ impl Supervisor {
                 // adjusted by hand: from now on it no longer takes in worktrees that are discovered later
                 p.envs[i].auto = false;
                 if p.envs[i].members.values().all(|m| m.is_none()) {
-                    return Err(tr!("环境至少要有一个自己的工作树。不想要这个环境，请用“删除环境”或“隐藏环境”", "An environment needs at least one worktree of its own. To get rid of it, use “Delete Environment” or “Hide Environment”").to_string());
+                    return Err(tr!("工作树至少要有一个自己的工作树。不想要这个工作树，请用“删除工作树”或“隐藏工作树”", "A worktree needs at least one worktree of its own. To get rid of it, use “Delete Worktree” or “Hide Worktree”").to_string());
                 }
                 Ok(())
             })
@@ -1030,7 +1030,7 @@ impl Supervisor {
         let (project, _s, plan) = self.plan(project_id).await?;
         let e = find_env(&plan, env)?;
         if e.is_main {
-            return Err(tr!("主环境不能删除", "The main environment can't be deleted").into());
+            return Err(tr!("主目录不能删除", "The main directory can't be deleted").into());
         }
         let mut items: Vec<wtops::RemoveItem> = vec![];
         let mut worktrees: Vec<(String, git::Worktree)> = vec![];
@@ -1118,7 +1118,7 @@ impl Supervisor {
                 Err(n) => trf!("{}：{}", "{}: {}", i.repo, n.why),
             })
             .collect();
-        Err(trf!("环境没有删干净，剩下的部分还留在列表里，处理好以后可以再删除一次。\n{}", "The environment isn't fully deleted. What is left stays in the list, so you can delete it again once this is sorted out.\n{}", lines.join("\n")))
+        Err(trf!("工作树没有删干净，剩下的部分还留在列表里，处理好以后可以再删除一次。\n{}", "The worktree isn't fully deleted. What is left stays in the list, so you can delete it again once this is sorted out.\n{}", lines.join("\n")))
     }
 }
 
@@ -1195,7 +1195,7 @@ impl Supervisor {
             let mut out = vec![];
             for p in picks.iter().filter(|p| !p.files.is_empty()) {
                 let Some((repo, main, wt)) = pairs.iter().find(|(r, _, _)| *r == p.repo) else {
-                    return Err(trf!("{} 不在这个环境里", "{} is not in this environment", p.repo));
+                    return Err(trf!("{} 不在这个工作树里", "{} is not in this worktree", p.repo));
                 };
                 let files = wtops::copy_chosen(Path::new(main), Path::new(wt), &p.files)?;
                 if !files.is_empty() {

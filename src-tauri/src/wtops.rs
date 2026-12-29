@@ -79,9 +79,10 @@ fn has_symlink_component(root: &Path, rel: &str) -> bool {
     false
 }
 
-/// Collect git-ignored files of `main`, including files inside non-skipped ignored directories.
-fn collect_ignored_files(main: &Path) -> Result<Vec<String>, String> {
-    let (mut files, dirs) = git::ignored_entries(main)?;
+/// Collect git-ignored files of `main`: those that are ignored one by one, and those inside non-skipped ignored directories.
+fn collect_ignored_files(main: &Path) -> Result<(Vec<String>, Vec<String>), String> {
+    let (single, dirs) = git::ignored_entries(main)?;
+    let mut files = vec![];
     let mut budget = MAX_WALKED;
     for d in dirs {
         let skipped = d.split('/').any(|p| SKIPPED_DIRS.iter().any(|s| s.eq_ignore_ascii_case(p)));
@@ -89,16 +90,30 @@ fn collect_ignored_files(main: &Path) -> Result<Vec<String>, String> {
             walk_ignored(main, &d, 0, &mut budget, &mut files);
         }
     }
-    Ok(files)
+    Ok((single, files))
+}
+
+/// Is the file of an ignored directory meant by the patterns? What lies in a hidden directory (`.local/`, `.archive/`: notes, tools, old
+/// copies) is only meant by a pattern that has its path; a bare `.env` means the one of the project.
+fn meant_inside(patterns: &[String], rel: &str) -> bool {
+    let hidden = rel.rsplit_once('/').is_some_and(|(dirs, _)| dirs.split('/').any(|d| d.starts_with('.')));
+    if !hidden {
+        return matches_any(patterns, rel);
+    }
+    let by_path: Vec<String> = patterns.iter().filter(|p| p.contains('/')).cloned().collect();
+    matches_any(&by_path, rel)
 }
 
 /// The files "将会复制": git-ignored files of the main directory that match `patterns` (relative
 /// paths, forward slashes). Committed files such as `.env.example` are not ignored, so they never
 /// appear here; dependency, build and log directories are not entered.
 pub fn local_files(main: &Path, patterns: &[String]) -> Result<Vec<String>, String> {
-    let mut v: Vec<String> = collect_ignored_files(main)?
+    let (single, inside) = collect_ignored_files(main)?;
+    let mut v: Vec<String> = single
         .into_iter()
-        .filter(|rel| matches_any(patterns, rel) && !in_skipped_dir(rel) && main.join(rel).is_file())
+        .filter(|rel| matches_any(patterns, rel))
+        .chain(inside.into_iter().filter(|rel| meant_inside(patterns, rel)))
+        .filter(|rel| !in_skipped_dir(rel) && main.join(rel).is_file())
         .collect();
     v.sort();
     v.dedup();
@@ -176,7 +191,8 @@ pub fn looks_like_config(rel: &str) -> bool {
 
 /// Walk an ignored directory for files (skipping dependency and build directories), at most `budget` of them.
 fn walk_ignored(main: &Path, rel_dir: &str, depth: usize, budget: &mut usize, out: &mut Vec<String>) {
-    if depth > 4 || *budget == 0 {
+    // (a checkout of its own, such as a worktree that is kept inside the repository, is no part of this one)
+    if depth > 4 || *budget == 0 || main.join(rel_dir).join(".git").exists() {
         return;
     }
     let Ok(rd) = std::fs::read_dir(main.join(rel_dir)) else { return };
@@ -201,12 +217,11 @@ fn walk_ignored(main: &Path, rel_dir: &str, depth: usize, budget: &mut usize, ou
 /// What the 补齐 dialog offers for one worktree: git-ignored files of the main directory that match the
 /// copy list or look like configuration, that the worktree does not have. Suggested ones first.
 pub fn local_candidates(main: &Path, wt: &Path, patterns: &[String]) -> Result<Vec<LocalCandidate>, String> {
-    let files = collect_ignored_files(main)?;
-    let mut out: Vec<LocalCandidate> = files
-        .into_iter()
-        .filter(|rel| !in_skipped_dir(rel) && !wt.join(rel).exists())
-        .filter_map(|rel| {
-            let suggested = matches_any(patterns, &rel);
+    let (single, inside) = collect_ignored_files(main)?;
+    let marked = single.into_iter().map(|rel| (matches_any(patterns, &rel), rel)).chain(inside.into_iter().map(|rel| (meant_inside(patterns, &rel), rel)));
+    let mut out: Vec<LocalCandidate> = marked
+        .filter(|(_, rel)| !in_skipped_dir(rel) && !wt.join(rel).exists())
+        .filter_map(|(suggested, rel)| {
             if !suggested && !looks_like_config(&rel) {
                 return None;
             }
@@ -262,16 +277,16 @@ pub fn copy_chosen(main: &Path, dest: &Path, files: &[String]) -> Result<Vec<Str
 pub fn validate_env_name(name: &str) -> Result<String, String> {
     let n = name.trim();
     if n.is_empty() {
-        return Err(tr!("请填写环境名", "Enter an environment name").into());
+        return Err(tr!("请填写工作树名", "Enter a worktree name").into());
     }
     if n.chars().count() > 40 {
-        return Err(tr!("环境名最长 40 个字符", "The environment name can be at most 40 characters").into());
+        return Err(tr!("工作树名最长 40 个字符", "The worktree name can be at most 40 characters").into());
     }
     if n.starts_with(['.', '-']) || n.ends_with('.') {
-        return Err(tr!("环境名不能以 . 或 - 开头，不能以 . 结尾", "The environment name can't start with . or -, or end with .").into());
+        return Err(tr!("工作树名不能以 . 或 - 开头，不能以 . 结尾", "The worktree name can't start with . or -, or end with .").into());
     }
     if !n.chars().all(|c| c.is_alphanumeric() || matches!(c, '-' | '_' | '.')) {
-        return Err(tr!("环境名只能包含字母、数字、中文、- _ .（不能有空格或 / \\ 等符号）", "The environment name may contain letters, digits, Chinese characters and - _ . (no spaces or symbols like / \\)").into());
+        return Err(tr!("工作树名只能包含字母、数字、中文、- _ .（不能有空格或 / \\ 等符号）", "The worktree name may contain letters, digits, Chinese characters and - _ . (no spaces or symbols like / \\)").into());
     }
     Ok(n.to_string())
 }
@@ -630,5 +645,35 @@ mod tests {
         assert_eq!(norm_path(&d.to_string_lossy()), "/code/web_682");
         assert!(worktree_dir("/code/web", "../{env}", "web", "x").is_err());
         assert!(worktree_dir("/code/web", "", "web", "x").is_err());
+    }
+
+    #[test]
+    fn other_checkouts_and_hidden_folders_are_no_configuration_of_the_project() {
+        let d = tempfile::tempdir().unwrap();
+        let main = d.path();
+        let g = |a: &[&str]| assert!(std::process::Command::new("git").args(a).current_dir(main).output().unwrap().status.success());
+        g(&["init", "-q"]);
+        let put = |rel: &str| {
+            let f = main.join(rel);
+            std::fs::create_dir_all(f.parent().unwrap()).unwrap();
+            std::fs::write(f, "A=1\n").unwrap();
+        };
+        put("app/main.ts");
+        std::fs::write(main.join(".gitignore"), ".env\n.env.*\n/.local/\n/conf/\n/trees/\n").unwrap();
+        g(&["add", "."]);
+        for f in [".env", "app/.env.local", "conf/.env", ".local/old/.env", ".local/notes/.env.staging", "trees/login/.env"] {
+            put(f);
+        }
+        // a worktree has a `.git` file
+        std::fs::write(main.join("trees/login/.git"), "gitdir: x\n").unwrap();
+        let pats = crate::model::default_copy_files();
+        assert_eq!(local_files(main, &pats).unwrap(), [".env", "app/.env.local", "conf/.env"]);
+        let named = [".env".to_string(), ".local/old/.env".to_string()];
+        assert_eq!(local_files(main, &named).unwrap(), [".env", ".local/old/.env", "conf/.env"], "a path that is written out is meant");
+        let wt = tempfile::tempdir().unwrap();
+        let c = local_candidates(main, wt.path(), &pats).unwrap();
+        let of = |s: bool| c.iter().filter(|x| x.suggested == s).map(|x| x.path.as_str()).collect::<Vec<_>>();
+        assert_eq!(of(true), [".env", "app/.env.local", "conf/.env"]);
+        assert_eq!(of(false), [".local/notes/.env.staging", ".local/old/.env"], "offered, not ticked");
     }
 }

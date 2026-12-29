@@ -1,8 +1,5 @@
 @import "tailwindcss";
-/* fonts ship with the app (nothing is loaded from the network): Latin only, Chinese falls back to Microsoft YaHei UI.
-   Weights 400 and 600 only (YaHei has no medium). */
-@import "@fontsource/inter/latin-400.css";
-@import "@fontsource/inter/latin-600.css";
+/* the words are set in the system's own font, like the tools it stands next to; the font of the output ships with the app */
 @import "@fontsource/jetbrains-mono/latin-400.css";
 @import "@fontsource/jetbrains-mono/latin-600.css";
 
@@ -53,57 +50,55 @@
   --text-base: 14px; --text-base--line-height: 22px;
   --text-lg: 16px;   --text-lg--line-height: 24px;
   --text-xl: 20px;   --text-xl--line-height: 28px;
-  --font-sans: Inter, "Microsoft YaHei UI", "Microsoft YaHei", "PingFang SC", "Segoe UI", system-ui, sans-serif;
+  --font-sans: "Segoe UI Variable Text", "Segoe UI", "Noto Sans SC", "Microsoft YaHei UI", "Microsoft YaHei", system-ui, sans-serif;
   --font-mono: "JetBrains Mono", "Cascadia Mono", Consolas, "Microsoft YaHei UI", monospace;
   /* radius: Tailwind's defaults already ARE the scale (sm 4, md 6, lg 8, xl 12, 2xl 16); add the popup step */
-  --radius-pop: 10px;
+  --radius-sm: 5px; --radius-md: 7px; --radius-lg: 9px; --radius-xl: 12px; --radius-2xl: 16px;
+  --radius-pop: 12px;
   --shadow-pop: var(--shadow-2);
   --shadow-dialog: var(--shadow-3);
-  --ease-out: cubic-bezier(0.16, 1, 0.3, 1);
+  --ease-out: cubic-bezier(0.22, 1, 0.36, 1);
   --ease-in: cubic-bezier(0.7, 0, 0.84, 0);
   --ease-std: cubic-bezier(0.2, 0, 0, 1);
 }
 
 :root {
-  /* ---- surfaces: light: side < app < panel(white); subtle is a step darker than panel ---- */
-  --side: #fbfcfe;      /* sidebar, top chrome, status bar */
-  --app: #e4e6eb;        /* page canvas behind cards (tailwind: bg-app, bg-bg, bg-panel2) */
-  --panel: #ffffff;    /* cards, tables, inputs, dialogs, terminal, diff */
-  --raised: #ffffff;  /* menus, popovers, select lists, dialogs */
-  --subtle: #f4f6f8;  /* group header rows, table headers, sticky bars: one step darker than panel */
-  --hover: rgba(18, 22, 29, 0.045);
-  --sel: rgba(18, 22, 29, 0.07);                 /* selected row when the list does NOT have focus (neutral) */
-  --sel-active: rgba(57, 103, 193, 0.13);    /* selected row when the list has focus / the open item (accent tint) */
-  --line: rgba(18, 22, 29, 0.065);               /* structural hairlines: separators, card borders */
-  --line2: rgba(18, 22, 29, 0.13);             /* control borders (input, outline button) */
-  --line-strong: rgba(18, 22, 29, 0.42);  /* checkbox / radio / switch off-state outline (>= 3:1 against panel) */
+  /* ---- surfaces ---- */
+  --side: #f9f9f9; --app: #f9f9f9;   /* the frame: side bar, title bar */
+  --panel: #ffffff;    /* the page */
+  --raised: #ffffff;   /* buttons, fields, menus, dialogs: a step above the page */
+  --subtle: #f9f9f9;
+  --hover: rgba(0, 0, 0, 0.04);
+  --sel: rgba(0, 0, 0, 0.07);
+  --sel-active: rgba(0, 0, 0, 0.1);
+  --hair: #f0f0f0;     /* between rows */
+  --line: #ebebeb;     /* between parts */
+  --canvas: #f7f7f7;
+  --line2: #e4e4e4;    /* round buttons and fields */
+  --line-strong: #8f8f8f;
   /* ---- text ---- */
-  --text: #14161a;
-  --text2: #57585a;   /* secondary: >= 7:1 on panel */
-  --muted: #737476;   /* tertiary / placeholder / meta (tailwind: text-faint): >= 4.5:1 on panel and side */
-  /* ---- accent (interactive: primary button, focus, selection tint, checkbox, link, HEAD) ---- */
-  --accent: #3967c1;
-  --accent-hover: #2855ad;
-  --accent-bg: #e6f0ff;     /* chip / soft button / selected card fill */
-  --accent-bg2: #d3e4ff;   /* stronger tint (pressed soft, selected+hover) */
-  --on-accent: #ffffff;
-  --focus: #4777d2;
-  --accent-fg: #3967c1;  /* accent as TEXT / icon colour (== --accent unless the fill is too dark for text, e.g. D2 dark) */
-  --accent-grad: linear-gradient(180deg, #3967c1, #3967c1);  /* primary button / logo glow fill */
-  --on-accent-grad: #ffffff;
+  --text: #0d0d0d;
+  --text2: #5d5d5d;
+  --muted: #707070;
+  /* ---- what is pressed ---- */
+  --accent: #0d0d0d; --accent-hover: #2e2e2e; --accent-bg: #eeeeee; --accent-bg2: #e7e7e7; --on-accent: #ffffff;
+  --focus: #0d0d0d; --accent-fg: #0d0d0d; --accent-grad: linear-gradient(180deg, #0d0d0d, #0d0d0d); --on-accent-grad: #ffffff;
+  /* ---- a service over time ---- */
+  --hot: #d9661f; --hot-text: #a84a12; --hot-bg: #fdf3ec; --tile: #f4f8f6;   /* it uses more and more */
+  --on: #10a37f; --on-wash: rgba(16, 163, 127, 0.1);
   /* ---- status: --x text/icon (AA on panel and on its own -bg), -bg tint, -bd border, -solid dot / bar fill ---- */
-  --ok: #26753e; --ok-bg: #ebf6ed; --ok-bd: #b6ddbd; --ok-solid: #579f68;
-  --warn: #8c5f0e; --warn-bg: #f9f1e7; --warn-bd: #e9cca6; --warn-solid: #c78a33;
-  --bad: #af3d36; --bad-bg: #fdefed; --bad-bd: #f6c3bc; --bad-solid: #d6645a;
+  --ok: #0b7d57; --ok-bg: #e6f5ee; --ok-bd: #a9dcc6; --ok-solid: #12a876;
+  --warn: #93610a; --warn-bg: #fbefd6; --warn-bd: #ecd2a2; --warn-solid: #e2a43a;
+  --bad: #b3362d; --bad-bg: #fcefed; --bad-bd: #f0cdc8; --bad-solid: #d1453b;
   --info: #3f62a2; --info-bg: #edf3fe; --info-bd: #bcd2f9; --info-solid: #698ccc;
   --ext: #685c81; --ext-bg: #f4f0fc; --ext-bd: #d7c9f3; --ext-solid: #9185a9;
-  --idle: #7e8084;
+  --idle: #9b9b9b;
   --danger: #b3261e; --on-danger: #ffffff;
   /* ---- terminal (follows the theme: the terminal IS the page) ---- */
   --term: var(--panel);
   --term-text: var(--text);
   --term-dim: var(--muted);
-  --prompt: var(--accent);
+  --prompt: var(--ok);
   --ansi-0: #212429; /* black */
   --ansi-1: #b32322; /* red */
   --ansi-2: #00792f; /* green */
@@ -184,45 +179,42 @@
 }
 
 [data-theme="dark"] {
-  /* ---- surfaces: dark: elevation = lighter. side < app < panel < raised ---- */
-  --side: #1f2024;      /* sidebar, top chrome, status bar */
-  --app: #2d2f33;        /* page canvas behind cards (tailwind: bg-app, bg-bg, bg-panel2) */
-  --panel: #18191d;    /* cards, tables, inputs, dialogs, terminal, diff */
-  --raised: #282a2f;  /* menus, popovers, select lists, dialogs */
-  --subtle: rgba(255, 255, 255, 0.03);  /* group header rows, table headers, sticky bars: LIGHTER than panel (white 3.5%), never darker */
-  --hover: rgba(255, 255, 255, 0.06);
-  --sel: rgba(255, 255, 255, 0.1);                 /* selected row when the list does NOT have focus (neutral) */
-  --sel-active: rgba(123, 164, 240, 0.22);    /* selected row when the list has focus / the open item (accent tint) */
-  --line: rgba(255, 255, 255, 0.07);               /* structural hairlines: separators, card borders */
-  --line2: rgba(255, 255, 255, 0.14);             /* control borders (input, outline button) */
-  --line-strong: rgba(255, 255, 255, 0.36);  /* checkbox / radio / switch off-state outline (>= 3:1 against panel) */
+  /* ---- surfaces ---- */
+  --side: #171717; --app: #171717;
+  --panel: #212121;
+  --raised: #2a2a2a;
+  --subtle: rgba(255, 255, 255, 0.03);
+  --hover: rgba(255, 255, 255, 0.05);
+  --sel: rgba(255, 255, 255, 0.1);
+  --sel-active: rgba(255, 255, 255, 0.14);
+  --hair: #2b2b2b;
+  --line: #303030;
+  --canvas: #1a1a1a;
+  --line2: #3a3a3a;
+  --line-strong: #8a8a8a;
   /* ---- text ---- */
-  --text: #e6e8eb;
-  --text2: #b0b1b2;   /* secondary: >= 7:1 on panel */
-  --muted: #8d8e8f;   /* tertiary / placeholder / meta (tailwind: text-faint): >= 4.5:1 on panel and side */
-  /* ---- accent (interactive: primary button, focus, selection tint, checkbox, link, HEAD) ---- */
-  --accent: #7ba4f0;
-  --accent-hover: #8ab4ff;
-  --accent-bg: #202e47;     /* chip / soft button / selected card fill */
-  --accent-bg2: #273c64;   /* stronger tint (pressed soft, selected+hover) */
-  --on-accent: #0c1421;
-  --focus: #87b1fd;
-  --accent-fg: #7ba4f0;  /* accent as TEXT / icon colour (== --accent unless the fill is too dark for text, e.g. D2 dark) */
-  --accent-grad: linear-gradient(180deg, #7ba4f0, #7ba4f0);  /* primary button / logo glow fill */
-  --on-accent-grad: #0c1421;
+  --text: #ececec;
+  --text2: #b4b4b4;
+  --muted: #9b9b9b;
+  /* ---- what is pressed ---- */
+  --accent: #f2f2f2; --accent-hover: #ffffff; --accent-bg: #313131; --accent-bg2: #3b3b3b; --on-accent: #171717;
+  --focus: #ececec; --accent-fg: #ececec; --accent-grad: linear-gradient(180deg, #f2f2f2, #f2f2f2); --on-accent-grad: #171717;
+  /* ---- a service over time ---- */
+  --hot: #f29457; --hot-text: #f5a877; --hot-bg: #33271f; --tile: #272b29;
+  --on: #2fc296; --on-wash: rgba(47, 194, 150, 0.14);
   /* ---- status: --x text/icon (AA on panel and on its own -bg), -bg tint, -bd border, -solid dot / bar fill ---- */
-  --ok: #76c788; --ok-bg: #233226; --ok-bd: #295935; --ok-solid: #69b27a;
-  --warn: #e5b568; --warn-bg: #362c1c; --warn-bd: #65470f; --warn-solid: #e8b458;
-  --bad: #f38277; --bad-bg: #3c2826; --bad-bd: #733a35; --bad-solid: #e47c72;
+  --ok: #6ee7b7; --ok-bg: #17332a; --ok-bd: #22564a; --ok-solid: #34d399;
+  --warn: #e8b563; --warn-bg: #352b1a; --warn-bd: #65470f; --warn-solid: #e6a93f;
+  --bad: #ff9f94; --bad-bg: #40211f; --bad-bd: #74382f; --bad-solid: #e8705f;
   --info: #8eb1f1; --info-bg: #262e3d; --info-bd: #344c79; --info-solid: #809fd7;
   --ext: #b8a8d8; --ext-bg: #302a3b; --ext-bd: #544272; --ext-solid: #a496bf;
-  --idle: #7e8085;
+  --idle: #7a7a7a;
   --danger: #e0685c; --on-danger: #1c0b09;
   /* ---- terminal (follows the theme: the terminal IS the page) ---- */
   --term: var(--panel);
   --term-text: var(--text);
   --term-dim: var(--muted);
-  --prompt: var(--accent);
+  --prompt: var(--ok);
   --ansi-0: #67696c; /* black */
   --ansi-1: #ff7064; /* red */
   --ansi-2: #53be70; /* green */
@@ -326,7 +318,7 @@
   --dur-3: 160ms;  /* menu / popover in, tab indicator, row insert */
   --dur-4: 200ms;  /* dialog in, toast in, tree expand (<= 30 rows). ui-check asserts .modal is 150-200 ms */
   --dur-5: 280ms;  /* sidebar collapse, panel slide: the longest allowed */
-  --ease-out: cubic-bezier(0.16, 1, 0.3, 1);   /* entrances: fast start, long soft landing */
+  --ease-out: cubic-bezier(0.22, 1, 0.36, 1);   /* entrances: fast start, long soft landing */
   --ease-in: cubic-bezier(0.7, 0, 0.84, 0);    /* exits */
   --ease-std: cubic-bezier(0.2, 0, 0, 1);      /* moves inside the screen (indicator slide, resize, collapse) */
   /* z layers (the numbers the app already uses are kept) */
@@ -340,8 +332,8 @@ body {
   background: var(--app);
   color: var(--text);
   font-family: var(--font-sans);
-  font-size: 13px;
-  line-height: 20px;
+  font-size: 14px;
+  line-height: 22px;
   font-weight: 400;
   overflow: hidden;
   text-rendering: auto;   /* never optimizeLegibility: slow on long lists, no effect on CJK */
@@ -381,16 +373,16 @@ input[type="checkbox"]:hover:not(:disabled), input[type="radio"]:hover:not(:disa
 input[type="checkbox"]:checked, input[type="checkbox"]:indeterminate { background-color: var(--accent); border-color: var(--accent); }
 input[type="checkbox"]:checked { background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12' fill='none' stroke='%23fff' stroke-width='2.25' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M2.5 6.4l2.4 2.4 4.6-5.2'/%3E%3C/svg%3E"); }
 input[type="checkbox"]:indeterminate { background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12' fill='none' stroke='%23fff' stroke-width='2.25' stroke-linecap='round'%3E%3Cpath d='M3 6h6'/%3E%3C/svg%3E"); }
-[data-theme="dark"] input[type="checkbox"]:checked { background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12' fill='none' stroke='%230c1421' stroke-width='2.25' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M2.5 6.4l2.4 2.4 4.6-5.2'/%3E%3C/svg%3E"); }
-[data-theme="dark"] input[type="checkbox"]:indeterminate { background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12' fill='none' stroke='%230c1421' stroke-width='2.25' stroke-linecap='round'%3E%3Cpath d='M3 6h6'/%3E%3C/svg%3E"); }
+[data-theme="dark"] input[type="checkbox"]:checked { background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12' fill='none' stroke='%23131816' stroke-width='2.25' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M2.5 6.4l2.4 2.4 4.6-5.2'/%3E%3C/svg%3E"); }
+[data-theme="dark"] input[type="checkbox"]:indeterminate { background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12' fill='none' stroke='%23131816' stroke-width='2.25' stroke-linecap='round'%3E%3Cpath d='M3 6h6'/%3E%3C/svg%3E"); }
 input[type="radio"]:checked { background-color: var(--accent); border-color: var(--accent); box-shadow: inset 0 0 0 3px var(--panel); }
 input[type="checkbox"]:disabled, input[type="radio"]:disabled { border-color: var(--line); background-color: var(--subtle); }
 input[type="checkbox"]:checked:disabled, input[type="checkbox"]:indeterminate:disabled { background-color: color-mix(in srgb, var(--accent) 38%, var(--panel)); border-color: transparent; }
 
 /* motion keyframes: transform and opacity only */
 @keyframes fade-in { from { opacity: 0; } to { opacity: 1; } }
-@keyframes pop-in { from { opacity: 0; transform: translateY(-4px) scale(0.98); } to { opacity: 1; transform: none; } }
-@keyframes modal-in { from { opacity: 0; transform: translateY(8px) scale(0.98); } to { opacity: 1; transform: none; } }
+@keyframes pop-in { from { opacity: 0; transform: translateY(-6px) scale(0.97); } to { opacity: 1; transform: none; } }
+@keyframes modal-in { from { opacity: 0; transform: scale(0.94); } 45% { opacity: 1; } to { opacity: 1; transform: none; } }
 @keyframes toast-in { from { opacity: 0; transform: translateX(16px); } to { opacity: 1; transform: none; } }
 @keyframes row-in { from { opacity: 0; transform: translateY(-4px); } to { opacity: 1; transform: none; } }
 @keyframes dot-ping { 0% { box-shadow: 0 0 0 0 color-mix(in srgb, var(--warn-solid) 55%, transparent); } 100% { box-shadow: 0 0 0 6px transparent; } }
@@ -401,7 +393,7 @@ input[type="checkbox"]:checked:disabled, input[type="checkbox"]:indeterminate:di
 .spin { animation: spin 0.9s linear infinite; }
 .pop { animation: pop-in var(--dur-3) var(--ease-out); transform-origin: var(--origin, top left); }
 .backdrop { animation: fade-in var(--dur-3) linear; }
-.modal { animation: modal-in var(--dur-4) var(--ease-out); }
+.modal { animation: modal-in var(--dur-4) var(--ease-out); transform-origin: var(--from, 50% 40%); }
 .toast { animation: toast-in var(--dur-4) var(--ease-out); }
 .tip { animation: fade-in var(--dur-2) linear; }
 .peek { animation: peek-in var(--dur-3) var(--ease-out); }
@@ -419,30 +411,24 @@ input[type="checkbox"]:checked:disabled, input[type="checkbox"]:indeterminate:di
 @media (prefers-reduced-motion: reduce) {
   /* remove movement, keep information: loops stop, slides/scales go, fades stay instantaneous; the spinner stays (it is feedback, not decoration) */
   *:not(.spin), *:not(.spin)::before, *:not(.spin)::after {
-    animation-duration: 0.01ms !important; animation-iteration-count: 1 !important; transition-duration: 0.01ms !important; scroll-behavior: auto !important;
+    animation-duration: 0.01ms !important; animation-delay: 0s !important; animation-iteration-count: 1 !important; transition-duration: 0.01ms !important; scroll-behavior: auto !important;
   }
   .dot[data-tone="run"] { box-shadow: 0 0 0 3px color-mix(in srgb, var(--warn-solid) 35%, transparent); }   /* static ring instead of the ping */
 }
 
 /* =====================================================================================================
-   ISLANDS direction: calm process-first UI in the look of IntelliJ IDEA's New UI "Islands" theme (macOS-style roundness, Windows 10 header).
-   Panels (sidebar, tables, diff, details) are rounded ISLANDS on a window background, separated by a small gap instead of hard lines.
-   Facts used from JetBrains' Islands documentation (plugins.jetbrains.com/docs/intellij/supporting-islands-theme.html):
-     island radius 10px (Island.arc 20 = 2x), gap between islands 4px (Island.borderWidth 5 minus 1), compact 8px / 3px,
-     island border colour = tool window background (no visible border), status bar / stripe / main toolbar borders transparent,
-     main window background LIGHTER than the islands in dark themes and DARKER in light themes, contrast island vs window >= 1.20:1.
-   Variables: --window-bg, --island-*, --header-h, --sel-radius, --wc-* (window controls).
-   --app is the WINDOW background (the frame between the islands). --side = tool-window islands (sidebar), --panel = editor-like islands.
-   Text that sits directly on --window-bg (status bar, header) must use --text2, not --muted (muted is 3.7:1 there).
+   ONE SHEET ON A DESK. The sidebar and the title bar lie on the desk (--app); the page is a white sheet on it (.sheet).
+   Pressing and choosing are ink (--accent), so a colour on the screen always means the state of something: green runs, amber is on its
+   way, red broke, violet runs outside Kovra. What moves at rest is alive; the rest of the motion answers a press (src/lib/motion.ts).
    ===================================================================================================== */
 :root {
   --window-bg: var(--app);
-  --island-gap: 4px; --island-radius: 10px; --island-gap-compact: 3px; --island-radius-compact: 8px;
+  --island-gap: 8px; --island-radius: 12px;
   --header-h: 40px; --h-status: 28px;
   --sel-radius: 6px;                 /* tree / list / table row selection is a rounded pill inset by 4px */
-  --r-xs: 4px; --r-sm: 6px; --r-md: 8px; --r-pop: 10px; --r-lg: 12px; --r-xl: 12px;
+  --r-xs: 4px; --r-sm: 7px; --r-md: 9px; --r-pop: 12px; --r-lg: 16px; --r-xl: 16px;
   --h-xs: 20px; --h-sm: 24px; --h-md: 28px; --h-lg: 32px; --h-row-2: 44px; --h-bar: 40px;
-  --dur-1: 80ms; --dur-2: 120ms; --dur-3: 140ms; --dur-4: 180ms; --dur-5: 240ms;   /* calm: no overshoot, dialog 180 ms */
+  --dur-1: 100ms; --dur-2: 140ms; --dur-3: 170ms; --dur-4: 200ms; --dur-5: 280ms;
   --focus-ring: 0 0 0 2px var(--panel), 0 0 0 4px var(--focus);
   --shadow-btn: none;
   --wc-w: 46px; --wc-hover: var(--hover); --wc-close-hover: #c42b1c;
@@ -450,27 +436,78 @@ input[type="checkbox"]:checked:disabled, input[type="checkbox"]:indeterminate:di
 }
 :root:not([data-theme="dark"]) {
   --shadow-1: none;
-  --shadow-2: 0 0 0 1px rgba(20, 24, 33, 0.07), 0 6px 20px -4px rgba(20, 24, 33, 0.18);
-  --shadow-3: 0 0 0 1px rgba(20, 24, 33, 0.08), 0 16px 44px -10px rgba(20, 24, 33, 0.30);
-  --scrim: rgba(20, 24, 33, 0.28);
+  --shadow-2: 0 0 0 1px rgba(21, 32, 29, 0.07), 0 6px 20px -4px rgba(21, 32, 29, 0.18);
+  --shadow-3: 0 0 0 1px rgba(20, 26, 24, 0.06), 0 40px 90px -30px rgba(20, 26, 24, 0.35);
+  --scrim: rgba(26, 28, 31, 0.22);
 }
 [data-theme="dark"] {
   --shadow-1: none;
   --shadow-2: 0 0 0 1px rgba(255, 255, 255, 0.08), 0 6px 20px -4px rgba(0, 0, 0, 0.55);
-  --shadow-3: 0 0 0 1px rgba(255, 255, 255, 0.09), 0 16px 44px -10px rgba(0, 0, 0, 0.7);
+  --shadow-3: 0 0 0 1px rgba(255, 255, 255, 0.07), 0 40px 90px -30px #000;
   --scrim: rgba(0, 0, 0, 0.5);
 }
-/* status dots: shape + colour (identical to the process direction) */
-.dot { width: 10px; height: 10px; border-radius: 50%; flex: none; display: inline-block; box-sizing: border-box; }
-.dot[data-tone="ok"] { background: var(--st-running); box-shadow: none; animation: none; }
-.dot[data-tone="run"] { background: transparent; border: 2px solid color-mix(in srgb, var(--st-starting) 30%, transparent); border-top-color: var(--st-starting); animation: spin 0.9s linear infinite; box-shadow: none; }
-.dot[data-tone="idle"] { background: transparent; box-shadow: inset 0 0 0 1.5px var(--st-stopped); animation: none; }
-.dot[data-tone="bad"] { background: var(--st-crashed) linear-gradient(45deg, transparent 43%, #fff 43% 57%, transparent 57%) center / 6px 6px no-repeat; position: relative; box-shadow: none; animation: none; }
-.dot[data-tone="bad"]::after { content: ""; position: absolute; inset: 2px; background: linear-gradient(-45deg, transparent 43%, #fff 43% 57%, transparent 57%); }
-.dot[data-tone="warn"] { background: var(--st-warning); border-radius: 2px; clip-path: polygon(50% 0, 100% 100%, 0 100%); animation: none; box-shadow: none; }
-.dot[data-tone="ext"] { background: transparent; box-shadow: inset 0 0 0 1.5px var(--st-external); border: 0; border-radius: 50%; animation: none; }
-@media (prefers-reduced-motion: reduce) { .dot[data-tone="run"] { animation: none; border-top-color: var(--st-starting); border-right-color: var(--st-starting); } }
+/* what something is, small. Full = runs, ring = rests, green ring = runs, started by another program */
+.dot { width: 7px; height: 7px; border-radius: 50%; flex: none; display: inline-block; box-sizing: border-box; }
+.dot[data-tone="ok"] { background: var(--on); }
+.dot[data-tone="run"] { background: var(--on); animation: breathe 0.9s ease-in-out infinite alternate; }
+.dot[data-tone="idle"] { background: transparent; box-shadow: inset 0 0 0 1.5px var(--idle); }
+.dot[data-tone="bad"] { background: var(--bad-solid); }
+.dot[data-tone="warn"] { background: var(--warn-solid); animation: none; }
+.dot[data-tone="ext"] { background: transparent; box-shadow: inset 0 0 0 1.5px var(--on); }
+@keyframes breathe { from { opacity: 0.3; } to { opacity: 1; } }
 
+/* =================== the sheet, the gliding selection, the trace =================== */
+.sheet { border-radius: var(--island-radius); background: var(--panel); box-shadow: 0 0 0 1px var(--line), 0 1px 2px rgba(21, 32, 29, 0.03), 0 8px 24px -18px rgba(21, 32, 29, 0.18); }
+[data-theme="dark"] .sheet { box-shadow: 0 0 0 1px var(--line); }
+
+/* the chosen item of a group draws the selection behind itself; src/lib/motion.ts lets it start from the item chosen before */
+[data-glide] .gi { position: relative; isolation: isolate; transition: color var(--dur-2) linear; }
+[data-glide] .gi::before { content: ""; position: absolute; left: 0; top: 0; width: 100%; height: 100%; border-radius: inherit; z-index: -1; pointer-events: none; opacity: 0; background: var(--glide, var(--sel)); }
+[data-glide] .gi[data-on]::before { opacity: 1; }
+[data-glide="line"] .gi::before { top: auto; bottom: 0; height: 2px; border-radius: 2px; background: var(--accent); }
+[data-glide="card"] .gi::before { background: var(--panel); box-shadow: 0 0 0 1px var(--line), 0 1px 3px rgba(21, 32, 29, 0.08); }
+[data-theme="dark"] [data-glide="card"] .gi::before { background: rgba(232, 245, 240, 0.12); box-shadow: none; }
+
+.trace { overflow: hidden; -webkit-mask-image: linear-gradient(90deg, transparent, #000 28%); mask-image: linear-gradient(90deg, transparent, #000 28%); }
+.trace path { fill: none; stroke: var(--ok-solid); stroke-width: 1.5; stroke-linejoin: round; stroke-linecap: round; stroke-dasharray: 1 0; }
+.trace path[data-flat] { stroke: var(--line2); }
+.trace circle { fill: var(--ok-solid); }
+.trace[data-tone="run"] path { stroke: var(--warn-solid); opacity: 0.55; }
+.trace[data-tone="bad"] path { stroke: var(--bad-solid); opacity: 0.7; }
+
+/* a page comes in: only its opacity and a few pixels, on the way to it (never while it is used) */
+@keyframes page-in { from { opacity: 0; transform: translateY(5px); } to { opacity: 1; transform: none; } }
+.page-in { animation: page-in 240ms var(--ease-out); }
+
+/* the window opens once: the sheet settles, the sidebar's rows follow each other, the traces draw themselves */
+@keyframes sheet-in { from { opacity: 0; transform: translateY(14px) scale(0.992); } to { opacity: 1; transform: none; } }
+@keyframes side-in { from { opacity: 0; transform: translateX(-8px); } to { opacity: 1; transform: none; } }
+@keyframes trace-in { from { stroke-dasharray: 0 1; } to { stroke-dasharray: 1 0; } }
+[data-opening] .island { animation: sheet-in 520ms var(--ease-out) backwards; }
+[data-opening] [data-testid="sidebar"] [data-nav] { animation: side-in 420ms var(--ease-out) backwards; animation-delay: calc(var(--i, 4) * 26ms + 60ms); }
+[data-opening] .trace path { animation: trace-in 900ms var(--ease-out) 320ms backwards; }
+[data-opening] .trace circle { animation: fade-in 300ms linear 900ms backwards; }
+
+/* pressing: a button gives a little, its icon changes over */
+[data-btn], .press { transition: background-color var(--dur-1) linear, border-color var(--dur-1) linear, color var(--dur-1) linear, opacity var(--dur-2) linear, transform var(--dur-2) var(--ease-out); }
+[data-btn]:active:not(:disabled), .press:active { transform: scale(0.96); }
+@keyframes icon-in { from { opacity: 0; scale: 0.5; } to { opacity: 1; scale: 1; } }
+[data-swap] [data-btn] > svg { animation: icon-in 220ms var(--ease-out); }
+[data-swap] [data-btn] > svg.spin { animation: spin 0.9s linear infinite, icon-in 220ms var(--ease-out); }
+
+[data-btn][data-pressed] { background: var(--sel); color: var(--text); }
+
+/* a row of the table: what it is stays quiet about what could be done with it until it is looked at; the way to run it is always there */
+.row-acts > * { opacity: 0; transition: opacity var(--dur-2) linear; }
+.row-acts > .\!text-ok, .row-acts > [aria-busy], .row-acts > [data-testid="row-takeover"] { opacity: 0.75; }
+:is([data-row]:hover, [data-row]:focus-visible, [data-row]:focus-within) > .row-acts > * { opacity: 1; }
+@media (hover: none) { .row-acts > * { opacity: 1; } }
+/* the table comes in cell by cell but the names, which may be on their way from the page of a process */
+.rows [data-row] > :not(:has([data-testid="row-name"])) { animation: fade-in 260ms linear; }
+
+/* light and dark: the new theme spreads from the press that chose it (motion.ts) */
+.theme-spread::view-transition-old(root), .theme-spread::view-transition-new(root) { animation: none; mix-blend-mode: normal; }
+.theme-spread::view-transition-new(root) { z-index: 1; }
 
 /* =================== component rules =================== */
 /* ---- header chips (status, branch, port) ---- */
@@ -592,7 +629,7 @@ body:has([role="dialog"][aria-modal="true"]) [data-testid="toasts"] { z-index: 4
 .grow[data-hl="on"] [data-testid="gg-subject"] { font-weight: 600; }
 .grow[data-hit="true"] { background: color-mix(in srgb, var(--accent) 9%, transparent); }
 .grow[data-sel="true"] { background: var(--sel); }
-.grow[data-hit="true"][data-sel="true"] { background: color-mix(in srgb, var(--accent) 17%, var(--sel)); }
+.grow[data-hit="true"][data-sel="true"] { background: var(--sel-active); }
 .grow:hover:not([data-sel="true"]) { background: var(--hover); }
 .gmark { background: color-mix(in srgb, var(--warn) 38%, transparent); color: inherit; border-radius: 2px; }
 
@@ -607,8 +644,8 @@ body:has([role="dialog"][aria-modal="true"]) [data-testid="toasts"] { z-index: 4
 .grow2 { cursor: default; }
 .grow2:hover { background: var(--hover); }
 .grow2[data-cur="true"] { background: var(--sel); }
-.grow2[data-open="true"] { background: color-mix(in srgb, var(--accent) 13%, transparent); }
-.grow2[data-cur="true"][data-open="true"] { background: color-mix(in srgb, var(--accent) 20%, var(--sel)); }
+.grow2[data-open="true"] { background: var(--sel); }
+.grow2[data-cur="true"][data-open="true"] { background: var(--sel-active); }
 
 .dscroll { overflow: auto; position: relative; font: 12px/20px var(--font-mono); tab-size: 4; background: var(--panel); }
 .dscroll.nobar { scrollbar-width: none; }
@@ -729,5 +766,5 @@ body:has([role="dialog"][aria-modal="true"]) [data-testid="toasts"] { z-index: 4
 .btn-danger:hover:not(:disabled) { background: color-mix(in srgb, var(--danger) 86%, #000) !important; }
 
 /* 设置: the app's sidebar on the left; on the right, grouped cards on a quiet canvas (a card is one step above it) */
-.settings-shell { --set-canvas: var(--subtle); --set-card: var(--panel); }
-[data-theme="dark"] .settings-shell { --set-canvas: var(--panel); --set-card: color-mix(in srgb, var(--raised) 78%, var(--panel)); }
+.settings-shell { --set-canvas: var(--panel); --set-card: var(--subtle); }
+[data-theme="dark"] .settings-shell { --set-canvas: var(--panel); --set-card: rgba(232, 245, 240, 0.035); }

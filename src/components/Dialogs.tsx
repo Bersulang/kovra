@@ -16,7 +16,7 @@ export function CloseConfirm({ summary }: { summary: RunningSummary }) {
   const [remember, setRemember] = useState(false);
 
   const hasRunning = summary.count > 0;
-  const nameOf = (id: string) => (id === "main" ? t("主环境") : (view?.environments.find((e) => e.id === id)?.name ?? id));
+  const nameOf = (id: string) => (id === "main" ? t("主目录") : (view?.environments.find((e) => e.id === id)?.name ?? id));
   const byEnv = new Map<string, number>();
   for (const s of summary.services) {
     const env = s.key.split("::")[1];
@@ -67,7 +67,7 @@ export function ConflictDialog({ env, conflicts, restart }: { env: string; confl
   const name = view?.environments.find((e) => e.id === env)?.name ?? env;
   return (
     <Modal
-      title={t("目录正被其它环境使用")}
+      title={t("目录正被其它工作树使用")}
       width={560}
       onClose={dismissConflict}
       footer={
@@ -84,7 +84,7 @@ export function ConflictDialog({ env, conflicts, restart }: { env: string; confl
         <div className="flex items-start gap-2 rounded-xl border border-[var(--err-bd)] bg-[var(--err-bg)] px-3.5 py-3 text-[13px] text-err">
           <TriangleAlert size={16} className="mt-0.5 shrink-0" />
           <div>
-            <div className="font-semibold">{tr("启动 {name}{p1} 会与其它环境共用同一目录", { name, p1: restart ? t("（重启）") : "" })}</div>
+            <div className="font-semibold">{tr("启动 {name}{p1} 会与其它工作树共用同一目录", { name, p1: restart ? t("（重启）") : "" })}</div>
             <div className="mt-0.5 leading-5">{t("同时运行会共用构建产物和本地文件，容易互相干扰。")}</div>
           </div>
         </div>
@@ -92,17 +92,17 @@ export function ConflictDialog({ env, conflicts, restart }: { env: string; confl
           {conflicts.map((c) => (
             <li key={c.worktree + c.env} className="rounded-lg border border-line bg-panel2 px-3 py-2 text-[13px]">
               <div className="break-all font-mono text-[12px]">{c.worktree}</div>
-              <div className="mt-0.5 text-muted">{tr("环境 {b} 正在运行：{p1}", { b: <b className="text-fg">{c.env}</b>, p1: c.services.join(sep()) })}</div>
+              <div className="mt-0.5 text-muted">{tr("工作树 {b} 正在运行：{p1}", { b: <b className="text-fg">{c.env}</b>, p1: c.services.join(sep()) })}</div>
             </li>
           ))}
         </ul>
-        <p className="m-0 text-[12px] text-muted">{t("如需隔离，可在环境菜单的「调整仓库目录」中更换工作树目录。")}</p>
+        <p className="m-0 text-[12px] text-muted">{t("如需隔离，可在工作树菜单的「调整仓库目录」中更换工作树目录。")}</p>
       </div>
     </Modal>
   );
 }
 
-/** "删除环境": stop it, optionally delete its worktrees (refused with uncommitted changes), branches stay. */
+/** "删除工作树": stop it, optionally delete its worktrees (refused with uncommitted changes), branches stay. */
 export function DeleteEnvDialog({ envId }: { envId: string }) {
   const { view, projectId, setDeleteEnv, refresh, notify, selectEnv, guard } = useStore();
   const env = view?.environments.find((e) => e.id === envId);
@@ -129,7 +129,7 @@ export function DeleteEnvDialog({ envId }: { envId: string }) {
       await refresh();
       // (once its pages are gone: one that is open would ask for the terminal again)
       if (remove) forgetServices(env.services.map((s) => s.key));
-      notify(remove ? t("已删除环境“{name}”，分支保留", { name: env.name }) : t("已隐藏环境“{name}”，工作树保留", { name: env.name }));
+      notify(remove ? t("已删除工作树“{name}”，分支保留", { name: env.name }) : t("已隐藏工作树“{name}”，工作树保留", { name: env.name }));
       close();
     } catch (e) {
       setError(String(e instanceof Error ? e.message : e));
@@ -146,7 +146,7 @@ export function DeleteEnvDialog({ envId }: { envId: string }) {
   };
   return (
     <Modal
-      title={t("删除环境“{name}”", { name: env.name })}
+      title={t("删除工作树“{name}”", { name: env.name })}
       width={540}
       onClose={close}
       footer={
@@ -154,13 +154,13 @@ export function DeleteEnvDialog({ envId }: { envId: string }) {
           <span className="flex-1" />
           <Button onClick={close}>{t("取消")}</Button>
           <Button variant="primary" className="btn-danger" disabled={busy} onClick={start}>
-            {remove ? t("删除环境") : t("隐藏环境")}
+            {remove ? t("删除工作树") : t("隐藏工作树")}
           </Button>
         </>
       }
     >
       <div className="space-y-3 px-5 py-4 text-[13px] leading-6">
-        <p className="m-0">{t("删除前会自动停止该环境的服务。")}</p>
+        <p className="m-0">{t("删除前会自动停止该工作树的服务。")}</p>
         <label className="flex items-start gap-2.5 rounded-xl border border-line bg-panel2 px-3.5 py-3">
           <input type="checkbox" checked={remove} onChange={(e) => setRemove(e.target.checked)} className="mt-1 h-4 w-4 accent-[var(--accent)]" />
           <span>

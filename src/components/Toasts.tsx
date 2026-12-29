@@ -4,19 +4,20 @@ import { copyText } from "../lib/clipboard";
 import { shortCmd } from "../lib/external";
 import { useStore, type ToastItem } from "../lib/store";
 import { Dot } from "./Dot";
+import { Flip } from "./Flip";
 import { sep, t, tr } from "../lib/i18n";
 
 const LIFE = 3000;
 
-/** Bottom right, above the status bar, at most three, 3 s each (paused while the pointer is on it). Errors stay until closed. */
+/** At the bottom, in the middle, at most three, 3 s each (paused while the pointer is on it). Errors stay until closed. */
 export function Toasts() {
   const toasts = useStore((s) => s.toasts);
   return (
-    <div className="pointer-events-none fixed bottom-10 right-[18px] z-[90] flex w-[min(380px,calc(100vw-32px))] flex-col items-stretch gap-2" data-testid="toasts">
+    <Flip sig={toasts.map((x) => x.id).join()} className="pointer-events-none fixed bottom-6 left-1/2 z-[90] flex w-[min(420px,calc(100vw-32px))] -translate-x-1/2 flex-col items-stretch gap-2" data-testid="toasts">
       {toasts.map((toast) => (
         <ToastView key={toast.id} t={toast} />
       ))}
-    </div>
+    </Flip>
   );
 }
 
@@ -55,9 +56,10 @@ function ToastView({ t: toast }: { t: ToastItem }) {
     <div
       role={error || crash ? "alert" : "status"}
       data-kind={toast.kind}
+      data-flip={toast.id}
       onMouseEnter={pause}
       onMouseLeave={start}
-      className={`toast pointer-events-auto flex items-start gap-2.5 rounded-[10px] border px-3 py-2.5 text-[13px] shadow-[var(--shadow)] ${error ? "border-[var(--err-bd)] bg-[var(--err-bg)] text-err" : "border-line2 bg-panel text-fg"}`}
+      className={`toast pointer-events-auto flex items-start gap-2.5 rounded-xl px-3.5 py-3 text-[13px] shadow-[var(--shadow-2)] ${error ? "bg-[var(--err-bg)] text-err" : "bg-raised text-fg"}`}
     >
       {external ? <Dot tone="ext" className="mt-[6px]" /> : crash ? <Dot tone="bad" className="mt-[6px]" /> : error ? <CircleAlert size={16} className="mt-px shrink-0" /> : <CircleCheck size={16} className="mt-px shrink-0 text-ok" />}
       <span className="min-w-0 flex-1 whitespace-pre-line break-words leading-5">
@@ -77,7 +79,7 @@ function ToastView({ t: toast }: { t: ToastItem }) {
                 key={a.label}
                 type="button"
                 data-toast-action={a.label}
-                className={`rounded-md border px-2.5 py-[3px] text-[13px] ${a.primary ? "border-pine bg-pine text-[var(--on-accent)] hover:bg-pine-hover" : "border-line2 hover:bg-hover"}`}
+                className={`rounded-full border px-3 py-[3px] text-[13px] ${a.primary ? "border-pine bg-pine text-[var(--on-accent)] hover:bg-pine-hover" : "border-line2 hover:bg-hover"}`}
                 onClick={() => {
                   a.fn();
                   dismiss(toast.id);

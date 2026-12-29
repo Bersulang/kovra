@@ -4,12 +4,12 @@ import type { ButtonHTMLAttributes, ReactNode } from "react";
 type Variant = "primary" | "outline" | "soft" | "icon";
 
 const base =
-  "inline-flex items-center justify-center gap-1.5 whitespace-nowrap rounded-md text-[13px] transition-colors duration-[var(--dur-1)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--focus)] disabled:opacity-45";
+  "inline-flex items-center justify-center gap-1.5 whitespace-nowrap rounded-[8px] text-[13px] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--focus)] disabled:opacity-45";
 
 const variants: Record<Variant, string> = {
   primary: "h-7 border border-accent bg-accent text-[var(--on-accent)] hover:bg-accent-hover disabled:hover:bg-accent",
-  outline: "h-7 border border-line2 bg-panel hover:bg-hover disabled:hover:bg-panel",
-  soft: "h-7 border border-line2 bg-panel hover:bg-hover disabled:hover:bg-panel",
+  outline: "h-7 border border-line2 bg-raised hover:bg-hover disabled:hover:bg-raised",
+  soft: "h-7 border border-line2 bg-raised hover:bg-hover disabled:hover:bg-raised",
   icon: "h-7 w-7 border border-transparent text-muted hover:bg-hover hover:text-fg disabled:hover:bg-transparent disabled:hover:text-muted",
 };
 

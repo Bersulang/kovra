@@ -13,7 +13,7 @@ pub fn resolve_home(env_home: Option<OsString>, user_home: Option<PathBuf>) -> P
     }
 }
 
-fn user_home_dir() -> Option<PathBuf> {
+pub fn user_home_dir() -> Option<PathBuf> {
     let (first, second) = if cfg!(windows) {
         ("USERPROFILE", "HOME")
     } else {

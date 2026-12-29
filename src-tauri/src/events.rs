@@ -63,6 +63,25 @@ pub struct AutoRestartEvent {
     pub paused: bool,
 }
 
+/// Something that is done once (tests, a build) began or ended.
+#[derive(Debug, Clone, Serialize)]
+pub struct TaskStatus {
+    pub key: String,
+    pub project_id: String,
+    pub env: String,
+    /// `<repo>:<name>`
+    pub id: String,
+    pub name: String,
+    pub cmd: String,
+    /// running, done, failed, stopped
+    pub state: &'static str,
+    pub exit_code: Option<i32>,
+    pub started_at_ms: u64,
+    pub ended_at_ms: Option<u64>,
+    /// the first line of this run
+    pub from_seq: u64,
+}
+
 #[derive(Debug, Clone)]
 pub enum Event {
     ServiceStatus(ServiceStatusEvent),
@@ -74,6 +93,7 @@ pub enum Event {
     GitChanged(GitChanged),
     GitProgress(GitProgress),
     AutoRestart(AutoRestartEvent),
+    Task(TaskStatus),
 }
 
 impl Event {
@@ -89,6 +109,7 @@ impl Event {
             Event::GitChanged(_) => "git-changed",
             Event::GitProgress(_) => "git-progress",
             Event::AutoRestart(_) => "service-auto-restart",
+            Event::Task(_) => "task-status",
         }
     }
 
@@ -103,6 +124,7 @@ impl Event {
             Event::GitChanged(e) => serde_json::to_value(e),
             Event::GitProgress(e) => serde_json::to_value(e),
             Event::AutoRestart(e) => serde_json::to_value(e),
+            Event::Task(e) => serde_json::to_value(e),
         }
         .unwrap_or(serde_json::Value::Null)
     }

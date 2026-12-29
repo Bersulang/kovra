@@ -208,7 +208,7 @@ fn module(cx: &Ctx, launcher: &'static str, rel: &str, taken: &[String]) -> Opti
 const SKIP_DIRS: &[&str] = &["node_modules", "target", "build", "src", "out", "bin", "dist", "gradle", "vendor"];
 
 /// Immediate sub-directories worth looking into (sorted, no hidden or build-output directories).
-fn subdirs(dir: &Path) -> Vec<(String, PathBuf)> {
+pub fn subdirs(dir: &Path) -> Vec<(String, PathBuf)> {
     let Ok(rd) = std::fs::read_dir(dir) else { return vec![] };
     let mut v: Vec<(String, PathBuf)> = rd
         .flatten()

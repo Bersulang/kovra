@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, type CSSProperties, type ReactNode, type Ref } from "react";
 import { createPortal } from "react-dom";
 import { useEscape } from "../lib/keys";
+import { useLeave } from "../lib/motion";
 
 /** Where a popup hangs: under (or over) an element, or at a point (context menu). */
 export type Anchor = { rect: DOMRect } | { x: number; y: number };
@@ -47,6 +48,9 @@ function place(el: HTMLElement, anchor: Anchor, align: "start" | "end", matchWid
     }
   }
   left = Math.min(Math.max(MARGIN, left), Math.max(MARGIN, vw - w - MARGIN));
+  // it unfolds from the corner it hangs by
+  const a = "rect" in anchor ? { x: align === "end" ? anchor.rect.right : anchor.rect.left, y: anchor.rect.top } : anchor;
+  el.style.setProperty("--origin", `${a.x > left + w / 2 ? "right" : "left"} ${top < a.y ? "bottom" : "top"}`);
   el.style.left = `${Math.round(left)}px`;
   el.style.top = `${Math.round(top)}px`;
 }
@@ -88,6 +92,7 @@ export function Popup({
 }) {
   const el = useRef<HTMLDivElement | null>(null);
   useEscape(onEscape ?? onClose);
+  useLeave(el, "pop", 95);
 
   useLayoutEffect(() => {
     const node = el.current;

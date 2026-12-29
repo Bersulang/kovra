@@ -32,11 +32,10 @@ export function GitTabs({ path, tabId, compares, views, stashCount, changeCount 
   }, [tabId, compares.length, views.length]);
 
   const fixed = [
-    ["commit", t("提交"), "Alt+0"],
-    ["log", t("日志"), "Alt+9"],
-    ["stash", t("储藏与搁置"), ""],
+    ["commit", t("更改"), "Alt+0"],
+    ["log", t("历史"), "Alt+9"],
+    ["stash", t("储藏"), ""],
   ] as const;
-  const underline = "after:absolute after:inset-x-2 after:bottom-[-1px] after:h-0.5 after:rounded-full after:bg-pine";
   const all = [
     ...fixed.map(([id, label]) => ({ id: id as GitTab, label, icon: null as React.ReactNode, closable: false })),
     ...views.map((tab) => ({ id: `view:${tab.id}` as GitTab, label: viewLabel(tab.file, tab.rev, tab.kind, views.filter((o) => o.id !== tab.id)), icon: tab.kind === "history" ? <HistoryIcon size={13} /> : <FileText size={13} />, closable: true })),
@@ -47,7 +46,7 @@ export function GitTabs({ path, tabId, compares, views, stashCount, changeCount 
   const closable = (id: GitTab, label: string, icon: React.ReactNode, testid: string, extra: Record<string, string | undefined> = {}) => {
     const on = tabId === id;
     return (
-      <span key={id} className={`relative flex h-8 shrink-0 items-center ${on ? underline : ""}`} data-testid={`${testid}-wrap`}>
+      <span key={id} data-on={on || undefined} className="gi flex h-8 shrink-0 items-center" data-testid={`${testid}-wrap`}>
         <button
           type="button"
           role="tab"
@@ -60,7 +59,7 @@ export function GitTabs({ path, tabId, compares, views, stashCount, changeCount 
           onMouseDown={(e) => e.button === 1 && e.preventDefault()}
           onMouseUp={(e) => e.button === 1 && close(id)}
           onAuxClick={(e) => e.button === 1 && close(id)}
-          className={`flex h-8 max-w-[220px] items-center gap-1.5 pl-2.5 pr-1 text-[13px] transition-colors ${on ? " text-fg" : "text-muted hover:text-fg"}`}
+          className={`flex h-8 max-w-[220px] items-center gap-1.5 pr-1 text-[13px] transition-colors ${on ? " text-fg" : "text-muted hover:text-fg"}`}
         >
           <span className="shrink-0" aria-hidden>
             {icon}
@@ -75,8 +74,8 @@ export function GitTabs({ path, tabId, compares, views, stashCount, changeCount 
   };
 
   return (
-    <div className="flex h-9 shrink-0 items-end bg-panel pl-3 pr-2" data-testid="git-tabs" data-overflow={over}>
-      <div ref={strip} role="tablist" aria-label="Git" className="flex h-9 min-w-0 flex-1 items-end gap-1 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+    <div className="gtabs" data-testid="git-tabs" data-overflow={over}>
+      <div ref={strip} role="tablist" aria-label="Git" className="gtabs-in">
         {fixed.map(([id, label, kbd]) => (
           <button
             key={id}
@@ -84,22 +83,19 @@ export function GitTabs({ path, tabId, compares, views, stashCount, changeCount 
             role="tab"
             id={`git-tab-${id}`}
             aria-selected={tabId === id}
+            data-on={tabId === id || undefined}
             aria-controls="git-tabpanel"
             data-testid={`git-tab-${id}`}
             data-tip={kbd ? `${label}${paren(kbd)}` : label}
             onClick={() => setGitTab(id)}
-            className={`relative h-8 shrink-0 px-3 text-[13px] transition-colors ${tabId === id ? ` text-fg ${underline}` : "text-muted hover:text-fg"}`}
+            className=""
           >
             {label}
             {id === "stash" && stashCount > 0 && (
-              <span className="ml-1.5 rounded-full bg-[var(--idle-bg)] px-1.5 text-[11px] leading-[17px] tabular-nums text-faint" data-testid="git-tab-stash-count">
-                {stashCount}
-              </span>
+              <b data-testid="git-tab-stash-count">{stashCount}</b>
             )}
             {id === "commit" && changeCount > 0 && (
-              <span className="ml-1.5 rounded-full bg-[var(--idle-bg)] px-1.5 text-[11px] leading-[17px] tabular-nums text-faint" data-testid="git-tab-count">
-                {changeCount}
-              </span>
+              <b data-testid="git-tab-count">{changeCount}</b>
             )}
           </button>
         ))}

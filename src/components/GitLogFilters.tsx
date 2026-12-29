@@ -86,7 +86,7 @@ function MultiList({ items, query, setQuery, placeholder, label, empty, testid }
         {shown.length === 0 && <div className="px-2 py-3 text-center text-[12px] text-muted">{empty}</div>}
         {shown.map((it, i) => (
           <div key={it.key} id={`${testid}-o-${it.key}`} role="option" aria-selected={it.on} data-active={i === active || undefined} data-testid={`${testid}-option`} data-key={it.key} onMouseMove={() => setActive(i)} onMouseDown={(e) => e.preventDefault()} onClick={it.toggle} className={optionCls(i === active)}>
-            <span className={`flex h-[15px] w-[15px] shrink-0 items-center justify-center rounded border ${it.on ? "border-pine bg-pine text-white" : "border-[var(--idle-bd)]"}`}>{it.on && <Check size={11} strokeWidth={3} />}</span>
+            <span className={`flex h-[15px] w-[15px] shrink-0 items-center justify-center rounded border ${it.on ? "border-pine bg-pine text-[var(--on-accent)]" : "border-[var(--idle-bd)]"}`}>{it.on && <Check size={11} strokeWidth={3} />}</span>
             {it.node}
           </div>
         ))}
@@ -188,7 +188,7 @@ function DatePop({ filter, onChange }: Pick<Props, "filter" | "onChange">) {
       <div role="radiogroup" aria-label={t("日期范围")}>
         {PRESETS.map((p) => (
           <button key={p.id} type="button" role="radio" aria-checked={filter.preset === p.id} tabIndex={filter.preset === p.id ? 0 : -1} autoFocus={filter.preset === p.id} data-testid={`gg-fd-${p.id}`} onClick={() => onChange({ ...filter, preset: p.id })} className={`${optionCls(false)} hover:bg-hover`}>
-            <span className={`flex h-[15px] w-[15px] shrink-0 items-center justify-center rounded-full border ${filter.preset === p.id ? "border-pine bg-pine text-white" : "border-[var(--idle-bd)]"}`}>{filter.preset === p.id && <span className="h-1.5 w-1.5 rounded-full bg-white" />}</span>
+            <span className={`flex h-[15px] w-[15px] shrink-0 items-center justify-center rounded-full border ${filter.preset === p.id ? "border-pine bg-pine text-[var(--on-accent)]" : "border-[var(--idle-bd)]"}`}>{filter.preset === p.id && <span className="h-1.5 w-1.5 rounded-full bg-white" />}</span>
             {p.label}
           </button>
         ))}

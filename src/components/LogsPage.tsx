@@ -37,7 +37,7 @@ let focusSeq = 0;
 export function LogsPage() {
   const { view, envFilter, projectId, openService, notify } = useStore();
   const version = useSyncExternalStore(logStore.subscribe, logStore.getVersion);
-  const [mode, setMode] = useState<Mode>("live");
+  const [mode, setMode] = useState<Mode>(() => useStore.getState().logsMode ?? "live");
   const [env, setEnv] = useState<string>(envFilter ?? "");
   const [selected, setSelected] = useState<Set<string>>(() => new Set());
   const [markers, setMarkers] = useState<LogMarker[]>([]);
@@ -130,12 +130,12 @@ export function LogsPage() {
   const isAll = selected.size === 0;
 
   return (
-    <section aria-label={t("日志")} data-testid="logs-page" className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-panel">
-      <header className="flex h-[52px] shrink-0 items-center gap-3 px-5 max-[1000px]:px-4">
-        <h1 className="m-0 shrink-0 text-[16px] font-semibold" data-testid="page-title">
+    <section aria-label={t("日志")} data-testid="logs-page" className="page-in flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-panel">
+      <header className="flex h-16 shrink-0 items-center gap-4 pl-6 pr-5 pt-1 max-[1000px]:px-4">
+        <h1 className="m-0 shrink-0 text-[20px] font-semibold leading-7 tracking-[-0.015em]" data-testid="page-title">
           {t("日志")}
         </h1>
-        <div role="tablist" aria-label={t("日志视图")} className="inline-flex items-center gap-0.5 rounded-lg bg-hover p-0.5">
+        <div role="tablist" aria-label={t("日志视图")} data-glide="card" className="inline-flex items-center gap-0.5 rounded-lg bg-hover p-0.5">
           {(
             [
               ["live", t("实时日志"), ScrollText, 0],
@@ -151,9 +151,10 @@ export function LogsPage() {
                 role="tab"
                 aria-selected={on}
                 data-testid={`logs-tab-${id}`}
+                data-on={on || undefined}
                 onClick={() => setMode(id)}
-                className={`inline-flex h-6 items-center gap-1.5 rounded-md px-2.5 text-[12px] outline-none transition-colors focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-[var(--focus)] ${
-                  on ? "bg-panel text-fg shadow-[var(--shadow-1)] ring-1 ring-[var(--line)]" : "text-muted hover:text-fg"
+                className={`gi inline-flex h-7 items-center gap-1.5 rounded-md px-3 text-[12px] outline-none focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-[var(--focus)] ${
+                  on ? "text-fg" : "text-muted hover:text-fg"
                 }`}
               >
                 <Icon size={12} className={id === "errors" && count > 0 ? "text-err" : "text-muted"} aria-hidden />
@@ -176,15 +177,15 @@ export function LogsPage() {
                 setEnv(v);
                 setSelected(new Set());
               }}
-              options={[{ value: "", label: t("所有环境") }, ...envs.map((e) => ({ value: e.id, label: e.name }))]}
-              aria-label={t("环境")}
+              options={[{ value: "", label: t("所有工作树") }, ...envs.map((e) => ({ value: e.id, label: e.name }))]}
+              aria-label={t("工作树")}
             />
           </div>
         )}
       </header>
 
       {mode !== "history" && allKeys.length > 0 && (
-        <div className="flex shrink-0 flex-wrap items-center gap-1.5 border-b border-line px-5 pb-2 pt-0.5 max-[1000px]:px-4" data-testid="logs-service-strip">
+        <div className="flex shrink-0 flex-wrap items-center gap-1.5 px-5 pb-2 pt-0.5 max-[1000px]:px-4" data-testid="logs-service-strip">
           <button
             type="button"
             aria-pressed={isAll}
@@ -369,10 +370,9 @@ function ErrorSummaryView({
             <article
               key={b.id}
               data-testid="error-card"
-              className="relative overflow-hidden rounded-lg border border-line bg-panel"
+              className="overflow-hidden rounded-xl border border-line bg-panel"
             >
-              <span aria-hidden className="absolute bottom-0 left-0 top-0 w-[3px] bg-[var(--bad-solid)]" />
-              <div className="flex flex-wrap items-center gap-2 border-b border-line bg-[color-mix(in_srgb,var(--bad-bg)_55%,var(--panel))] py-2 pl-3.5 pr-3">
+              <div className="flex flex-wrap items-center gap-2 bg-[color-mix(in_srgb,var(--bad-bg)_70%,var(--panel))] py-2 pl-3.5 pr-3">
                 <span aria-hidden className="h-2 w-2 shrink-0 rounded-full" style={{ background: colors[b.key] ?? "var(--bad-solid)" }} />
                 <span className="font-semibold text-fg">{names[b.key] ?? m?.name ?? b.key}</span>
                 {m?.port != null && <span className="font-mono text-[11px] text-faint">:{m.port}</span>}
