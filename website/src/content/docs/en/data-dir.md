@@ -25,4 +25,4 @@ Kovra stores all its data in a single data directory. Its location is controlled
 
 Set the `KOVRA_HOME` environment variable to another directory to make Kovra store its data there. This is useful for keeping isolated setups, such as for testing.
 
-Kovra inspects your repositories in read-only mode; it only writes to disk when creating a worktree for a new environment and copying the local config files you selected.
+Kovra inspects your repositories in read-only mode; it only writes to disk when creating a worktree and copying the local config files you selected.

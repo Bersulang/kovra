@@ -5,7 +5,7 @@ group: 参考
 order: 1
 ---
 
-添加项目时，Kovra 根据仓库里的文件识别启动方式，并组装启动命令。下表是预置的启动方式。命令里的 `{{port}}` 表示这个环境分配给服务的端口。
+添加项目时，Kovra 根据仓库里的文件识别启动方式，并组装启动命令。下表是预置的启动方式。命令里的 `{{port}}` 表示分给这个服务的端口，主目录和每个工作树各不相同。
 
 ## Java
 
@@ -30,7 +30,7 @@ Spring Boot、Quarkus、Micronaut 根据 `pom.xml` 或 `build.gradle(.kts)` 中�
 
 <div class="callout">
 
-**Python 脚本**如果在入口文件里写死了端口，例如 `uvicorn.run(app, port=8000)`，这个服务会被标为**只能运行一份**，见 [端口与服务连接](/docs/ports-and-links/)。
+**Python 脚本**如果在入口文件里写死了端口，例如 `uvicorn.run(app, port=8000)`，这个服务同一时间只能跑一份，见 [端口与服务连接](/docs/ports-and-links/)。
 
 </div>
 
@@ -71,7 +71,7 @@ Node 系的启动方式根据 `package.json` 里的依赖识别；有 dev、star
 - `bun.lockb` 或 `bun.lock`：bun；
 - 都没有：npm。
 
-`package.json` 里的脚本名，可以在服务设置里从下拉列表中选择。
+`package.json` 里的脚本名，可以在服务设置的启动命令里选择。
 
 ## 其它语言
 
@@ -87,6 +87,6 @@ Node 系的启动方式根据 `package.json` 里的依赖识别；有 dev、star
 
 **多模块 Maven / Gradle** 与 **monorepo**：根目录本身不是可运行的应用时，Kovra 会向下找可以启动的子模块或子项目，每个作为一个服务。
 
-**自定义命令**：给未预置的技术栈用。选了它，才会出现命令输入框。命令里写 `{{port}}`，或者填写“端口环境变量”。
+**自定义命令**：给未预置的技术栈用。选了它，才会出现命令输入框。端口号的位置写 `{{port}}`。
 
 **识别只读取仓库文件**，从不写入。

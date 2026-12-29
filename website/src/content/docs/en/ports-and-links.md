@@ -1,6 +1,6 @@
 ---
 title: Ports & Service Links
-description: How ports are allocated across parallel environments, how to pin a port manually, and how services automatically connect to each other.
+description: How ports are given out when several copies run at once, how to pin a port manually, and how services automatically connect to each other.
 group: Guides
 order: 3
 ---
@@ -9,32 +9,34 @@ Running multiple branches side by side usually breaks in two ways: port collisio
 
 ## Port allocation
 
-- **Main environment**: Uses the project's default configured ports.
-- **Other environments**: Each service starts from its default port and steps by 10 to find a free port—for example `8001`, then `8011`, `8021`, and so on. Once assigned, the port stays fixed for that environment. Ports given to your other Kovra projects are skipped too.
+- **Main directory**: Uses the project's default configured ports.
+- **Worktrees**: Each service starts from its default port and steps by 10 to find a free port—for example `8001`, then `8011`, `8021`, and so on. Once assigned, the port stays the same for that worktree. Ports given to your other Kovra projects are skipped too.
 
-Two services with the same default port in the main environment (two Vite apps on `5173`, for example) can't run at the same time. Kovra marks this next to the port but doesn't change anything by itself. Give one of them another port.
+Two services with the same default port in the main directory (two Vite apps on `5173`, for example) can't run at the same time. Kovra tells you when you add the project but doesn't change anything by itself. Give one of them another port in its service settings.
 
 <div class="callout">
 
-Kovra checks the port again right before starting a service to verify it is actually free. If another program is holding the port, Kovra shows a clear warning.
+Kovra checks the port again right before starting a service to verify it is actually free. If another program holds the port, Kovra says which one, and you decide whether to end it or to start on another port.
 
 </div>
 
 ## Pin a port manually
 
-To assign a specific port to a service in an environment, click its port in the service page header or the Overview list and enter a number in the popover:
+There is one place for the port: open the service, choose **Service Settings** in the ⋯ menu, and find it next to the start command. In a worktree the change applies to that worktree only.
 
 - Must be between `1` and `65535`;
-- Cannot collide with another environment or service in the same project;
+- Cannot collide with another service in the same project;
 - If the port is already in use by another program or below `1024`, Kovra shows a warning but still allows saving.
 
 Automatic allocation never overwrites or claims a port you pinned manually.
 
+The field always shows the port the service really uses. When a program ignores the port Kovra gave it and listens on another one, Kovra finds the real port and shows that.
+
 ## Single-instance services
 
-Some services hardcode their port and cannot accept one externally. Kovra marks these as **single-instance**: all other environments borrow the main environment's instance rather than starting a separate one.
+Some services hardcode their port and cannot accept one externally. Only one copy of them can run at a time. They are listed in the main directory and in the worktrees like any other service, and you can start either copy; when the other one is running, Kovra asks whether to stop it first.
 
-If Kovra detected the wrong default port for a service, you can change it in service settings.
+To run several copies at once, let the program read its port from an environment variable or an argument, or write your own command in the service settings with `{{port}}` where the port goes.
 
 ## Passing ports to services
 
@@ -56,9 +58,9 @@ Frontends typically need to know the backend's address, such as a dev server pro
 
 For example, `env.VITE_API_PROXY_TARGET || 'http://127.0.0.1:8001'` is detected as `VITE_API_PROXY_TARGET` pointing to the `api` service. When several variables hold the address of a service, such as an API URL and a WebSocket URL, each of them is detected. A value in a `.env*` file counts before a default in the code.
 
-Kovra looks for links when you add a project, a repository or a service. It doesn't change links that are already saved. To scan the whole project again, use **Rescan** in the project settings.
+Kovra looks for links when you add a project, a repository or a service. It doesn't change links that are already saved. To scan the whole project again, open the main directory and choose **Find connections between services again** in the ⋯ menu at the top right.
 
-At startup, Kovra sets that variable to the actual address of the target service **in the same environment**. Anything it cannot detect is left untouched.
+At startup, Kovra sets that variable to the actual address of the target service **in the same worktree**, or in the main directory when the worktree has no such service. The variables it set are listed under **Filled in by Kovra** in the service settings. Anything it cannot detect is left untouched.
 
 <div class="callout">
 
@@ -68,20 +70,19 @@ Kovra only injects environment variables—it **never modifies your files**, nor
 
 ## Where requests really go
 
-When a proxy target is hard-coded in a file such as `vite.config`, Kovra can't change it, and a frontend may keep calling another environment's backend. On Windows, Kovra looks at which local ports a running service is really connected to and shows them on the service's row in the overview, for example `→ backend/api · Main`.
+When a proxy target is hard-coded in a file such as `vite.config`, Kovra can't change it, and a frontend may keep calling the backend of another copy. On Windows, Kovra looks at which local ports a running service is really connected to.
 
-- If the environment runs its own copy of that service but the requests go to another environment, you get a warning. When Kovra finds the hard-coded address, it names the file and line.
-- If the environment has no such service and uses the one in the main environment, that is normal and there is no warning.
-- The environment variables button on the service page opens the full list of **Actual Requests**.
+- If the worktree has its own copy of that service but the requests go elsewhere, its line says **Talks to another worktree**. When Kovra finds the hard-coded address, it names the file and line.
+- If the worktree has no such service and the requests go to the main directory, that is normal and nothing is shown.
 
-Only requests that were really made show up: open the page and use it for a moment. This isn't available on macOS yet.
+Only requests that were really made are noticed: open the page and use it for a moment. This isn't available on macOS yet.
 
 ## Merge modes: `append` and `replace`
 
 Service links support two merge modes:
 
-- **`append`**: When the original value is a comma-separated list of URLs, Kovra keeps the existing entries and appends the current environment's address.
-- **`replace`**: In all other cases, Kovra replaces the entire value with the current environment's address.
+- **`append`**: When the original value is a comma-separated list of URLs, Kovra keeps the existing entries and appends the address in this worktree.
+- **`replace`**: In all other cases, Kovra replaces the entire value with the address in this worktree.
 
 When not specified, Kovra infers the mode from the variable's original value in your project files. To set it explicitly, specify `mode: append` or `mode: replace` in the project file. If the computed value matches the original value, Kovra skips injecting it.
 

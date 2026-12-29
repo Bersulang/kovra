@@ -1,39 +1,40 @@
 ---
 title: Core Concepts
-description: Understand what projects, repositories, services, worktrees, environments, and the main environment mean and how they relate.
+description: What project, repository, service, main directory and worktree mean, and how they relate.
 group: Getting Started
 order: 2
 ---
 
-A few terms appear throughout Kovra. Understanding them upfront makes the rest of the docs easy to follow.
+A few words come up again and again in Kovra. Once they are clear, the other pages are easy to read.
 
 | Concept | Meaning |
 |---|---|
-| **Project** | One or more Git repositories developed together—whether separate frontend, backend, and auth repos, or a single repository. |
-| **Repository** | A Git repository within a project. |
-| **Service** | A runnable process inside a repository, such as a frontend dev server or an API server. |
-| **Worktree** | A checked-out directory of a repository. The repository's original directory is the **main directory**; all others are additional worktrees. |
-| **Environment** | A group of services that run together, with one worktree per repository. The one made up of each repository's main directory is the **main environment**. |
+| **Project** | One or more git repositories you develop together. A frontend, a backend and an auth repository, or just one repository. |
+| **Repository** | One git repository of a project. |
+| **Service** | A program to run from a repository, such as a frontend dev server or an API. |
+| **Main directory** | The folders of the repositories themselves: the copy of the code you normally work in. |
+| **Worktree** | Another copy of the same repositories, made by `git worktree`. Changing it doesn't touch the main directory. When a task spans several repositories, their worktrees are kept together under one name. |
 
-## Repositories in an environment
+These are the two entries of every project on the left: **Main directory** and **Worktrees**.
 
-Each repository in an environment is in one of two states:
+## Which repositories a worktree has
 
-- **Own**: The environment has its own worktree for this repository. Its service runs from that directory on its own port.
-- **Borrowed from main**: The environment has no worktree for this repository and uses the instance running in the main environment instead.
+A worktree has only the repositories its task changes. If you change only the frontend, it has only the frontend, and only the frontend is started.
 
-For example, when you only change a frontend branch, the backend can simply be borrowed from the main environment without spinning up a second copy.
+For the other repositories the copy in the main directory is used: when the frontend needs a backend and the worktree has none, the address points to the backend of the main directory.
 
-## Where environments come from
+## Where worktrees come from
 
-Environments come from three sources:
+1. **Found by themselves**: Kovra recognizes worktrees made by any tool, in any place, and lists them under **Worktrees**.
+2. **Created in Kovra**: see [New Worktree](/en/docs/new-environment/).
+3. **Adjusted by you**: the menu of a worktree lets you choose the directory of each repository, rename it, or hide it from the list.
 
-1. **Auto-discovery**: Kovra detects worktrees created anywhere by any tool and groups them into environments.
-2. **Created in Kovra**: See [New Environment](/en/docs/new-environment/).
-3. **Manual adjustments**: You can change which directory each repository uses or hide an environment at any time.
-
-An environment tracks *which directory* each repository uses—not the branch name. Switching branches inside an environment will not regroup it, rename it, or drop its running state.
+Kovra remembers which directory each repository uses, not the branch name. Switching branches inside a worktree never regroups it, renames it or loses what is running.
 
 ## Ports and links
 
-The main environment uses the project's default configured ports. Services in other environments automatically claim free ports and keep them across restarts. Service-to-service links are resolved per environment, so the frontend in an environment connects to the backend in the same environment. See [Ports & Service Links](/en/docs/ports-and-links/) for details.
+The main directory uses the default ports of your project. Services in a worktree get a free port and keep it. Links follow the worktree too: the frontend of a worktree talks to the backend of the same worktree. See [Ports & Service Links](/en/docs/ports-and-links/).
+
+## "env" on the command line and in the project file
+
+`--env` on the command line, `envs` in the project file and the variable `KOVRA_ENV` all mean "the main directory or one of the worktrees".

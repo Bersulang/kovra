@@ -1,25 +1,25 @@
 ---
-title: External Processes
-description: Find processes started outside Kovra that are holding ports or running in the background, and decide whether to stop or take them over.
+title: Ports & Other Programs
+description: See who holds each port, find processes started outside Kovra that hold ports or run in the background, and decide whether to end them or take them over.
 group: Guides
 order: 5
 ---
 
-Processes started outside Kovra can still interfere with your workflow:
+Processes started outside Kovra can still get in your way:
 
-- Orphaned processes left behind after closing a terminal in VS Code;
-- Background services launched by AI tools;
-- Programs holding a port and preventing a new service from starting.
+- Processes left behind after closing a terminal in VS Code;
+- Services that AI tools started in the background;
+- Programs that hold a port, so a new service can't start.
 
-Because Kovra cannot read output from external processes, it focuses on three things: **discovering them, stopping them, and taking them over**.
+Kovra cannot read their output, so it does three things: **find them, end them, and take them over**.
 
-## Where to view them
+## Where to see them
 
-- Open the **External Processes** page to see related processes Kovra has detected.
-- In the **Overview**, ports occupied by external programs are flagged directly—you can stop the process holding the port or switch to another port.
-- Run **Kill Process Using Port…** from the Command Palette and enter a port number to look it up.
+- Open **Processes** on the left and click the port icon at the top right. The page lists the port of every service with the process that holds it, and below that the processes that belong to this project but were not started by Kovra.
+- A service you started in your own terminal appears in the main directory or worktree list like any other, with the name of the program that started it. Click **Restart with Kovra** to see its output here.
+- The command palette (`Ctrl+K`) has **Kill Process on Port…**: type a port number to look it up.
 
-Before terminating anything, Kovra asks for confirmation and lists the exact processes that will be stopped.
+Before anything is ended, Kovra asks and lists every process that goes with it.
 
 ## How detection works
 
@@ -41,4 +41,4 @@ This feature works on Windows and macOS. On macOS, Kovra only looks at the curre
 
 ## Take over
 
-For detected external processes, you can also choose **Take Over**. Refer to the in-app prompt for the exact behavior.
+**Take Over** ends the process and lets Kovra start the service on the same port. From then on its output, restart and stop are in Kovra. Only a process that holds the port of a service can be taken over; the others can only be ended.

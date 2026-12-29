@@ -16,7 +16,7 @@ repos:
     services:
       web:
         launcher: vite                  # Launcher type; cmd is used only when set to custom
-        port: 3000                      # Default port (used by the main environment)
+        port: 3000                      # Default port (used by the main directory)
         port_env: VITE_DEV_PORT         # Env var the process reads its port from
         script: dev:local               # Optional: which package.json script to run
         links:                          # Service links: which service this env var points to
@@ -25,17 +25,17 @@ repos:
     path: C:/code/auth
     services:
       api: { launcher: custom, cmd: "python run.py", port: 8000 }   # No port_env: hardcoded port, single-instance only
-envs:                                   # Which directory each environment uses
+envs:                                   # The worktrees: which directories each one uses
   - id: 682-login
     name: Login Redesign
     hidden: false
     auto: true                          # Auto-grouped; becomes false after manual edits
-    members: { web: C:/code/web_682, api: null, auth: null }   # null = borrow from main environment
-ports:                                  # Ports assigned to services in other environments, tracked per worktree
+    members: { web: C:/code/web_682, api: null, auth: null }   # null = not in this worktree
+ports:                                  # Ports of services in worktrees, kept per directory
   c:/code/web_682: { web/web: 3010 }
 settings:
   dir_pattern: "{repo}_{env}"           # Directory naming pattern for new worktrees
-  branch_pattern: "feature/{env}"       # Branch naming pattern for new environments
+  branch_pattern: "feature/{env}"       # Branch naming pattern for new worktrees
   copy_files: [".env", ".env.*", "application-local.*", "config.local.*", "local.settings.json"]
   auto_prepare: true
 ```
@@ -47,15 +47,15 @@ settings:
 | `repos` | List of repositories in the project. Each has `name`, `path` (main directory), and `services`. |
 | `services` | Map of services in the repository, keyed by service name. |
 | `launcher` | Launcher type; see [Supported Stacks](/en/docs/stacks/). Uses `cmd` when set to `custom`. |
-| `cmd` | Custom start command. `{{port}}` is replaced with the environment's assigned port. |
-| `port` | Default port, used in the main environment. |
+| `cmd` | Custom start command. `{{port}}` is replaced with the port of the main directory or worktree. |
+| `port` | Default port, used in the main directory. |
 | `port_env` | Environment variable the app reads its port from. Services with `port_env` can run multiple instances; services without it and with a hardcoded port are single-instance only. |
 | `script` | Which `package.json` script to execute. |
 | `links` | Connections between services (see below). |
-| `envs` | Directory mapping for each environment. Repositories set to `null` in `members` borrow from the main environment. |
-| `envs[].leftovers` | Folders that could not be fully removed when the environment was deleted. Kovra maintains this and removes it once they are gone. |
-| `ports` | Service ports for non-main environments, persisted per worktree path. |
-| `settings` | Naming patterns for new environments, local config files to copy, and auto-prepare preference. |
+| `envs` | Which directories each worktree uses. Repositories set to `null` in `members` are not in it. |
+| `envs[].leftovers` | Folders that could not be fully removed when the worktree was deleted. Kovra maintains this and removes it once they are gone. |
+| `ports` | Ports of services in worktrees, kept per directory. |
+| `settings` | Naming patterns for new worktrees, local config files to copy, and auto-prepare preference. |
 
 Services also support these optional fields:
 

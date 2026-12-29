@@ -1,6 +1,6 @@
 ---
 title: Quick Start
-description: Install Kovra, add your first project, create an environment, and start your services in about five minutes.
+description: Install Kovra, add your first project, start its services and create a worktree in about five minutes.
 group: Getting Started
 order: 1
 ---
@@ -20,35 +20,35 @@ Shortcuts in these docs are written for Windows. On macOS, `Ctrl` is `⌘` and `
 
 ## 2. Add a project
 
-Open Kovra and choose **Add Project** from the project switcher at the top or from the Command Palette (`Ctrl+K`). Select one or more repository folders, or select a parent folder to have Kovra discover the Git repositories inside for you to pick from.
+Click the **＋** next to **Projects** on the left. Choose one or more repository folders, or a parent folder: Kovra finds the git repositories in it and lets you tick them.
 
-If all repositories are detected automatically, setup finishes immediately. If any repository cannot be detected, the same dialog lets you choose a startup method, enter a **Custom Command**, or select **Do not run this repository**. See [Add a Project](/en/docs/add-project/) for details.
+When every repository is recognized, that is all. Otherwise the same dialog lets you choose how to start it, enter a **Custom Command**, or select **Do not run this repository**. See [Add a Project](/en/docs/add-project/).
 
-## 3. Meet the main environment
+## 3. Start the services
 
-The main directories of your repositories form the **main environment**—the default setup your project normally runs from. No configuration is needed.
+Open the project on the left. It has two entries:
 
-## 4. Create an environment
+- **Main directory**: the copy of the code you normally work in;
+- **Worktrees**: the other copies of the same repositories, one per task.
 
-To work on another branch in parallel, create a new environment: press `Ctrl+N` or select **New Environment** in the Command Palette.
+Open **Main directory**. Every service has one line. Click ▷ at the end of a line to start it, or **Start All** at the top right. A running service shows its port, how long it has been running, and how its memory and CPU develop.
 
-In the dialog:
+Click a line to see its output, and press `Esc` to go back. Services run in a real terminal; the **Terminal** tab next to the output takes your commands.
 
-- Enter an environment name;
-- Check the repositories you want to modify in this environment. Unchecked repositories borrow the running instance from the main environment;
-- Choose the base branch for each checked repository (defaults to the main branch).
+## 4. Create a worktree
 
-Once confirmed, Kovra creates worktrees and new branches for the selected repositories. See [New Environment](/en/docs/new-environment/) for details.
+To work on another branch at the same time, open **Worktrees** and click **New Worktree**, or press `Ctrl+N`.
 
-## 5. Start services
+- Enter a name;
+- Tick the repositories this task will change;
+- Choose the branch each of them starts from. The default is the main branch.
 
-- **Single service**: Open its service page and click **Start** in the header.
-- **Entire environment**: Select the environment and press `Ctrl+Shift+S`.
+Kovra creates a worktree and a new branch for every ticked repository. Click ▷ to start the services in it; their ports step aside by themselves. See [New Worktree](/en/docs/new-environment/).
 
-Services run inside real terminals. You can view output on each service page or combined across services on the **Logs** page.
+Worktrees made by Claude Code, Codex or your own `git worktree` command show up on this page too.
 
-## Next steps
+## What to read next
 
-- [Core Concepts](/en/docs/concepts/): Learn what projects, repositories, services, worktrees, and environments are.
-- [Ports & Service Links](/en/docs/ports-and-links/): How ports are assigned and how services connect across parallel environments.
-- [Keyboard Shortcuts](/en/docs/shortcuts/): Keyboard shortcuts for common actions.
+- [Core Concepts](/en/docs/concepts/): project, repository, service, main directory and worktree;
+- [Ports & Service Links](/en/docs/ports-and-links/): how ports are given out and how services find each other when several copies run;
+- [Keyboard Shortcuts](/en/docs/shortcuts/): the common actions on the keyboard.

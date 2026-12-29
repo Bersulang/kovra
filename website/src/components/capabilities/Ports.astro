@@ -1,0 +1,54 @@
+---
+// 端口和其他程序: who has which port, and the programs Kovra did not start.
+import { getLocale } from "../../i18n";
+const isEn = getLocale(Astro.url) === "en";
+const L = (zh: string, en: string) => (isEn ? en : zh);
+const main = L("主目录", "Main directory");
+const by = (pid: number) => L(`Kovra 启动，PID ${pid}`, `started by Kovra, PID ${pid}`);
+const ports: [number, string, string, string][] = [
+  [3000, "web", main, by(40111)],
+  [3010, "web", "pay-page", by(50112)],
+  [3020, "web", "682-login", by(48190)],
+  [8000, "auth", main, by(41390)],
+  [8011, "image-api", "pay-page", by(50230)],
+];
+---
+
+<div class="app-ui a-win po" data-win="ports">
+  <header>{L("端口和其他程序", "Ports and other programs")}</header>
+  <div class="tb num">
+    {ports.map(([p, n, at, who], i) => <div class="r" data-a style={`--i:${i}`}><b>{p}</b><span>{n}</span><small>{at}</small><small>{who}</small></div>)}
+    <div class="r new" data-new><b>8001</b><span>image-api</span><small>{main}</small><small>{by(52604)}</small></div>
+  </div>
+  <p>{L("不是 Kovra 启动、但和这个项目有关的进程", "Not started by Kovra, but part of this project")}</p>
+  <div class="ot">
+    <div class="e" data-a data-take style="--i:6">
+      <div><span>python.exe</span> <small class="mono">12840</small><em class="w">{L("占用 image-api 端口", "holds image-api's port")}</em><small class="mono c">python run.py --reload</small></div>
+      <b class="mono">8001</b><small>{L("Claude Code 后台终端", "Claude Code, background terminal")}</small><span class="bt"><span class="a-btn pri" data-press>{L("接管", "Take Over")}</span><span class="a-btn bad">{L("结束", "Kill")}</span></span>
+    </div>
+    <div class="e" data-a style="--i:7">
+      <div><span>node.exe</span> <small class="mono">30412</small><em class="b">{L("幽灵", "ghost")}</em><small class="mono c">node node_modules/vite/bin/vite.js</small></div>
+      <b class="mono">5180</b><small>{L("父进程已退出（原为 VS Code 终端）", "parent exited (was a VS Code terminal)")}</small><span class="bt"><span class="a-btn bad">{L("结束", "Kill")}</span></span>
+    </div>
+  </div>
+</div>
+
+<style>
+  .po { padding: 0 22px 18px; }
+  header { height: 58px; padding-top: 18px; font-size: 15px; font-weight: 600; }
+  b { font-weight: 600; }
+  small { font-size: 13px; color: var(--text2); }
+  .r { display: grid; grid-template-columns: 0.8fr 1.4fr 1.6fr 2fr; gap: 12px; align-items: center; height: 38px; border-bottom: 1px solid var(--hair); }
+  .new { height: 0; opacity: 0; overflow: hidden; border-color: transparent; }
+  .took .new { height: 38px; opacity: 1; border-color: var(--hair); transition: height 0.5s var(--ease), opacity 0.4s ease 0.15s; }
+  p { margin: 26px 0 8px; font-size: 13px; color: var(--muted); }
+  .e { display: grid; grid-template-columns: minmax(0, 1.9fr) 56px minmax(0, 1.3fr) 142px; gap: 14px; align-items: center; height: 74px; overflow: hidden; }
+  .e .c { display: block; margin-top: 2px; font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .e em { margin-left: 8px; padding: 1px 6px; border-radius: 5px; font-style: normal; font-size: 11.5px; white-space: nowrap; }
+  em.w { background: var(--warn-bg); color: var(--warn); }
+  em.b { background: var(--bad-bg); color: var(--bad); }
+  .bt { display: flex; justify-content: flex-end; gap: 6px; }
+  .press [data-press] { transform: scale(0.94); opacity: 0.8; transition: transform 0.15s, opacity 0.15s; }
+  .took [data-take] { height: 0 !important; opacity: 0 !important; transition: height 0.5s var(--ease), opacity 0.25s ease !important; transition-delay: 0s !important; }
+  @media (max-width: 1000px) { .po { min-width: 660px; } }
+</style>

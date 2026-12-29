@@ -1,128 +1,114 @@
-/* The Kovra app's own dark theme, for the high-fidelity replicas of its window on the website (hero, capabilities).
-   Copied from the app's src/index.css ([data-theme="dark"]); scoped to .app-ui so it never leaks into the page. */
+/* The Kovra app's own theme, for the replicas of its window on the website (hero, capabilities).
+   Copied from the app's src/index.css; scoped to .app-ui so it never leaks into the page. .dark is the app's dark theme. */
 .app-ui {
-  /* ---- surfaces: dark: elevation = lighter. side < app < panel < raised ---- */
-  --side: #1f2024;      /* sidebar, top chrome, status bar */
-  --app: #2d2f33;        /* page canvas behind cards (tailwind: bg-app, bg-bg, bg-panel2) */
-  --panel: #18191d;    /* cards, tables, inputs, dialogs, terminal, diff */
-  --raised: #282a2f;  /* menus, popovers, select lists, dialogs */
-  --subtle: rgba(255, 255, 255, 0.03);  /* group header rows, table headers, sticky bars: LIGHTER than panel (white 3.5%), never darker */
-  --hover: rgba(255, 255, 255, 0.06);
-  --sel: rgba(255, 255, 255, 0.1);                 /* selected row when the list does NOT have focus (neutral) */
-  --sel-active: rgba(123, 164, 240, 0.22);    /* selected row when the list has focus / the open item (accent tint) */
-  --line: rgba(255, 255, 255, 0.07);               /* structural hairlines: separators, card borders */
-  --line2: rgba(255, 255, 255, 0.14);             /* control borders (input, outline button) */
-  --line-strong: rgba(255, 255, 255, 0.36);  /* checkbox / radio / switch off-state outline (>= 3:1 against panel) */
-  /* ---- text ---- */
-  --text: #e6e8eb;
-  --text2: #b0b1b2;   /* secondary: >= 7:1 on panel */
-  --muted: #8d8e8f;   /* tertiary / placeholder / meta (tailwind: text-faint): >= 4.5:1 on panel and side */
-  /* ---- accent (interactive: primary button, focus, selection tint, checkbox, link, HEAD) ---- */
-  --accent: #7ba4f0;
-  --accent-hover: #8ab4ff;
-  --accent-bg: #202e47;     /* chip / soft button / selected card fill */
-  --accent-bg2: #273c64;   /* stronger tint (pressed soft, selected+hover) */
-  --on-accent: #0c1421;
-  --focus: #87b1fd;
-  --accent-fg: #7ba4f0;  /* accent as TEXT / icon colour (== --accent unless the fill is too dark for text, e.g. D2 dark) */
-  --accent-grad: linear-gradient(180deg, #7ba4f0, #7ba4f0);  /* primary button / logo glow fill */
-  --on-accent-grad: #0c1421;
-  /* ---- status: --x text/icon (AA on panel and on its own -bg), -bg tint, -bd border, -solid dot / bar fill ---- */
-  --ok: #76c788; --ok-bg: #233226; --ok-bd: #295935; --ok-solid: #69b27a;
-  --warn: #e5b568; --warn-bg: #362c1c; --warn-bd: #65470f; --warn-solid: #e8b458;
-  --bad: #f38277; --bad-bg: #3c2826; --bad-bd: #733a35; --bad-solid: #e47c72;
-  --info: #8eb1f1; --info-bg: #262e3d; --info-bd: #344c79; --info-solid: #809fd7;
-  --ext: #b8a8d8; --ext-bg: #302a3b; --ext-bd: #544272; --ext-solid: #a496bf;
-  --idle: #7e8085;
-  --danger: #e0685c; --on-danger: #1c0b09;
-  /* ---- terminal (follows the theme: the terminal IS the page) ---- */
-  --term: var(--panel);
-  --term-text: var(--text);
-  --term-dim: var(--muted);
-  --prompt: var(--accent);
-  --ansi-0: #67696c; /* black */
-  --ansi-1: #ff7064; /* red */
-  --ansi-2: #53be70; /* green */
-  --ansi-3: #c79e41; /* yellow */
-  --ansi-4: #61a4ff; /* blue */
-  --ansi-5: #d97bde; /* magenta */
-  --ansi-6: #57b5bf; /* cyan */
-  --ansi-7: #c3c4c7; /* white */
-  --ansi-8: #616368; /* bright-black */
-  --ansi-9: #ff857d; /* bright-red */
-  --ansi-10: #5edb81; /* bright-green */
-  --ansi-11: #deba50; /* bright-yellow */
-  --ansi-12: #6cc0ff; /* bright-blue */
-  --ansi-13: #f791fd; /* bright-magenta */
-  --ansi-14: #64d1d7; /* bright-cyan */
-  --ansi-15: #f1f2f4; /* bright-white */
-  /* ---- git: file status colours (text), annotate age, graph lanes ---- */
-  --git-added: #61cb7c;
-  --git-modified: #7cb2ff;
-  --git-deleted: #8f9297;
-  --git-renamed: #c3a5f9;
-  --git-conflict: #ff7e76;
-  --git-untracked: #e9b452;
-  --anno-0: #232527;
-  --anno-1: #242930;
-  --anno-2: #262d39;
-  --anno-3: #273042;
-  --anno-4: #28344b;
-  --anno-5: #293854;
-  --anno-u: #4c3a13;
-  --lane-0: #71b4ff;
-  --lane-1: #f49752;
-  --lane-2: #68ca80;
-  --lane-3: #c699f8;
-  --lane-4: #fe8b83;
-  --lane-5: #00cbd4;
-  --lane-6: #cdaf33;
-  --lane-7: #f38abe;
-  /* ---- diff: row background / gutter / changed-word, per kind ---- */
-  --diff-add: #1c3723; --diff-add-gut: #1d3f26; --diff-add-word: #1b552c;
-  --diff-del: #462625; --diff-del-gut: #512928; --diff-del-word: #753232;
-  --diff-mod: #223147; --diff-mod-gut: #243753; --diff-mod-word: #2c4a78;  /* merge tool: changed on one side */
-  --diff-empty: #252629;
-  --diff-fold: #252a34;
-  --diff-cur: #71acff;
-  /* ---- syntax (>= 4.5:1 on panel, diff-add and diff-del) ---- */
-  --syn-keyword: #cf9bff;
-  --syn-string: #83d494;
-  --syn-comment: #969aa1;
-  --syn-number: #fea668;
-  --syn-type: #65d0dc;
-  --syn-function: #79b8ff;
-  --syn-variable: #e6e8eb;
-  --syn-punct: #b0b1b2;
-  --syn-tag: #ff828b;
-  --syn-attr: #eabc6e;
-  --syn-meta: #d29ccc;
-  /* ---- overlays ---- */
-  --scrim: rgba(0, 0, 0, 0.56);
-  --tip-bg: #e9ebef;
-  --tip-fg: #14161b;
-  --shadow-1: 0 1px 2px rgba(0, 0, 0, 0.4);
-  --shadow-2: 0 0 0 1px rgba(255, 255, 255, 0.08), 0 8px 24px rgba(0, 0, 0, 0.5);
-  --shadow-3: 0 0 0 1px rgba(255, 255, 255, 0.09), 0 24px 64px rgba(0, 0, 0, 0.6);
-  --inset-hi: inset 0 1px 0 rgba(255, 255, 255, 0.05);  /* 1px top highlight on raised surfaces */
-  --ok-fg: var(--ok);
-  --warn-fg: var(--warn);
-  --err-fg: var(--bad);
-  --err-bg: var(--bad-bg);
-  --err-bd: var(--bad-bd);
-  --idle-fg: var(--text2);
-  --idle-bg: var(--hover);
-  --idle-bd: var(--line2);
-  --shadow: var(--shadow-1);
-  --pop-shadow: var(--shadow-3);
+  --side: #f9f9f9;
+  --panel: #ffffff;
+  --raised: #ffffff;
+  --hover: rgba(0, 0, 0, 0.04);
+  --sel: rgba(0, 0, 0, 0.07);
+  --hair: #f0f0f0;
+  --line: #ebebeb;
+  --line2: #e4e4e4;
+  --line-strong: #8f8f8f;
+  --text: #0d0d0d;
+  --text2: #5d5d5d;
+  --muted: #707070;
+  --accent: #0d0d0d;
+  --on-accent: #ffffff;
+  --tile: #f4f8f6;
+  --on: #10a37f;
+  --on-wash: rgba(16, 163, 127, 0.1);
+  --ok: #0b7d57;
+  --ok-solid: #12a876;
+  --warn: #93610a;
+  --warn-bg: #fbefd6;
+  --warn-solid: #e2a43a;
+  --bad: #b3362d;
+  --bad-bg: #fcefed;
+  --bad-solid: #d1453b;
+  --idle: #9b9b9b;
+  --scrim: rgba(16, 20, 28, 0.36);
+  --shadow-2: 0 0 0 1px rgba(16, 24, 40, 0.06), 0 4px 8px -2px rgba(16, 24, 40, 0.06), 0 12px 28px -6px rgba(16, 24, 40, 0.16);
+  --shadow-3: 0 0 0 1px rgba(16, 24, 40, 0.06), 0 8px 16px -4px rgba(16, 24, 40, 0.08), 0 32px 80px -12px rgba(16, 24, 40, 0.30);
   --ui-sans: "Inter Variable", "SF Pro Text", "PingFang SC", "Hiragino Sans GB", "Noto Sans SC Variable", "Microsoft YaHei UI", "Segoe UI", system-ui, sans-serif;
   --ui-mono: "JetBrains Mono", "Cascadia Mono", Consolas, "Microsoft YaHei UI", monospace;
   color: var(--text);
   font-family: var(--ui-sans);
-  font-size: 13px;
+  font-size: 14px;
   line-height: 20px;
+  letter-spacing: -0.005em;
+  text-align: left;
   -webkit-font-smoothing: antialiased;
 }
-.app-ui .mono {
-  font-family: var(--ui-mono);
+.app-ui.dark {
+  --side: #171717;
+  --panel: #212121;
+  --raised: #2a2a2a;
+  --hover: rgba(255, 255, 255, 0.05);
+  --sel: rgba(255, 255, 255, 0.1);
+  --hair: #2b2b2b;
+  --line: #303030;
+  --line2: #3a3a3a;
+  --line-strong: #8a8a8a;
+  --text: #ececec;
+  --text2: #b4b4b4;
+  --muted: #9b9b9b;
+  --accent: #f2f2f2;
+  --on-accent: #171717;
+  --tile: #272b29;
+  --on: #2fc296;
+  --on-wash: rgba(47, 194, 150, 0.14);
+  --ok: #6ee7b7;
+  --ok-solid: #34d399;
+  --warn: #e8b563;
+  --warn-bg: #352b1a;
+  --warn-solid: #e6a93f;
+  --bad: #ff9f94;
+  --bad-bg: #40211f;
+  --bad-solid: #e8705f;
+  --idle: #7a7a7a;
+  --scrim: rgba(0, 0, 0, 0.56);
+  --shadow-2: 0 0 0 1px rgba(255, 255, 255, 0.08), 0 8px 24px rgba(0, 0, 0, 0.5);
+  --shadow-3: 0 0 0 1px rgba(255, 255, 255, 0.09), 0 24px 64px rgba(0, 0, 0, 0.6);
+  --ansi-9: #ff857d;
+  --ansi-10: #5edb81;
+  --ansi-15: #f1f2f4;
 }
+.app-ui *,
+.app-ui *::before { box-sizing: border-box; }
+.app-ui svg { display: block; flex: none; }
+.app-ui .mono { font-family: var(--ui-mono); }
+.app-ui .num { font-variant-numeric: tabular-nums; }
+.app-ui .grow { flex: 1; }
+
+/* a window, or a part of one */
+.app-ui.a-win {
+  position: relative;
+  border-radius: 14px;
+  background: var(--panel);
+  overflow: hidden;
+  isolation: isolate;
+  box-shadow: 0 0 0 1px rgba(13, 13, 15, 0.08), 0 2px 6px rgba(13, 13, 15, 0.05), 0 28px 56px -22px rgba(13, 13, 15, 0.22), 0 70px 120px -50px rgba(13, 13, 15, 0.28);
+  user-select: none;
+}
+.app-ui .a-dot { flex: none; width: 7px; height: 7px; border-radius: 50%; background: var(--on); }
+.app-ui .a-dot.off { background: none; box-shadow: inset 0 0 0 1.5px var(--idle); }
+.app-ui .a-dot.boot { width: 9px; height: 9px; margin: 0 -1px; background: none; border: 1.5px solid var(--line2); border-top-color: var(--on); animation: a-spin 0.9s linear infinite; }
+@keyframes a-spin { to { transform: rotate(360deg); } }
+.app-ui .a-ico { flex: none; display: grid; place-items: center; width: 30px; height: 30px; color: var(--text2); }
+.app-ui .a-btn { display: inline-flex; align-items: center; justify-content: center; gap: 6px; height: 30px; padding: 0 12px; border-radius: 8px; background: var(--raised); box-shadow: inset 0 0 0 1px var(--line2); color: var(--text); font-size: 13px; line-height: 1; white-space: nowrap; }
+.app-ui .a-btn.pri { background: var(--accent); box-shadow: none; color: var(--on-accent); font-weight: 560; }
+.app-ui .a-btn.bad { color: var(--bad); }
+.app-ui .a-chart { display: block; overflow: visible; }
+.app-ui .a-chart .ln { fill: none; stroke: var(--on); stroke-width: 1.6; stroke-linejoin: round; stroke-linecap: round; }
+.app-ui .a-chart .ar { fill: var(--on-wash); }
+.app-ui .a-chart .bs { stroke: var(--line2); stroke-width: 1; }
+.app-ui .a-chart .pt { fill: var(--on); }
+
+/* entrance: armed by capabilities.ts (never without JS), then revealed when the replica scrolls in */
+[data-armed] [data-a] { opacity: 0; transform: translateY(8px); }
+[data-armed][data-in] [data-a] { opacity: 1; transform: none; transition: opacity 0.6s var(--ease), transform 0.7s var(--ease); transition-delay: calc(var(--i, 0) * 75ms); }
+[data-armed][data-in] .got[data-a] { transition-delay: 2.1s; }
+
+/* where a replica is wider than the screen and slides sideways, a large shadow would be cut off */
+@media (max-width: 1000px) { .ui .app-ui.a-win { box-shadow: 0 0 0 1px rgba(13, 13, 15, 0.09), 0 10px 20px -10px rgba(13, 13, 15, 0.16); } }
